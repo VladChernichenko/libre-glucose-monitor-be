@@ -1,10 +1,12 @@
 package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.dto.OFFProductDto;
+import che.glucosemonitorbe.service.nutrition.catalog.CatalogEnrichmentService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,7 +22,7 @@ import java.util.regex.Pattern;
  * {@code GI × max(0, carbs − fiber) / 100} and is not stored in the catalog.
  *
  * <p>Lookup order per item: local SQLite {@link FoodCatalog} (includes GI) → on miss,
- * {@link OpenFoodFactsService} barcode or name search → {@code toNutritionSnapshot}.
+ * {@link CatalogEnrichmentService} (USDA, written into the catalog) → {@link OpenFoodFactsService} barcode or name search → {@code toNutritionSnapshot}.
  * OFF is optional (absent when Mongo-backed OFF is disabled).
  */
 @Slf4j
@@ -31,6 +33,8 @@ public class FoodCompositionService {
     private static final Pattern LETTERS = Pattern.compile("[\\p{L}]{3,}");
     /** EAN-8 / UPC-A / EAN-13 / GTIN-14 style codes typed as the food "name". */
     private static final Pattern BARCODE = Pattern.compile("^\\d{8,14}$");
+    /** One wall-clock budget per compose call, shared by every item that needs live enrichment. */
+    private static final Duration ENRICHMENT_BUDGET = Duration.ofSeconds(3);
     private static final int OFF_SEARCH_LIMIT = 5;
     /** Carbs/protein/fat/fiber per 100 g cannot exceed the portion mass itself. */
     private static final double MAX_MACRO_100G = 100.0;
@@ -38,18 +42,27 @@ public class FoodCompositionService {
     private final FoodCatalog catalog;
     private final GlycemicPatternMatchingService patterns;
     private final OpenFoodFactsService openFoodFacts;
+    private final CatalogEnrichmentService enrichment;
 
     @Autowired
     public FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns,
-                                  @Autowired(required = false) OpenFoodFactsService openFoodFacts) {
+                                  @Autowired(required = false) OpenFoodFactsService openFoodFacts,
+                                  @Autowired(required = false) CatalogEnrichmentService enrichment) {
         this.catalog = catalog;
         this.patterns = patterns;
         this.openFoodFacts = openFoodFacts;
+        this.enrichment = enrichment;
+    }
+
+    /** Test seam without enrichment. */
+    FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns,
+                           OpenFoodFactsService openFoodFacts) {
+        this(catalog, patterns, openFoodFacts, null);
     }
 
     /** Test seam without OFF. */
     FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns) {
-        this(catalog, patterns, null);
+        this(catalog, patterns, null, null);
     }
 
     public NutritionSnapshot compose(List<FoodPortion> items) {
@@ -60,9 +73,13 @@ public class FoodCompositionService {
         boolean estimated = false;
         List<String> names = new ArrayList<>();
         List<String> borrowed = new ArrayList<>();
+        CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
             FoodCatalog.Match match = catalog.find(item.name());
+            if (match == null && enrichment != null) {
+                match = enrichment.enrich(item.name(), deadline).orElse(null);
+            }
             if (match != null) {
                 anyCatalog = true;
                 double grams = item.grams() > 0 ? item.grams() : match.typicalServingG();

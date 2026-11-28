@@ -122,6 +122,34 @@ public class FoodCatalogRepository {
                 normalize(alias), foodId);
     }
 
+    /** Counts one failed enrichment attempt for a name. */
+    public void recordMiss(String name) {
+        jdbc.update("""
+                INSERT INTO food_lookup_miss (name, attempts) VALUES (?, 1)
+                ON CONFLICT (name) DO UPDATE
+                SET attempts = food_lookup_miss.attempts + 1, last_tried = now()""", normalize(name));
+    }
+
+    public void resolveMiss(String name, long foodId) {
+        jdbc.update("UPDATE food_lookup_miss SET resolved_food_id = ? WHERE name = ?",
+                foodId, normalize(name));
+    }
+
+    /** Unresolved misses tried fewer than {@code maxAttempts} times, least recently tried first. */
+    public List<String> pendingMisses(int maxAttempts, int limit) {
+        return jdbc.queryForList("""
+                SELECT name FROM food_lookup_miss
+                WHERE resolved_food_id IS NULL AND attempts < ?
+                ORDER BY last_tried LIMIT ?""", String.class, maxAttempts, limit);
+    }
+
+    /** Swaps a food's borrowed GI rows for one borrowed from the given donor. */
+    public void replaceBorrowedGi(long foodId, double gi, long donorFoodId) {
+        deleteBorrowedGi(foodId);
+        insertGi(foodId, gi, "borrowed-from:" + donorFoodId, String.valueOf(donorFoodId), "borrowed",
+                donorFoodId);
+    }
+
     private static String normalize(String s) {
         return s.toLowerCase(Locale.ROOT).trim();
     }

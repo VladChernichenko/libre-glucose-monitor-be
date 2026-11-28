@@ -2,7 +2,10 @@ package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.dto.OFFProductDto;
 import che.glucosemonitorbe.repository.GlycemicResponsePatternRepository;
+import che.glucosemonitorbe.service.nutrition.catalog.CatalogEnrichmentService;
+import che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogRepository;
 import che.glucosemonitorbe.service.nutrition.catalog.TestCatalogs;
+import che.glucosemonitorbe.service.nutrition.catalog.usda.UsdaFdcClient;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -12,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -347,5 +351,33 @@ class FoodCompositionServiceTest {
         assertNull(snap.getEstimatedGi());
         assertTrue(snap.getGiBorrowedFoods().isEmpty());
         assertEquals(8.0, snap.getTotalCarbs(), 0.01);
+    }
+
+    @Test
+    void enrichmentThatNeverAnswersFallsThroughToOffWithinTheSharedBudget() {
+        UsdaFdcClient usda = mock(UsdaFdcClient.class);
+        when(usda.enabled()).thenReturn(true);
+        when(usda.searchGeneric(any(), any())).thenAnswer(inv -> {
+            Thread.sleep(60_000);
+            return Optional.empty();
+        });
+        CatalogEnrichmentService enrichment = new CatalogEnrichmentService(
+                TestCatalogs.fromLegacySeed(), mock(FoodCatalogRepository.class), usda,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        OpenFoodFactsService off = mock(OpenFoodFactsService.class);
+        when(off.searchProducts(any(), anyInt())).thenReturn(List.of());
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        FoodCompositionService service = new FoodCompositionService(TestCatalogs.fromLegacySeed(),
+                new GlycemicPatternMatchingService(repo), off, enrichment);
+
+        long start = System.nanoTime();
+        NutritionSnapshot snap = service.compose(List.of(new FoodPortion("zorblax", 100),
+                new FoodPortion("flumpet", 100), new FoodPortion("quaxel", 100)));
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        assertTrue(ms < 3500, "compose took " + ms + " ms");
+        assertEquals("UNMATCHED", snap.getSource());
+        verify(off, times(3)).searchProducts(any(), anyInt());
     }
 }
