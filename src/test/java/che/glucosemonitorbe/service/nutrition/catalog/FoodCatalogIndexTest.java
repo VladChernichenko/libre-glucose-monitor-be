@@ -120,4 +120,40 @@ class FoodCatalogIndexTest {
         assertTrue(i.byFoodId(999).isEmpty());
         assertEquals(11, i.all().size());
     }
+
+    @Test
+    void collidingAliasPicksOneFoodWithoutMixing() {
+        FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
+                row(2, "cake", "cake b", 50, 50, 70.0, "measured", null),
+                row(1, "cake", "cake a", 40, 50, 30.0, "measured", null),
+                row(1, "cake", "cake a", 41, 50, 32.0, "measured", null)));
+        Match m = i.find("cake");
+        assertEquals(1L, m.foodId());
+        assertEquals(40.0, m.carbs100g(), 0.001);
+        assertEquals(31.0, m.gi(), 0.001);
+    }
+
+    @Test
+    void aliasesOfOneFoodAgreeWithByFoodId() {
+        FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
+                row(1, "pasta", "pasta", 30, 50, null, null, null),
+                new CatalogRow(1, "spaghetti", "pasta", null, 25, 1, 1, 1, 50, 10, null, 200,
+                        50.0, "measured", "src", null)));
+        Match viaAlias = i.find("pasta");
+        Match viaId = i.byFoodId(1).orElseThrow();
+        assertEquals(25.0, viaAlias.carbs100g(), 0.001);
+        assertEquals(50.0, viaAlias.gi(), 0.001);
+        assertEquals(viaId.carbs100g(), viaAlias.carbs100g(), 0.001);
+        assertEquals(viaId.gi(), viaAlias.gi(), 0.001);
+        assertEquals(100.0, viaAlias.typicalServingG(), 0.001);
+        assertEquals(200.0, i.find("spaghetti").typicalServingG(), 0.001);
+    }
+
+    @Test
+    void evenCountMeasuredMedianAverages() {
+        FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
+                row(1, "x", "x", 10, 50, 40.0, "measured", null),
+                row(1, "x", "x", 10, 50, 60.0, "measured", null)));
+        assertEquals(50.0, i.find("x").gi(), 0.001);
+    }
 }

@@ -52,16 +52,32 @@ public final class FoodCatalogIndex {
                         k -> new ArrayList<>()).add(r);
             }
         }
+        Map<Long, Match> foods = new LinkedHashMap<>();
+        Map<Long, Integer> foodPriority = new HashMap<>();
+        perFood.forEach((id, group) -> {
+            foods.put(id, select(group, names));
+            foodPriority.put(id, group.stream().mapToInt(CatalogRow::nutrientPriority).min().orElseThrow());
+        });
         Map<String, Match> aliasMatches = new LinkedHashMap<>();
-        perAlias.forEach((alias, group) -> aliasMatches.put(alias, select(group, names)));
+        perAlias.forEach((alias, group) -> {
+            // Colliding alias: pick one food deterministically (lowest priority, then lowest id).
+            long foodId = group.stream().map(CatalogRow::foodId).distinct()
+                    .min(Comparator.<Long>comparingInt(foodPriority::get).thenComparingLong(id -> id))
+                    .orElseThrow();
+            double serving = group.stream().filter(r -> r.foodId() == foodId)
+                    .min(Comparator.comparingInt(CatalogRow::nutrientPriority))
+                    .orElseThrow().typicalServingG();
+            Match f = foods.get(foodId);
+            aliasMatches.put(alias, new Match(f.foodId(), f.name(), f.category(), f.carbs100g(),
+                    f.fiber100g(), f.protein100g(), f.fat100g(), f.kcal100g(), f.gi(), f.giKind(),
+                    f.giSource(), f.giBorrowedFrom(), f.densityGcm3(), serving));
+        });
         Map<String, Match> index = new HashMap<>(aliasMatches);
         aliasMatches.forEach((alias, match) -> {
             for (String plural : englishPlurals(alias)) {
                 index.putIfAbsent(plural, match);
             }
         });
-        Map<Long, Match> foods = new LinkedHashMap<>();
-        perFood.forEach((id, group) -> foods.put(id, select(group, names)));
         return new FoodCatalogIndex(Map.copyOf(index), Map.copyOf(foods));
     }
 
