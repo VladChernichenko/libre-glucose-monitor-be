@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FOOD_DIR = ROOT / "src/main/resources/food"
+FOOD_DIR = ROOT / "src/test/resources/food"
 OUT = ROOT / "src/main/resources/db/migration/V27__food_catalog_seed.sql"
 
 

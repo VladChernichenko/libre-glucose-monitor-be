@@ -2,10 +2,9 @@ package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.dto.OFFProductDto;
 import che.glucosemonitorbe.repository.GlycemicResponsePatternRepository;
+import che.glucosemonitorbe.service.nutrition.catalog.TestCatalogs;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,17 +17,12 @@ import static org.mockito.Mockito.when;
 
 class FoodCompositionServiceTest {
 
-    @TempDir
-    Path dir;
-
     private FoodCompositionService service() throws Exception {
         return service(null);
     }
 
     private FoodCompositionService service(OpenFoodFactsService off) throws Exception {
-        FoodCatalog catalog = new FoodCatalog(dir.resolve("food.sqlite"),
-                new String(getClass().getResourceAsStream("/food/schema.sql").readAllBytes()),
-                new String(getClass().getResourceAsStream("/food/seed.sql").readAllBytes()));
+        FoodCatalog catalog = TestCatalogs.fromLegacySeed();
         GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
         when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
         return new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo), off);

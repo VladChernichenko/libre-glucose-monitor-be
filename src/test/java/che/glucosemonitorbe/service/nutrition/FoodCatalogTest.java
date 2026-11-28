@@ -1,26 +1,20 @@
 package che.glucosemonitorbe.service.nutrition;
 
+import che.glucosemonitorbe.service.nutrition.catalog.TestCatalogs;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class FoodCatalogTest {
 
-    @TempDir
-    Path dir;
-
     private FoodCatalog catalog;
 
     @BeforeEach
-    void open() throws Exception {
-        catalog = new FoodCatalog(dir.resolve("food.sqlite"),
-                new String(getClass().getResourceAsStream("/food/schema.sql").readAllBytes()),
-                new String(getClass().getResourceAsStream("/food/seed.sql").readAllBytes()));
+    void open() {
+        catalog = TestCatalogs.fromLegacySeed();
     }
 
     @Test
