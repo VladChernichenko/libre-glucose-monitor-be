@@ -1,5 +1,7 @@
 package che.glucosemonitorbe.service.nutrition;
 
+import che.glucosemonitorbe.service.nutrition.catalog.CatalogRow;
+import che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogIndex;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
@@ -15,11 +17,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.Optional;
 
 /**
  * Read-only SQLite catalog of per-100 g macros and glycemic index. The file is created from the
@@ -33,17 +33,7 @@ import java.util.Set;
 @Component
 public class FoodCatalog {
 
-    private static final Set<String> IRREGULAR_SAME = Set.of("fish", "sheep", "rice", "bread", "garlic");
-    private static final Map<String, String> IRREGULAR_PLURAL = Map.of(
-            "leaf", "leaves",
-            "loaf", "loaves",
-            "potato", "potatoes",
-            "tomato", "tomatoes",
-            "mango", "mangoes",
-            "hero", "heroes"
-    );
-
-    private final Map<String, Match> byAlias;
+    private final FoodCatalogIndex index;
 
     @Autowired
     public FoodCatalog(@Value("${app.food-catalog.path:data/food-composition.sqlite}") String path) {
@@ -62,7 +52,7 @@ public class FoodCatalog {
             }
             try (Connection connection = DriverManager.getConnection(
                     "jdbc:sqlite:file:" + db.toAbsolutePath() + "?mode=ro")) {
-                byAlias = loadIndex(connection);
+                index = FoodCatalogIndex.of(loadRows(connection));
             }
         } catch (IOException | SQLException e) {
             throw new IllegalStateException("Could not open the food catalog at " + db, e);
@@ -75,129 +65,60 @@ public class FoodCatalog {
      * that word's variants. Null when nothing matches.
      */
     public Match find(String label) {
-        if (label == null || label.isBlank()) return null;
-        String key = label.trim().toLowerCase(Locale.ROOT);
-        Match hit = lookupVariants(key);
-        if (hit != null) return hit;
-        for (String part : key.split("\\s*(?:,|;|\\band\\b|\\bwith\\b)\\s*")) {
-            String segment = part.trim();
-            if (segment.isEmpty() || segment.equals(key)) continue;
-            hit = lookupVariants(segment);
-            if (hit != null) return hit;
-        }
-        int space = key.lastIndexOf(' ');
-        if (space < 0 || space == key.length() - 1) return null;
-        return lookupVariants(key.substring(space + 1));
+        return index.find(label);
     }
 
-    private Match lookupVariants(String alias) {
-        Match exact = byAlias.get(alias);
-        if (exact != null) return exact;
-        for (String form : singularForms(alias)) {
-            Match m = byAlias.get(form);
-            if (m != null) return m;
-        }
-        return null;
+    /** Alias and plural/singular variants only; no segment or last-word splitting. */
+    public Match findExact(String label) {
+        return index.findExact(label);
     }
 
-    private static Map<String, Match> loadIndex(Connection connection) throws SQLException {
+    public Optional<Match> byFoodId(long id) {
+        return index.byFoodId(id);
+    }
+
+    public List<Match> all() {
+        return index.all();
+    }
+
+    private static List<CatalogRow> loadRows(Connection connection) throws SQLException {
         String sql = """
-                SELECT a.alias, n.carbs_100g, n.fiber_100g, n.protein_100g, n.fat_100g, n.kcal_100g,
-                       g.gi, a.typical_serving_g
+                SELECT a.alias, n.id, n.name, n.carbs_100g, n.fiber_100g, n.protein_100g, n.fat_100g,
+                       n.kcal_100g, g.gi, g.source, a.typical_serving_g
                 FROM food_alias a
                 JOIN food_nutrient n ON n.id = a.nutrient_id
                 LEFT JOIN gi_reference g ON g.id = a.gi_id
                 """;
-        Map<String, Match> index = new HashMap<>();
+        List<CatalogRow> rows = new ArrayList<>();
         try (Statement st = connection.createStatement();
              ResultSet rs = st.executeQuery(sql)) {
             while (rs.next()) {
-                String alias = rs.getString("alias").toLowerCase(Locale.ROOT).trim();
                 double gi = rs.getDouble("gi");
                 Double giValue = rs.wasNull() ? null : gi;
-                Match match = new Match(
+                rows.add(new CatalogRow(
+                        rs.getLong("id"),
+                        rs.getString("alias").toLowerCase(Locale.ROOT).trim(),
+                        rs.getString("name"),
+                        null,
                         rs.getDouble("carbs_100g"),
                         rs.getDouble("fiber_100g"),
                         rs.getDouble("protein_100g"),
                         rs.getDouble("fat_100g"),
                         rs.getDouble("kcal_100g"),
+                        50,
+                        null,
+                        rs.getDouble("typical_serving_g"),
                         giValue,
-                        rs.getDouble("typical_serving_g"));
-                index.put(alias, match);
-                for (String plural : englishPlurals(alias)) {
-                    index.putIfAbsent(plural, match);
-                }
+                        "legacy",
+                        rs.getString("source"),
+                        null));
             }
         }
-        return Map.copyOf(index);
+        return rows;
     }
 
-    /**
-     * English plural candidates for a catalog alias (single token or last word of a phrase).
-     * Empty when the alias already looks plural.
-     */
     static List<String> englishPlurals(String alias) {
-        if (alias == null || alias.isBlank()) return List.of();
-        String key = alias.trim().toLowerCase(Locale.ROOT);
-        int space = key.lastIndexOf(' ');
-        if (space >= 0) {
-            String head = key.substring(0, space + 1);
-            List<String> out = new ArrayList<>();
-            for (String p : englishPlurals(key.substring(space + 1))) {
-                out.add(head + p);
-            }
-            return out;
-        }
-        if (alreadyPlural(key) || IRREGULAR_SAME.contains(key)) return List.of();
-        String irregular = IRREGULAR_PLURAL.get(key);
-        if (irregular != null) return List.of(irregular);
-
-        int n = key.length();
-        if (n >= 2 && key.endsWith("y") && isConsonant(key.charAt(n - 2))) {
-            return List.of(key.substring(0, n - 1) + "ies");
-        }
-        if (key.endsWith("o") && n > 2) {
-            return List.of(key + "es");
-        }
-        if (key.endsWith("s") || key.endsWith("x") || key.endsWith("z")
-                || key.endsWith("ch") || key.endsWith("sh")) {
-            return List.of(key + "es");
-        }
-        return List.of(key + "s");
-    }
-
-    /** Conservative English singular candidates (query → catalog). */
-    static List<String> singularForms(String alias) {
-        if (alias == null || alias.length() < 3) return List.of();
-        List<String> forms = new ArrayList<>(3);
-        if (alias.endsWith("ies") && alias.length() > 4) {
-            forms.add(alias.substring(0, alias.length() - 3) + "y");
-        }
-        if (alias.endsWith("ves") && alias.length() > 4) {
-            forms.add(alias.substring(0, alias.length() - 3) + "f");
-            forms.add(alias.substring(0, alias.length() - 3) + "fe");
-        }
-        if (alias.endsWith("oes") && alias.length() > 4) {
-            forms.add(alias.substring(0, alias.length() - 2));
-        } else if (alias.endsWith("es") && alias.length() > 4
-                && !alias.endsWith("sses") && !alias.endsWith("oes")) {
-            forms.add(alias.substring(0, alias.length() - 2));
-            forms.add(alias.substring(0, alias.length() - 1));
-        } else if (alias.endsWith("s") && !alias.endsWith("ss")) {
-            forms.add(alias.substring(0, alias.length() - 1));
-        }
-        return forms;
-    }
-
-    private static boolean alreadyPlural(String alias) {
-        if (alias.endsWith("ies") || alias.endsWith("oes") || alias.endsWith("ves")) return true;
-        if (alias.endsWith("sses") || alias.endsWith("ches") || alias.endsWith("shes")) return true;
-        // olives, grapes, fries, peas, beans, chips, tarts — but not asparagus/hummus (…us/…is)
-        return alias.endsWith("s") && !alias.endsWith("us") && !alias.endsWith("is") && !alias.endsWith("ss");
-    }
-
-    private static boolean isConsonant(char c) {
-        return "bcdfghjklmnpqrstvwxz".indexOf(Character.toLowerCase(c)) >= 0;
+        return FoodCatalogIndex.englishPlurals(alias);
     }
 
     private static void exec(Connection conn, String sql) throws SQLException {
@@ -216,6 +137,8 @@ public class FoodCatalog {
         }
     }
 
-    public record Match(double carbs100g, double fiber100g, double protein100g, double fat100g,
-                        double kcal100g, Double gi, double typicalServingG) {}
+    public record Match(long foodId, String name, String category, double carbs100g,
+                        double fiber100g, double protein100g, double fat100g, double kcal100g,
+                        Double gi, String giKind, String giSource, String giBorrowedFrom,
+                        Double densityGcm3, double typicalServingG) {}
 }
