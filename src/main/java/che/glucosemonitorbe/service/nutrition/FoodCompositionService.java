@@ -59,6 +59,7 @@ public class FoodCompositionService {
         boolean anyOff = false;
         boolean estimated = false;
         List<String> names = new ArrayList<>();
+        List<String> borrowed = new ArrayList<>();
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
             FoodCatalog.Match match = catalog.find(item.name());
@@ -73,6 +74,9 @@ public class FoodCompositionService {
                 fiber += match.fiber100g() * scale;
                 protein += match.protein100g() * scale;
                 fat += match.fat100g() * scale;
+                if ("borrowed".equals(match.giKind()) && match.giBorrowedFrom() != null) {
+                    borrowed.add(match.name() + " \u2190 " + match.giBorrowedFrom());
+                }
                 if (match.gi() != null && itemCarbs > 0) {
                     giWeighted += match.gi() * itemCarbs;
                     giWeight += itemCarbs;
@@ -109,6 +113,7 @@ public class FoodCompositionService {
                 .glycemicLoad(gl)
                 .massEstimated(estimated)
                 .normalizedFoods(names)
+                .giBorrowedFoods(borrowed)
                 .build();
         return patterns.enrich(snapshot);
     }

@@ -304,4 +304,30 @@ class FoodCompositionServiceTest {
         assertEquals(20.0, snap.getTotalCarbs(), 0.1);
         verify(off).toNutritionSnapshot(eq(ok), eq(50.0));
     }
+
+    @Test
+    void borrowedGiIsWeightedAndNamedInSnapshot() {
+        var rows = List.of(new che.glucosemonitorbe.service.nutrition.catalog.CatalogRow(
+                1L, "carrot, boiled", "carrot, boiled", "vegetable", 8, 3, 0.8, 0.2, 35, 1, null, 80,
+                39.0, "borrowed", "donor", 2L),
+                new che.glucosemonitorbe.service.nutrition.catalog.CatalogRow(
+                2L, "carrot, raw", "carrot, raw", "vegetable", 9, 3, 0.9, 0.2, 41, 1, null, 80,
+                35.0, "measured", "src", null));
+        FoodCatalog catalog = new FoodCatalog(
+                che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogIndex.of(rows));
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        FoodCompositionService svc = new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo));
+
+        NutritionSnapshot snap = svc.compose(List.of(new FoodPortion("carrot, boiled", 100)));
+
+        assertEquals(List.of("carrot, boiled \u2190 carrot, raw"), snap.getGiBorrowedFoods());
+        assertEquals(39.0, snap.getEstimatedGi(), 0.01);
+    }
+
+    @Test
+    void measuredGiLeavesBorrowedListEmpty() throws Exception {
+        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("juice", 200)));
+        assertTrue(snap.getGiBorrowedFoods().isEmpty());
+    }
 }
