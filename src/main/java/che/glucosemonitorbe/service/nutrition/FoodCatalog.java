@@ -35,8 +35,11 @@ public class FoodCatalog {
         this.index = index;
     }
 
-    /** Rebuilds the in-memory index from the database; readers keep the old index until swapped. */
-    public void reload() {
+    /**
+     * Rebuilds the in-memory index from the database; readers keep the old index until swapped.
+     * Synchronized so a slower, earlier reload cannot swap in an older snapshot after a newer one.
+     */
+    public synchronized void reload() {
         if (repository == null) {
             throw new IllegalStateException("This catalog was built from a fixed index");
         }

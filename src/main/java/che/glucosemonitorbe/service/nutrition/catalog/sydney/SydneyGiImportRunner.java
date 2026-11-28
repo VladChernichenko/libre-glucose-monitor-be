@@ -10,7 +10,10 @@ import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
 
-/** Runs the Sydney GI import at startup when {@code app.food-catalog.sydney-gi-file} is set. */
+/**
+ * Runs the Sydney GI import at startup when {@code app.food-catalog.sydney-gi-file} is set. A failed
+ * import is logged as an error and never stops the application from starting.
+ */
 @Component
 @ConditionalOnProperty("app.food-catalog.sydney-gi-file")
 public class SydneyGiImportRunner implements ApplicationRunner {
@@ -27,11 +30,15 @@ public class SydneyGiImportRunner implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments args) throws Exception {
+    public void run(ApplicationArguments args) {
         if (file == null || file.isBlank()) {
             log.warn("app.food-catalog.sydney-gi-file is blank; skipping Sydney GI import");
             return;
         }
-        log.info("Sydney GI import from {}: {}", file, importer.importFile(Path.of(file)));
+        try {
+            log.info("Sydney GI import from {}: {}", file, importer.importFile(Path.of(file)));
+        } catch (Exception e) {
+            log.error("Sydney GI import from {} failed; starting without it", file, e);
+        }
     }
 }

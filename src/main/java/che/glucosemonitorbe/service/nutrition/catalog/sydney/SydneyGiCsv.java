@@ -34,7 +34,7 @@ public final class SydneyGiCsv {
         List<Integer> lineNumbers = new ArrayList<>();
         try (BufferedReader br = new BufferedReader(in)) {
             String text = readAll(br);
-            if (text.startsWith("﻿")) {
+            if (text.startsWith("\uFEFF")) {
                 text = text.substring(1);
             }
             char sep = detectSeparator(text);

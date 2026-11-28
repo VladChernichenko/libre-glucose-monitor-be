@@ -11,7 +11,7 @@ class SydneyGiCsvTest {
 
     @Test
     void parsesExcelStyleCsv() {
-        String csv = "﻿Food ID;Food Name;GI;Country\r\n7;\"Rice, white, boiled\";73;Australia\r\n";
+        String csv = "\uFEFFFood ID;Food Name;GI;Country\r\n7;\"Rice, white, boiled\";73;Australia\r\n";
         var result = SydneyGiCsv.parse(new StringReader(csv));
         assertThat(result.rejected()).isEmpty();
         assertThat(result.rows()).singleElement().satisfies(r -> {
