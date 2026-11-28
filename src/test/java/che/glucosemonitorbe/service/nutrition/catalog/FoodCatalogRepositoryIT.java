@@ -12,6 +12,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -28,6 +29,7 @@ class FoodCatalogRepositoryIT {
 
     @Autowired private FoodCatalogRepository repo;
     @Autowired private FoodCatalog catalog;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @Test
     void loadAllReturnsOneRowPerAlias() {
@@ -46,6 +48,11 @@ class FoodCatalogRepositoryIT {
         assertThat(repo.insertFood("quinoa", "Quinoa", "grain", 150)).isEqualTo(id);
         repo.insertNutrient(id, new NutrientValues(21.3, 2.8, 4.4, 1.9, 120), "usda", "168917", 10);
         repo.insertGi(id, 53, "sydney", "q1", "measured", null);
+        repo.insertGi(id, 53, "sydney", "q1", "measured", null);
+        assertThat(jdbc.queryForObject("select count(*) from food_gi where food_id = ?", Long.class, id))
+                .isEqualTo(1L);
+        assertThatThrownBy(() -> repo.insertGi(id, 53, "sydney", " ", "measured", null))
+                .hasRootCauseInstanceOf(IllegalArgumentException.class); // @Repository wraps it
         repo.addAlias("  Red Quinoa ", id);
 
         catalog.reload();

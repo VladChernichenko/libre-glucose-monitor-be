@@ -67,7 +67,7 @@ public class FoodCatalogRepository {
         String name = normalize(canonicalName);
         jdbc.update("""
                 INSERT INTO food (canonical_name, category, typical_serving_g) VALUES (?, ?, ?)
-                ON CONFLICT (canonical_name) DO NOTHING""", name, category, typicalServingG);
+                ON CONFLICT DO NOTHING""", name, category, typicalServingG);
         Long id = jdbc.queryForObject("SELECT id FROM food WHERE canonical_name = ?", Long.class, name);
         addAlias(displayAlias, id);
         return id;
@@ -79,22 +79,26 @@ public class FoodCatalogRepository {
                 INSERT INTO food_nutrient (food_id, carbs_100g, fiber_100g, protein_100g, fat_100g,
                                            kcal_100g, source, source_ref, priority)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (food_id, source) DO NOTHING""",
+                ON CONFLICT DO NOTHING""",
                 foodId, v.carbs100g(), v.fiber100g(), v.protein100g(), v.fat100g(), v.kcal100g(),
                 source, sourceRef, priority);
     }
 
     public void insertGi(long foodId, double gi, String giSource, String sourceRef, String kind,
                          Long borrowedFromFoodId) {
+        if (sourceRef == null || sourceRef.isBlank()) {
+            // NULLs never collide in uq_food_gi_source_ref_food, so repeats would duplicate rows.
+            throw new IllegalArgumentException("sourceRef is required for a GI row");
+        }
         jdbc.update("""
                 INSERT INTO food_gi (food_id, gi, gi_source, source_ref, kind, borrowed_from_food_id)
                 VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT (gi_source, source_ref, food_id) DO NOTHING""",
+                ON CONFLICT DO NOTHING""",
                 foodId, gi, giSource, sourceRef, kind, borrowedFromFoodId);
     }
 
     public void addAlias(String alias, long foodId) {
-        jdbc.update("INSERT INTO food_alias (alias, food_id) VALUES (?, ?) ON CONFLICT (alias) DO NOTHING",
+        jdbc.update("INSERT INTO food_alias (alias, food_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                 normalize(alias), foodId);
     }
 
