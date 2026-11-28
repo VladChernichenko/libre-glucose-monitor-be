@@ -2,7 +2,11 @@ package che.glucosemonitorbe.service.nutrition.catalog.sydney;
 
 import che.glucosemonitorbe.service.nutrition.FoodCatalog;
 import che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,6 +23,8 @@ import java.util.Map;
 @Service
 public class SydneyGiImporter {
 
+    private static final Logger log = LoggerFactory.getLogger(SydneyGiImporter.class);
+
     static final String SOURCE = "sydney-gi";
     private static final String MAPPING_RESOURCE = "/food/sydney_gi_mapping.csv";
 
@@ -26,10 +32,13 @@ public class SydneyGiImporter {
 
     private final FoodCatalog catalog;
     private final FoodCatalogRepository repo;
+    private final TransactionTemplate tx;
 
-    public SydneyGiImporter(FoodCatalog catalog, FoodCatalogRepository repo) {
+    public SydneyGiImporter(FoodCatalog catalog, FoodCatalogRepository repo,
+                            PlatformTransactionManager txManager) {
         this.catalog = catalog;
         this.repo = repo;
+        this.tx = new TransactionTemplate(txManager);
     }
 
     public ImportReport importFile(Path csv) throws IOException {
@@ -38,18 +47,23 @@ public class SydneyGiImporter {
             parsed = SydneyGiCsv.parse(in);
         }
         Map<String, String> mapping = loadMapping();
-        int matched = 0;
-        for (SydneyGiRow row : parsed.rows()) {
-            repo.upsertStaging(row, SOURCE);
-            Long foodId = match(row, mapping);
-            if (foodId == null) {
-                continue;
+        parsed.rejected().forEach(r -> log.warn("Sydney GI row rejected: {}", r));
+        // One transaction: a failure leaves the DB untouched, and the index is reloaded only after commit.
+        Integer matched = tx.execute(status -> {
+            int count = 0;
+            for (SydneyGiRow row : parsed.rows()) {
+                repo.upsertStaging(row, SOURCE);
+                Long foodId = match(row, mapping);
+                if (foodId == null) {
+                    continue;
+                }
+                repo.insertGi(foodId, row.gi(), SOURCE, row.foodId(), "measured", null);
+                repo.markStagingMatched(SOURCE, row.foodId(), foodId);
+                repo.deleteBorrowedGi(foodId);
+                count++;
             }
-            repo.insertGi(foodId, row.gi(), SOURCE, row.foodId(), "measured", null);
-            repo.markStagingMatched(SOURCE, row.foodId(), foodId);
-            repo.deleteBorrowedGi(foodId);
-            matched++;
-        }
+            return count;
+        });
         catalog.reload();
         return new ImportReport(parsed.rows().size() + parsed.rejected().size(), matched,
                 parsed.rows().size(), parsed.rejected().size());

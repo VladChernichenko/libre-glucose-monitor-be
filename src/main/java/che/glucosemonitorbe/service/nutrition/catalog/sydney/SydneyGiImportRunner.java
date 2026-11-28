@@ -28,6 +28,10 @@ public class SydneyGiImportRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) throws Exception {
+        if (file == null || file.isBlank()) {
+            log.warn("app.food-catalog.sydney-gi-file is blank; skipping Sydney GI import");
+            return;
+        }
         log.info("Sydney GI import from {}: {}", file, importer.importFile(Path.of(file)));
     }
 }
