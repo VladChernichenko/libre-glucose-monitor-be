@@ -74,10 +74,11 @@ public class FoodCompositionService {
                 fiber += match.fiber100g() * scale;
                 protein += match.protein100g() * scale;
                 fat += match.fat100g() * scale;
-                if ("borrowed".equals(match.giKind()) && match.giBorrowedFrom() != null) {
+                boolean untraceable = "borrowed".equals(match.giKind()) && match.giBorrowedFrom() == null;
+                if ("borrowed".equals(match.giKind()) && !untraceable) {
                     borrowed.add(match.name() + " \u2190 " + match.giBorrowedFrom());
                 }
-                if (match.gi() != null && itemCarbs > 0) {
+                if (match.gi() != null && !untraceable && itemCarbs > 0) {
                     giWeighted += match.gi() * itemCarbs;
                     giWeight += itemCarbs;
                 }

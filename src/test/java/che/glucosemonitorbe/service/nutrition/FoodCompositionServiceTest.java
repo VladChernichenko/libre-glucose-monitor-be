@@ -330,4 +330,22 @@ class FoodCompositionServiceTest {
         NutritionSnapshot snap = service().compose(List.of(new FoodPortion("juice", 200)));
         assertTrue(snap.getGiBorrowedFoods().isEmpty());
     }
+
+    @Test
+    void borrowedGiWithoutDonorIsNotUsed() {
+        var rows = List.of(new che.glucosemonitorbe.service.nutrition.catalog.CatalogRow(
+                1L, "carrot, boiled", "carrot, boiled", "vegetable", 8, 3, 0.8, 0.2, 35, 1, null, 80,
+                39.0, "borrowed", "donor", null));
+        FoodCatalog catalog = new FoodCatalog(
+                che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogIndex.of(rows));
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        FoodCompositionService svc = new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo));
+
+        NutritionSnapshot snap = svc.compose(List.of(new FoodPortion("carrot, boiled", 100)));
+
+        assertNull(snap.getEstimatedGi());
+        assertTrue(snap.getGiBorrowedFoods().isEmpty());
+        assertEquals(8.0, snap.getTotalCarbs(), 0.01);
+    }
 }

@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.ArrayList;
 import java.util.List;
 
 // Stored snapshots may still carry the removed preBolusPauseMinutes; never fail on them.
@@ -33,7 +34,7 @@ public class NutritionSnapshot {
     private List<String> normalizedFoods;
     /** Composed items whose GI is borrowed from a similar food, as "<item> \u2190 <donor>". */
     @Builder.Default
-    private List<String> giBorrowedFoods = new java.util.ArrayList<>();
+    private List<String> giBorrowedFoods = new ArrayList<>();
 
     // Per-food breakdown from AR volume scan (null for non-AR sources)
     private List<FoodMassBreakdown> foodMassBreakdown;
