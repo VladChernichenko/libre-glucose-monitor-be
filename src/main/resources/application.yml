@@ -88,6 +88,11 @@ app:
       access-key-id: ${S3_ACCESS_KEY_ID}
       secret-access-key: ${S3_SECRET_ACCESS_KEY:}
 
+  usda:
+    # FoodData Central key; blank disables the USDA lookup. Env var only, never commit a key.
+    api-key: ${USDA_FDC_API_KEY:}
+    base-url: ${USDA_FDC_BASE_URL:https://api.nal.usda.gov/fdc/v1}
+
   openfoodfacts:
     base-url: ${OFF_BASE_URL:https://world.openfoodfacts.org}
     user-agent: ${OFF_USER_AGENT:GlucoseMonitor/1.0 (open-source, contact via GitHub)}
