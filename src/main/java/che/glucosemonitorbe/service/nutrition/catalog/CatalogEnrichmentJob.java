@@ -25,6 +25,8 @@ public class CatalogEnrichmentJob {
     static final int MISS_LIMIT = 200;
     static final Duration PER_NAME_BUDGET = Duration.ofSeconds(10);
     static final Duration RUN_BUDGET = Duration.ofMinutes(20);
+    /** A donor GI that moved by more than this (e.g. legacy 70 to measured 52) is copied again. */
+    static final double GI_EPSILON = 0.05;
 
     private final CatalogEnrichmentService enrichment;
     private final FoodCatalogRepository repo;
@@ -83,7 +85,7 @@ public class CatalogEnrichmentJob {
         return resolved;
     }
 
-    /** Returns the number of borrowed GIs whose donor changed. */
+    /** Returns the number of borrowed GIs whose donor, or the donor's GI value, changed. */
     int upgradeBorrowedGi() {
         List<Match> all = catalog.all();
         int changed = 0;
@@ -92,7 +94,9 @@ public class CatalogEnrichmentJob {
             List<Match> candidates = all.stream().filter(c -> c.foodId() != food.foodId()).toList();
             Optional<Match> donor = BorrowedGiResolver.findDonor(food.name(), food.category(), candidates);
             if (donor.isEmpty() || donor.get().gi() == null) continue;
-            if (donor.get().name().equals(food.giBorrowedFrom())) continue;
+            boolean sameDonor = donor.get().name().equals(food.giBorrowedFrom());
+            boolean sameGi = food.gi() != null && Math.abs(donor.get().gi() - food.gi()) <= GI_EPSILON;
+            if (sameDonor && sameGi) continue;
             repo.replaceBorrowedGi(food.foodId(), donor.get().gi(), donor.get().foodId());
             changed++;
         }

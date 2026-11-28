@@ -96,6 +96,24 @@ class CatalogEnrichmentJobTest {
     }
 
     @Test
+    void sameDonorWhoseGiChangedIsCopiedAgain() {
+        // a Sydney import replaced the donor's legacy 70 with a measured 52
+        Match food = m(10, "carrot boiled", 70.0, "borrowed", "carrot");
+        when(catalog.all()).thenReturn(List.of(food, m(2, "carrot", 52.0, "measured", null)));
+        assertEquals(1, job.upgradeBorrowedGi());
+        verify(repo).replaceBorrowedGi(10L, 52.0, 2L);
+        verify(catalog).reload();
+    }
+
+    @Test
+    void sameDonorWithinEpsilonIsLeftAlone() {
+        Match food = m(10, "carrot boiled", 39.0, "borrowed", "carrot");
+        when(catalog.all()).thenReturn(List.of(food, m(2, "carrot", 39.04, "legacy", null)));
+        assertEquals(0, job.upgradeBorrowedGi());
+        verify(repo, never()).replaceBorrowedGi(anyLong(), anyDouble(), anyLong());
+    }
+
+    @Test
     void runNightlyNeverThrows() {
         when(repo.pendingMisses(5, 200)).thenThrow(new RuntimeException("db down"));
         when(catalog.all()).thenThrow(new RuntimeException("db down"));
