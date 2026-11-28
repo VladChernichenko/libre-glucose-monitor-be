@@ -1,0 +1,5 @@
+﻿Food ID,Food Name,GI,GL,Serve Size g,Available carb (g/serve),Country,Reference
+1001,Grape,46,8,120,17,Australia,Glucose
+1002,"Grape",59,10,120,17,Canada,Glucose
+1003,"Carrot, boiled",39,2,80,5,Australia,Glucose
+1004,Wattleseed damper,70,20,60,28,Australia,Glucose
