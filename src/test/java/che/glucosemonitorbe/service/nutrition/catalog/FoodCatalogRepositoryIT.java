@@ -61,4 +61,55 @@ class FoodCatalogRepositoryIT {
         assertThat(catalog.find("red quinoa").foodId()).isEqualTo(id);
         assertThat(catalog.find("quinoa").gi()).isEqualTo(53.0);
     }
+
+    @Test
+    void recordMissCountsAttemptsAndResolveMissClosesIt() {
+        repo.recordMiss("  Dragonfruit ");
+        assertThat(attempts("dragonfruit")).isEqualTo(1);
+        repo.recordMiss("dragonfruit");
+        assertThat(attempts("dragonfruit")).isEqualTo(2);
+
+        long id = repo.insertFood("dragonfruit", "dragonfruit", "fruit", 100);
+        repo.resolveMiss("Dragonfruit", id);
+
+        assertThat(jdbc.queryForObject("select resolved_food_id from food_lookup_miss where name = 'dragonfruit'",
+                Long.class)).isEqualTo(id);
+    }
+
+    @Test
+    void pendingMissesRespectMaxAttemptsLimitAndOrder() {
+        jdbc.update("delete from food_lookup_miss");
+        repo.recordMiss("pm-a");
+        repo.recordMiss("pm-b");
+        repo.recordMiss("pm-c");
+        repo.recordMiss("pm-d");
+        repo.recordMiss("pm-a");
+        repo.recordMiss("pm-a"); // attempts 3, newest last_tried
+        long id = repo.insertFood("pm-d", "pm-d", "x", 100);
+        repo.resolveMiss("pm-d", id);
+
+        assertThat(repo.pendingMisses(3, 10)).containsExactly("pm-b", "pm-c");
+        assertThat(repo.pendingMisses(4, 10)).containsExactly("pm-b", "pm-c", "pm-a");
+        assertThat(repo.pendingMisses(3, 1)).containsExactly("pm-b");
+    }
+
+    @Test
+    void replaceBorrowedGiSwapsTheDonor() {
+        long food = repo.insertFood("rbg-food", "rbg-food", "x", 100);
+        long donorA = repo.insertFood("rbg-donor-a", "rbg-donor-a", "x", 100);
+        long donorB = repo.insertFood("rbg-donor-b", "rbg-donor-b", "x", 100);
+        repo.insertGi(food, 40, "borrowed-from:" + donorA, "ref", "borrowed", donorA);
+
+        repo.replaceBorrowedGi(food, 60, donorB);
+
+        var rows = jdbc.queryForList("select gi, borrowed_from_food_id from food_gi where food_id = ?", food);
+        assertThat(rows).hasSize(1);
+        assertThat(((Number) rows.get(0).get("gi")).doubleValue()).isEqualTo(60.0);
+        assertThat(((Number) rows.get(0).get("borrowed_from_food_id")).longValue()).isEqualTo(donorB);
+        assertThat(repo.hasGi(food)).isTrue();
+    }
+
+    private int attempts(String name) {
+        return jdbc.queryForObject("select attempts from food_lookup_miss where name = ?", Integer.class, name);
+    }
 }

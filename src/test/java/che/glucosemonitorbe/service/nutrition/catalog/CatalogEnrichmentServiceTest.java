@@ -58,17 +58,72 @@ class CatalogEnrichmentServiceTest {
         FoodCatalog.Match created = match(42, "quinoa", 55.0);
         when(catalog.all()).thenReturn(List.of(donor));
         when(usda.searchGeneric(eq("Quinoas"), any())).thenReturn(Optional.of(QUINOA));
-        when(repo.insertFood("quinoa", "Quinoas", "grain", 100)).thenReturn(42L);
+        when(repo.insertFood("quinoa, cooked", "Quinoas", "grain", 100)).thenReturn(42L);
         when(catalog.byFoodId(42)).thenReturn(Optional.of(created));
 
         assertThat(service.enrich("Quinoas", Deadline.in(Duration.ofSeconds(3)))).contains(created);
 
         InOrder order = inOrder(repo, catalog);
-        order.verify(repo).insertFood("quinoa", "Quinoas", "grain", 100);
+        order.verify(repo).insertFood("quinoa, cooked", "Quinoas", "grain", 100);
         order.verify(repo).insertNutrient(42, QUINOA_N, "usda-fdc", "168917", 10);
         order.verify(repo).addAlias("Quinoas", 42);
         order.verify(repo).insertGi(42, 55.0, "borrowed-from:7", "168917", "borrowed", 7L);
         order.verify(catalog).reload();
+    }
+
+    @Test
+    void brownRiceBecomesItsOwnFoodNotTheExistingRice() {
+        UsdaFood brown = new UsdaFood(169704, "Rice, brown, long-grain, cooked", "grain", QUINOA_N);
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.of(brown));
+        when(repo.insertFood(any(), any(), any(), anyDouble())).thenReturn(43L);
+
+        service.enrich("brown rice", Deadline.in(Duration.ofSeconds(3)));
+
+        verify(repo).insertFood("rice, brown, long-grain, cooked", "brown rice", "grain", 100);
+        verify(repo, never()).insertFood(eq("rice"), any(), any(), anyDouble());
+    }
+
+    @Test
+    void donorThatIsTheFoodItselfGivesNoGiRow() {
+        when(catalog.all()).thenReturn(List.of(match(42, "quinoa, cooked", 55.0)));
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.of(QUINOA));
+        when(repo.insertFood(any(), any(), any(), anyDouble())).thenReturn(42L);
+
+        service.enrich("quinoa", Deadline.in(Duration.ofSeconds(3)));
+
+        verify(repo, never()).insertGi(anyLong(), anyDouble(), any(), any(), any(), any());
+    }
+
+    @Test
+    void foodThatAlreadyHasGiGetsNoBorrowedRow() {
+        when(catalog.all()).thenReturn(List.of(match(7, "quinoa porridge", 55.0)));
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.of(QUINOA));
+        when(repo.insertFood(any(), any(), any(), anyDouble())).thenReturn(42L);
+        when(repo.hasGi(42)).thenReturn(true);
+
+        service.enrich("quinoa", Deadline.in(Duration.ofSeconds(3)));
+
+        verify(repo, never()).insertGi(anyLong(), anyDouble(), any(), any(), any(), any());
+    }
+
+    @Test
+    void reloadFailureAfterCommitIsNotRecordedAsAMiss() {
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.of(QUINOA));
+        when(repo.insertFood(any(), any(), any(), anyDouble())).thenReturn(42L);
+        doThrow(new IllegalStateException("db down")).when(catalog).reload();
+
+        assertThat(service.enrich("quinoa", Deadline.in(Duration.ofSeconds(3)))).isEmpty();
+
+        verify(repo, never()).recordMiss(any());
+    }
+
+    @Test
+    void longNamesAreTruncatedBeforeRecordingTheMiss() {
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.empty());
+
+        service.enrich("x".repeat(500), Deadline.in(Duration.ofSeconds(3)));
+
+        verify(repo).recordMiss("x".repeat(200));
     }
 
     @Test

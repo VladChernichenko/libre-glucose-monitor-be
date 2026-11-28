@@ -3,6 +3,7 @@ package che.glucosemonitorbe.service.nutrition.catalog;
 import che.glucosemonitorbe.service.nutrition.catalog.sydney.SydneyGiRow;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Locale;
@@ -112,6 +113,11 @@ public class FoodCatalogRepository {
                 foodId, source, sourceRef);
     }
 
+    public boolean hasGi(long foodId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM food_gi WHERE food_id = ?)", Boolean.class, foodId));
+    }
+
     /** Drops borrowed GI rows of a food once a measured value exists; returns rows removed. */
     public int deleteBorrowedGi(long foodId) {
         return jdbc.update("DELETE FROM food_gi WHERE food_id = ? AND kind = 'borrowed'", foodId);
@@ -124,10 +130,10 @@ public class FoodCatalogRepository {
 
     /** Counts one failed enrichment attempt for a name. */
     public void recordMiss(String name) {
-        jdbc.update("""
-                INSERT INTO food_lookup_miss (name, attempts) VALUES (?, 1)
-                ON CONFLICT (name) DO UPDATE
-                SET attempts = food_lookup_miss.attempts + 1, last_tried = now()""", normalize(name));
+        String key = normalize(name);
+        jdbc.update("INSERT INTO food_lookup_miss (name, attempts) VALUES (?, 0) ON CONFLICT DO NOTHING", key);
+        jdbc.update("UPDATE food_lookup_miss SET attempts = attempts + 1, last_tried = now() WHERE name = ?",
+                key);
     }
 
     public void resolveMiss(String name, long foodId) {
@@ -144,6 +150,7 @@ public class FoodCatalogRepository {
     }
 
     /** Swaps a food's borrowed GI rows for one borrowed from the given donor. */
+    @Transactional
     public void replaceBorrowedGi(long foodId, double gi, long donorFoodId) {
         deleteBorrowedGi(foodId);
         insertGi(foodId, gi, "borrowed-from:" + donorFoodId, String.valueOf(donorFoodId), "borrowed",

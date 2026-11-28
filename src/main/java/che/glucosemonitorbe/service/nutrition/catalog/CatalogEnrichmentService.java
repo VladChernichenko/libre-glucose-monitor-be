@@ -47,6 +47,7 @@ public class CatalogEnrichmentService {
 
     static final int NUTRIENT_PRIORITY = 10;
     static final String NUTRIENT_SOURCE = "usda-fdc";
+    private static final int MAX_NAME_LENGTH = 200;
     private static final double TYPICAL_SERVING_G = 100;
 
     private final FoodCatalog catalog;
@@ -76,44 +77,62 @@ public class CatalogEnrichmentService {
         if (deadline.passed() || !usda.enabled()) {
             return miss(name);
         }
+        Optional<UsdaFood> hit;
         try {
-            Optional<UsdaFood> hit = search(name, deadline);
-            if (hit.isEmpty()) return miss(name);
-            Long id = write(name, hit.get());
-            if (id == null) return miss(name);
-            catalog.reload(); // only after commit
-            return catalog.byFoodId(id);
-        } catch (RuntimeException e) {
-            log.warn("Catalog enrichment for '{}' failed: {}", name, e.getClass().getSimpleName());
-            return miss(name);
-        }
-    }
-
-    private Optional<UsdaFood> search(String name, Deadline deadline) {
-        Duration budget = deadline.remaining();
-        Future<Optional<UsdaFood>> call;
-        try {
-            call = executor.submit(() -> usda.searchGeneric(name, budget));
+            hit = search(name, deadline);
         } catch (RejectedExecutionException e) {
+            log.warn("USDA enrichment for '{}' skipped: executor saturated", name);
             return Optional.empty();
         }
+        if (hit.isEmpty()) return miss(name);
+        Long id;
+        try {
+            id = write(name, hit.get());
+        } catch (RuntimeException e) {
+            log.warn("Catalog enrichment write for '{}' failed: {}", name, e.toString());
+            return miss(name);
+        }
+        if (id == null) return miss(name);
+        try {
+            catalog.reload(); // only after commit
+        } catch (RuntimeException e) {
+            // the food is committed; do not record a miss for it
+            log.warn("Catalog reload after enriching '{}' failed: {}", name, e.toString());
+            return Optional.empty();
+        }
+        return catalog.byFoodId(id);
+    }
+
+    /** Throws {@link RejectedExecutionException} when the pool is saturated. */
+    private Optional<UsdaFood> search(String name, Deadline deadline) {
+        Duration budget = deadline.remaining();
+        Future<Optional<UsdaFood>> call = executor.submit(() -> usda.searchGeneric(name, budget));
         try {
             return call.get(budget.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            call.cancel(true);
+            cancel(call);
             log.warn("USDA enrichment for '{}' exceeded its deadline", name);
             return Optional.empty();
         } catch (InterruptedException e) {
-            call.cancel(true);
+            cancel(call);
             Thread.currentThread().interrupt();
             return Optional.empty();
         } catch (ExecutionException e) {
+            // class name only: messages may echo the request URI (and the API key)
             log.warn("USDA enrichment for '{}' failed: {}", name, e.getCause().getClass().getSimpleName());
             return Optional.empty();
         }
     }
 
+    /** Cancels and, if it never started, drops the task from the queue (ThreadPoolExecutor has no remove-on-cancel). */
+    private void cancel(Future<?> call) {
+        call.cancel(true);
+        executor.remove((Runnable) call);
+    }
+
     private Long write(String name, UsdaFood food) {
+        // The full USDA description is the identity: its first segment would merge distinct foods
+        // ("Rice, brown, ..." into "rice") and its priority-10 nutrients would override the existing row.
         String canonical = canonical(food.description());
         if (canonical.isEmpty()) return null;
         return tx.execute(status -> {
@@ -121,29 +140,33 @@ public class CatalogEnrichmentService {
             repo.insertNutrient(id, food.per100g(), NUTRIENT_SOURCE, String.valueOf(food.fdcId()),
                     NUTRIENT_PRIORITY);
             repo.addAlias(name, id);
-            BorrowedGiResolver.findDonor(canonical, food.category(), catalog.all())
-                    .filter(d -> d.gi() != null)
-                    .ifPresent(d -> repo.insertGi(id, d.gi(), "borrowed-from:" + d.foodId(),
-                            String.valueOf(food.fdcId()), "borrowed", d.foodId()));
-            repo.resolveMiss(name, id);
+            if (!repo.hasGi(id)) {
+                BorrowedGiResolver.findDonor(canonical, food.category(), catalog.all())
+                        .filter(d -> d.gi() != null && d.foodId() != id)
+                        .ifPresent(d -> repo.insertGi(id, d.gi(), "borrowed-from:" + d.foodId(),
+                                String.valueOf(food.fdcId()), "borrowed", d.foodId()));
+            }
+            repo.resolveMiss(key(name), id);
             return id;
         });
     }
 
     private Optional<FoodCatalog.Match> miss(String name) {
         try {
-            repo.recordMiss(name);
+            repo.recordMiss(key(name));
         } catch (RuntimeException e) {
-            log.warn("Could not record catalog miss '{}': {}", name, e.getClass().getSimpleName());
+            log.warn("Could not record catalog miss '{}': {}", name, e.toString());
         }
         return Optional.empty();
     }
 
-    /** "Quinoa, cooked" becomes "quinoa". */
+    private static String key(String name) {
+        String n = name.trim();
+        return n.length() > MAX_NAME_LENGTH ? n.substring(0, MAX_NAME_LENGTH) : n;
+    }
+
+    /** The lowercase, trimmed full USDA description ("Quinoa, cooked" becomes "quinoa, cooked"). */
     static String canonical(String description) {
-        if (description == null) return "";
-        int comma = description.indexOf(',');
-        String head = comma < 0 ? description : description.substring(0, comma);
-        return head.toLowerCase(Locale.ROOT).trim();
+        return description == null ? "" : description.toLowerCase(Locale.ROOT).trim();
     }
 }
