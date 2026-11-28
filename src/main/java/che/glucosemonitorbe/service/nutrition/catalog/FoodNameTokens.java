@@ -15,7 +15,14 @@ public final class FoodNameTokens {
             "raw", "cooked", "boiled", "fresh", "fried", "baked", "steamed", "grilled", "roasted",
             "with", "and", "without");
 
+    private static final Pattern CONTROL = Pattern.compile("[\\p{Cntrl}\\u0085\\u2028\\u2029]");
+
     private FoodNameTokens() {}
+
+    /** User text made safe for a log line: CR, LF and other control characters become spaces. */
+    public static String loggable(String text) {
+        return text == null ? null : CONTROL.matcher(text).replaceAll(" ");
+    }
 
     public static List<String> tokens(String name, boolean dropPrepWords) {
         List<String> out = new ArrayList<>();

@@ -137,21 +137,30 @@ class CatalogEnrichmentServiceTest {
     }
 
     @Test
-    void passedDeadlineSkipsTheClientAndRecordsTheMiss() {
+    void passedDeadlineSkipsTheClientAndRecordsAnUntriedMiss() {
         assertThat(service.enrich("quinoa", Deadline.in(Duration.ofSeconds(-1)))).isEmpty();
 
         verify(usda, never()).searchGeneric(any(), any());
-        verify(repo).recordMiss("quinoa");
+        verify(repo).recordUntriedMiss("quinoa");
+        verify(repo, never()).recordMiss(any());
     }
 
     @Test
-    void disabledClientRecordsTheMiss() {
+    void disabledClientRecordsAnUntriedMiss() {
         when(usda.enabled()).thenReturn(false);
 
         assertThat(service.enrich("quinoa", Deadline.in(Duration.ofSeconds(3)))).isEmpty();
 
         verify(usda, never()).searchGeneric(any(), any());
-        verify(repo).recordMiss("quinoa");
+        verify(repo).recordUntriedMiss("quinoa");
+        verify(repo, never()).recordMiss(any());
+    }
+
+    @Test
+    void unexpectedFailureIsSwallowed() {
+        when(catalog.find(any())).thenThrow(new IllegalStateException("index broken"));
+
+        assertThat(service.enrich("quinoa", Deadline.in(Duration.ofSeconds(3)))).isEmpty();
     }
 
     @Test

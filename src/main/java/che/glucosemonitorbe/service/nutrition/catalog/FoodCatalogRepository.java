@@ -136,6 +136,12 @@ public class FoodCatalogRepository {
                 key);
     }
 
+    /** Remembers a name that was never sent to USDA (lookups disabled or out of time): attempts stay as they are. */
+    public void recordUntriedMiss(String name) {
+        jdbc.update("INSERT INTO food_lookup_miss (name, attempts) VALUES (?, 0) ON CONFLICT DO NOTHING",
+                normalize(name));
+    }
+
     public void resolveMiss(String name, long foodId) {
         jdbc.update("UPDATE food_lookup_miss SET resolved_food_id = ? WHERE name = ?",
                 foodId, normalize(name));

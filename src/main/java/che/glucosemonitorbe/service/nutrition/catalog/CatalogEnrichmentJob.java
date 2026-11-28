@@ -77,7 +77,7 @@ public class CatalogEnrichmentJob {
                     resolved++;
                 }
             } catch (RuntimeException e) {
-                log.warn("Retry of catalog miss '{}' failed: {}", name, e.toString());
+                log.warn("Retry of catalog miss '{}' failed: {}", FoodNameTokens.loggable(name), e.toString());
             }
         }
         return resolved;

@@ -61,17 +61,17 @@ public class UsdaFdcClient {
                     HttpRequest.newBuilder(uri).timeout(timeout).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             if (resp.statusCode() / 100 != 2) {
-                log.warn("USDA FDC search '{}' failed: HTTP {}", query, resp.statusCode());
+                log.warn("USDA FDC search '{}' failed: HTTP {}", FoodNameTokens.loggable(query), resp.statusCode());
                 return Optional.empty();
             }
             return pick(mapper.readTree(resp.body()), tokens, query);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            log.warn("USDA FDC search '{}' interrupted", query);
+            log.warn("USDA FDC search '{}' interrupted", FoodNameTokens.loggable(query));
             return Optional.empty();
         } catch (Exception e) {
             // class name only: exception messages may echo the request URI (and thus the key)
-            log.warn("USDA FDC search '{}' failed: {}", query, e.getClass().getSimpleName());
+            log.warn("USDA FDC search '{}' failed: {}", FoodNameTokens.loggable(query), e.getClass().getSimpleName());
             return Optional.empty();
         }
     }

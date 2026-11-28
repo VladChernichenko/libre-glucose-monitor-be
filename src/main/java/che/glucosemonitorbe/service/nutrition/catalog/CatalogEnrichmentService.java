@@ -6,6 +6,7 @@ import che.glucosemonitorbe.service.nutrition.catalog.usda.UsdaFood;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
@@ -24,6 +25,11 @@ import java.util.concurrent.TimeoutException;
  * Turns a catalog miss into a catalog row: looks the name up in USDA FoodData Central and writes
  * the food, nutrient row, alias and (when a similar food has one) a borrowed GI in one transaction.
  * The USDA call runs on a small daemon pool so a slow server cannot outlive the caller's deadline.
+ *
+ * <p>Callers (note saves) are often inside their own transaction. The USDA wait happens before any
+ * write, and every write here (food rows and miss bookkeeping) runs in its own
+ * {@code REQUIRES_NEW} transaction, so a failure cannot mark the caller's transaction rollback-only
+ * and the caller's rollback cannot undo a committed catalog row. {@link #enrich} never throws.
  */
 @Slf4j
 @Service
@@ -67,37 +73,48 @@ public class CatalogEnrichmentService {
         this.repo = repo;
         this.usda = usda;
         this.tx = new TransactionTemplate(txManager);
+        this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         executor.allowCoreThreadTimeOut(true);
     }
 
+    /** Never throws: any failure is logged and reported as no match. */
     public Optional<FoodCatalog.Match> enrich(String name, Deadline deadline) {
+        try {
+            return enrichOrThrow(name, deadline);
+        } catch (RuntimeException e) {
+            log.warn("Catalog enrichment for '{}' failed: {}", FoodNameTokens.loggable(name), e.toString());
+            return Optional.empty();
+        }
+    }
+
+    private Optional<FoodCatalog.Match> enrichOrThrow(String name, Deadline deadline) {
         if (name == null || name.isBlank()) return Optional.empty();
         FoodCatalog.Match existing = catalog.find(name);
         if (existing != null) return Optional.of(existing);
         if (deadline.passed() || !usda.enabled()) {
-            return miss(name);
+            return miss(name, false);
         }
         Optional<UsdaFood> hit;
         try {
             hit = search(name, deadline);
         } catch (RejectedExecutionException e) {
-            log.warn("USDA enrichment for '{}' skipped: executor saturated", name);
+            log.warn("USDA enrichment for '{}' skipped: executor saturated", FoodNameTokens.loggable(name));
             return Optional.empty();
         }
-        if (hit.isEmpty()) return miss(name);
+        if (hit.isEmpty()) return miss(name, true);
         Long id;
         try {
             id = write(name, hit.get());
         } catch (RuntimeException e) {
-            log.warn("Catalog enrichment write for '{}' failed: {}", name, e.toString());
-            return miss(name);
+            log.warn("Catalog enrichment write for '{}' failed: {}", FoodNameTokens.loggable(name), e.toString());
+            return miss(name, true);
         }
-        if (id == null) return miss(name);
+        if (id == null) return miss(name, true);
         try {
-            catalog.reload(); // only after commit
+            catalog.reload(); // only after the REQUIRES_NEW write committed
         } catch (RuntimeException e) {
             // the food is committed; do not record a miss for it
-            log.warn("Catalog reload after enriching '{}' failed: {}", name, e.toString());
+            log.warn("Catalog reload after enriching '{}' failed: {}", FoodNameTokens.loggable(name), e.toString());
             return Optional.empty();
         }
         return catalog.byFoodId(id);
@@ -111,7 +128,7 @@ public class CatalogEnrichmentService {
             return call.get(budget.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             cancel(call);
-            log.warn("USDA enrichment for '{}' exceeded its deadline", name);
+            log.warn("USDA enrichment for '{}' exceeded its deadline", FoodNameTokens.loggable(name));
             return Optional.empty();
         } catch (InterruptedException e) {
             cancel(call);
@@ -119,7 +136,8 @@ public class CatalogEnrichmentService {
             return Optional.empty();
         } catch (ExecutionException e) {
             // class name only: messages may echo the request URI (and the API key)
-            log.warn("USDA enrichment for '{}' failed: {}", name, e.getCause().getClass().getSimpleName());
+            log.warn("USDA enrichment for '{}' failed: {}", FoodNameTokens.loggable(name),
+                    e.getCause().getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -151,11 +169,15 @@ public class CatalogEnrichmentService {
         });
     }
 
-    private Optional<FoodCatalog.Match> miss(String name) {
+    /** {@code attempted}: USDA was actually asked; an untried miss does not count an attempt. */
+    private Optional<FoodCatalog.Match> miss(String name, boolean attempted) {
         try {
-            repo.recordMiss(key(name));
+            tx.executeWithoutResult(status -> {
+                if (attempted) repo.recordMiss(key(name));
+                else repo.recordUntriedMiss(key(name));
+            });
         } catch (RuntimeException e) {
-            log.warn("Could not record catalog miss '{}': {}", name, e.toString());
+            log.warn("Could not record catalog miss '{}': {}", FoodNameTokens.loggable(name), e.toString());
         }
         return Optional.empty();
     }
