@@ -23,4 +23,10 @@ class FoodNameTokensTest {
     void nullYieldsEmpty() {
         assertEquals(List.of(), FoodNameTokens.tokens(null, true));
     }
+
+    @Test
+    void loggableReplacesLineBreaksAndControlCharacters() {
+        assertEquals("rice  FAKE LOG LINE x", FoodNameTokens.loggable("rice\r\nFAKE LOG LINE\u0007x"));
+        assertEquals("a b", FoodNameTokens.loggable("a\u2028b"));
+    }
 }

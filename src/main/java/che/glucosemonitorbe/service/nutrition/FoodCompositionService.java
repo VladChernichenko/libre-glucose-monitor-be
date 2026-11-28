@@ -2,6 +2,7 @@ package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.dto.OFFProductDto;
 import che.glucosemonitorbe.service.nutrition.catalog.CatalogEnrichmentService;
+import che.glucosemonitorbe.service.nutrition.catalog.FoodNameTokens;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -13,6 +14,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,9 +24,11 @@ import java.util.regex.Pattern;
  * glycemic load. Grams scale the per-100 g catalog row. Glycemic load is
  * {@code GI × max(0, carbs − fiber) / 100} and is not stored in the catalog.
  *
- * <p>Lookup order per item: local SQLite {@link FoodCatalog} (includes GI) → on miss,
- * {@link CatalogEnrichmentService} (USDA, written into the catalog) → {@link OpenFoodFactsService} barcode or name search → {@code toNutritionSnapshot}.
- * OFF is optional (absent when Mongo-backed OFF is disabled).
+ * <p>Lookup order per item: the Postgres-backed {@link FoodCatalog} (in-memory index, includes GI)
+ * → on miss, {@link CatalogEnrichmentService} (USDA, written into the catalog) → {@link OpenFoodFactsService}
+ * barcode or name search → {@code toNutritionSnapshot}. OFF is optional (absent when Mongo-backed
+ * OFF is disabled). Live enrichment runs only for named foods (photo items, typed ingredients),
+ * never for words that appear only in a free-text note comment.
  */
 @Slf4j
 @Service
@@ -66,6 +71,11 @@ public class FoodCompositionService {
     }
 
     public NutritionSnapshot compose(List<FoodPortion> items) {
+        return compose(items, Set.of());
+    }
+
+    /** {@code noEnrichKeys}: lowercase trimmed names that may match the catalog or OFF but are never sent to USDA. */
+    private NutritionSnapshot compose(List<FoodPortion> items, Set<String> noEnrichKeys) {
         double carbs = 0, fiber = 0, protein = 0, fat = 0;
         double giWeighted = 0, giWeight = 0;
         boolean anyCatalog = false;
@@ -77,7 +87,7 @@ public class FoodCompositionService {
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
             FoodCatalog.Match match = catalog.find(item.name());
-            if (match == null && enrichment != null) {
+            if (match == null && enrichment != null && !noEnrichKeys.contains(key(item.name()))) {
                 match = enrichment.enrich(item.name(), deadline).orElse(null);
             }
             if (match != null) {
@@ -148,22 +158,18 @@ public class FoodCompositionService {
             return manualCarbs(loggedCarbs);
         }
         List<FoodPortion> portions = new ArrayList<>();
-        boolean anyGrams = false;
-        for (String segment : text.split("(?i)\\s*(?:,|;|\\band\\b|\\bwith\\b)\\s*")) {
-            String part = segment.trim();
-            if (part.isBlank() || !LETTERS.matcher(part).find()) continue;
-            Matcher grams = GRAMS.matcher(part);
-            if (grams.find()) {
-                anyGrams = true;
-                double g = Double.parseDouble(grams.group(1));
-                String name = grams.replaceAll(" ").replaceAll("\\s+", " ").trim();
-                portions.add(new FoodPortion(name, g, false));
-            } else {
-                portions.add(new FoodPortion(part, 0, true));
-            }
+        boolean anyGrams = parsePortions(detailed, portions);
+        Set<String> enrichable = new HashSet<>();
+        portions.forEach(p -> enrichable.add(key(p.name())));
+        // a free-text comment may still match the catalog or OFF, but is never sent to USDA or logged as a miss
+        int fromComment = portions.size();
+        anyGrams |= parsePortions(comment, portions);
+        Set<String> commentOnly = new HashSet<>();
+        for (FoodPortion p : portions.subList(fromComment, portions.size())) {
+            if (!enrichable.contains(key(p.name()))) commentOnly.add(key(p.name()));
         }
         if (portions.isEmpty()) return manualCarbs(loggedCarbs);
-        NutritionSnapshot snapshot = compose(portions);
+        NutritionSnapshot snapshot = compose(portions, commentOnly);
         if (!anyGrams && loggedCarbs > 0 && snapshot.getTotalCarbs() != null && snapshot.getTotalCarbs() > 0) {
             double factor = loggedCarbs / snapshot.getTotalCarbs();
             snapshot.setTotalCarbs(round1(loggedCarbs));
@@ -176,6 +182,30 @@ public class FoodCompositionService {
             }
         }
         return snapshot;
+    }
+
+    /** Adds one portion per comma / ";" / "and" / "with" segment; returns whether any had grams. */
+    private static boolean parsePortions(String text, List<FoodPortion> out) {
+        if (text == null || text.isBlank()) return false;
+        boolean anyGrams = false;
+        for (String segment : text.split("(?i)\\s*(?:,|;|\\band\\b|\\bwith\\b)\\s*")) {
+            String part = segment.trim();
+            if (part.isBlank() || !LETTERS.matcher(part).find()) continue;
+            Matcher grams = GRAMS.matcher(part);
+            if (grams.find()) {
+                anyGrams = true;
+                double g = Double.parseDouble(grams.group(1));
+                String name = grams.replaceAll(" ").replaceAll("\\s+", " ").trim();
+                out.add(new FoodPortion(name, g, false));
+            } else {
+                out.add(new FoodPortion(part, 0, true));
+            }
+        }
+        return anyGrams;
+    }
+
+    private static String key(String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
     }
 
     private NutritionSnapshot resolveOff(FoodPortion item) {
@@ -197,7 +227,7 @@ public class FoodCompositionService {
             NutritionSnapshot snap = openFoodFacts.toNutritionSnapshot(p, grams);
             if (!plausiblePortion(snap, grams)) {
                 log.warn("Open Food Facts hit rejected for '{}': carbs {} g in {} g portion",
-                        key, snap.getTotalCarbs(), grams);
+                        FoodNameTokens.loggable(key), snap.getTotalCarbs(), grams);
                 return null;
             }
             if (item.grams() <= 0 || item.massEstimated()) {
@@ -205,7 +235,8 @@ public class FoodCompositionService {
             }
             return snap;
         } catch (RuntimeException e) {
-            log.warn("Open Food Facts fallback failed for '{}': {}", key, e.getMessage());
+            log.warn("Open Food Facts fallback failed for '{}': {}", FoodNameTokens.loggable(key),
+                    FoodNameTokens.loggable(e.getMessage()));
             return null;
         }
     }
@@ -270,7 +301,7 @@ public class FoodCompositionService {
         if (items == null) return List.of();
         for (FoodPortion item : items) {
             if (item == null || item.name() == null || item.name().isBlank()) continue;
-            String key = item.name().trim().toLowerCase(Locale.ROOT);
+            String key = key(item.name());
             FoodPortion prior = byName.get(key);
             if (prior == null) {
                 byName.put(key, new FoodPortion(item.name().trim(), Math.max(0, item.grams()), item.massEstimated()));

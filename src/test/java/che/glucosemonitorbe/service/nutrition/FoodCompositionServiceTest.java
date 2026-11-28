@@ -380,4 +380,32 @@ class FoodCompositionServiceTest {
         assertEquals("UNMATCHED", snap.getSource());
         verify(off, times(3)).searchProducts(any(), anyInt());
     }
+
+    @Test
+    void commentWordsAreNeverSentToUsdaNorRecordedAsMisses() {
+        UsdaFdcClient usda = mock(UsdaFdcClient.class);
+        when(usda.enabled()).thenReturn(true);
+        when(usda.searchGeneric(any(), any())).thenReturn(Optional.empty());
+        FoodCatalogRepository catalogRepo = mock(FoodCatalogRepository.class);
+        CatalogEnrichmentService enrichment = new CatalogEnrichmentService(
+                TestCatalogs.fromLegacySeed(), catalogRepo, usda,
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        FoodCompositionService service = new FoodCompositionService(TestCatalogs.fromLegacySeed(),
+                new GlycemicPatternMatchingService(repo), null, enrichment);
+
+        NutritionSnapshot snap = service.composeFromText("rice 150 g", "felt dizzy at the gym", null);
+
+        assertEquals("FOOD_CATALOG", snap.getSource());
+        verify(usda, never()).searchGeneric(any(), any());
+        verify(catalogRepo, never()).recordMiss(any());
+        verify(catalogRepo, never()).recordUntriedMiss(any());
+
+        service.composeFromText("zorblax 100 g", "felt dizzy", null);
+
+        verify(usda).searchGeneric(eq("zorblax"), any());
+        verify(catalogRepo).recordMiss("zorblax");
+        verify(catalogRepo, never()).recordMiss("felt dizzy");
+    }
 }
