@@ -139,4 +139,38 @@ class UsdaFdcClientTest {
         status = 200;
         assertThat(client("k").searchGeneric("quinoa", Duration.ofSeconds(1))).isEmpty();
     }
+
+    @Test
+    void blackBeansSkipsTheDryMatureSeedsForm() {
+        body = "{\"foods\":[" + food(1, "Beans, black, mature seeds, raw", "Legumes", n(1005, 62.4)) + ","
+                + food(2, "Beans, black, mature seeds, cooked, boiled, without salt", "Legumes",
+                n(1005, 23.7)) + "]}";
+        Optional<UsdaFood> r = client("k").searchGeneric("black beans", Duration.ofSeconds(2));
+        assertThat(r).isPresent();
+        assertThat(r.get().fdcId()).isEqualTo(2L);
+        assertThat(r.get().per100g().carbs100g()).isEqualTo(23.7);
+    }
+
+    @Test
+    void splitPeasSkipsTheDryMatureSeedsForm() {
+        body = "{\"foods\":[" + food(1, "Peas, green, split, mature seeds, raw", "Legumes", n(1005, 60.4)) + ","
+                + food(2, "Peas, split, mature seeds, cooked, boiled, without salt", "Legumes",
+                n(1005, 21.1)) + "]}";
+        Optional<UsdaFood> r = client("k").searchGeneric("split peas", Duration.ofSeconds(2));
+        assertThat(r).isPresent();
+        assertThat(r.get().fdcId()).isEqualTo(2L);
+    }
+
+    @Test
+    void farroSkipsTheDryFormUnlessDryIsAsked() {
+        String dry = food(1, "Farro, pearled, dry, raw", "Cereal Grains and Pasta", n(1005, 72));
+        String cooked = food(2, "Farro, pearled, cooked", "Cereal Grains and Pasta", n(1005, 26));
+        body = "{\"foods\":[" + dry + "," + cooked + "]}";
+        assertThat(client("k").searchGeneric("farro", Duration.ofSeconds(2)).orElseThrow().fdcId()).isEqualTo(2L);
+
+        body = "{\"foods\":[" + dry + "]}";
+        assertThat(client("k").searchGeneric("farro", Duration.ofSeconds(2))).isEmpty();
+        assertThat(client("k").searchGeneric("dry farro", Duration.ofSeconds(2)).orElseThrow().fdcId())
+                .isEqualTo(1L);
+    }
 }

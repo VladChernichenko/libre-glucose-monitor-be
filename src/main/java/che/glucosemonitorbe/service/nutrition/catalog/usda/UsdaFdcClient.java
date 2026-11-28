@@ -29,6 +29,10 @@ public class UsdaFdcClient {
     private static final int PROTEIN = 1003;
     private static final int FAT = 1004;
     private static final int KCAL = 1008;
+    /** Forms whose per-100 g carbs are far above the food as eaten (dry beans ~62 g vs ~24 g cooked). */
+    private static final Set<String> DRY_FORM_WORDS = Set.of(
+            "uncooked", "dry", "dried", "dehydrated", "flour", "powder", "puffed");
+    private static final String DRY_SEEDS_PHRASE = "mature seeds, raw";
 
     private final UsdaProperties props;
     private final ObjectMapper mapper;
@@ -74,6 +78,7 @@ public class UsdaFdcClient {
 
     private Optional<UsdaFood> pick(JsonNode root, List<String> tokens, String queryText) {
         Set<String> asked = Set.copyOf(FoodNameTokens.tokens(queryText, true));
+        Set<String> queryWords = Set.copyOf(FoodNameTokens.tokens(queryText, false));
         for (JsonNode f : root.path("foods")) {
             String type = f.path("dataType").asText("");
             if (!type.equals("Foundation") && !type.equals("SR Legacy")) continue;
@@ -83,6 +88,7 @@ public class UsdaFdcClient {
             // first segment must name only what was asked for (prep words ignored): rejects "Rice cakes, ..." for "rice"
             List<String> head = FoodNameTokens.tokens(lower.split(",", 2)[0], true);
             if (head.isEmpty() || !asked.containsAll(head)) continue;
+            if (dryForm(lower, queryWords)) continue;
             Double carbs = nutrient(f, CARBS);
             if (carbs == null) continue;
             NutrientValues nv = new NutrientValues(carbs, orZero(nutrient(f, FIBER)),
@@ -91,6 +97,14 @@ public class UsdaFdcClient {
                     f.path("foodCategory").asText(null), nv));
         }
         return Optional.empty();
+    }
+
+    /** A dry/uncooked form the query did not ask for ("dry farro" may pick "Farro, pearled, dry, raw"). */
+    static boolean dryForm(String lowerDescription, Set<String> queryWords) {
+        for (String w : FoodNameTokens.tokens(lowerDescription, false)) {
+            if (DRY_FORM_WORDS.contains(w) && !queryWords.contains(w)) return true;
+        }
+        return lowerDescription.contains(DRY_SEEDS_PHRASE) && !queryWords.contains("raw");
     }
 
     private static Double nutrient(JsonNode food, int id) {
