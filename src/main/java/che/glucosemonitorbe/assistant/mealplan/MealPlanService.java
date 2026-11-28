@@ -81,6 +81,11 @@ public class MealPlanService {
 
     /** @param now the user's wall time (calculator meal windows, optimizer); freshness uses the clock. */
     public MealPlan plan(UUID userId, NutritionSnapshot n, LocalDateTime now) {
+        // a borrowed GI shapes the dose, so the card must say so
+        return planIgnoringGiProvenance(userId, n, now).withGiBorrowedFoods(n.getGiBorrowedFoods());
+    }
+
+    private MealPlan planIgnoringGiProvenance(UUID userId, NutritionSnapshot n, LocalDateTime now) {
         if (n.getPatternName() == null) {
             patterns.enrich(n);
         }

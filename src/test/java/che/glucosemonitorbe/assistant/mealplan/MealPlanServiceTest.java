@@ -279,6 +279,25 @@ class MealPlanServiceTest {
     }
 
     @Test
+    void borrowedGiFoodsArePassedToThePlan() {
+        dose(3.0);
+        nutrition.setGiBorrowedFoods(List.of("teff \u2190 millet"));
+
+        assertThat(service.plan(USER, nutrition, NOW).giBorrowedFoods()).containsExactly("teff \u2190 millet");
+
+        when(freshness.freshReading(USER, INSTANT)).thenReturn(Optional.empty());
+        assertThat(service.plan(USER, nutrition, NOW).giBorrowedFoods()).containsExactly("teff \u2190 millet");
+    }
+
+    @Test
+    void planWithoutBorrowedGiHasAnEmptyList() {
+        dose(3.0);
+        nutrition.setGiBorrowedFoods(null);
+
+        assertThat(service.plan(USER, nutrition, NOW).giBorrowedFoods()).isEmpty();
+    }
+
+    @Test
     void historyDoseAttachedWithTheCalculatorsOwnTerms() {
         dose(3.0);
         nutrition.setFoodMassBreakdown(List.of(

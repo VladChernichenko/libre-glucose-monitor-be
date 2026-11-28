@@ -181,6 +181,43 @@ class MealPrepFlowTest {
     }
 
     @Test
+    void borrowedGiFoodsArePersistedOnThePlanCard() throws Exception {
+        MealPlan borrowed = new MealPlan(new NutritionRange(36, 40, 44), new NutritionRange(2, 2, 2),
+                new NutritionRange(5, 5, 5), new NutritionRange(4, 4, 4), 55.0, null, 4.0, null,
+                new PauseChoice(15, List.of(), 10.37, 5.6, "x"), false, null, List.of("teff \u2190 millet"));
+        when(planService.plan(eq(user), any(), eq(NOW))).thenReturn(borrowed);
+        llmSays("4 U with a 15 min pause.");
+
+        flow.mealPrep(user, userMessage, new IncomingMessage("40 g teff", null, NOW, ZONE),
+                List.of(new IntentClassifier.FoodItem("teff", 40.0)), "en", events::add);
+
+        AssistantEvent.Plan plan = (AssistantEvent.Plan) events.get(0);
+        assertEquals(List.of("teff \u2190 millet"), plan.plan().giBorrowedFoods());
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(repository, atLeastOnce()).save(saved.capture());
+        ChatMessage reply = saved.getAllValues().stream().filter(m -> plan.messageId().equals(m.getId()))
+                .reduce((a, c) -> c).orElseThrow();
+        com.fasterxml.jackson.databind.JsonNode p = objectMapper.readTree(reply.getPayload());
+        assertEquals("teff \u2190 millet", p.get("plan").get("giBorrowedFoods").get(0).asText());
+    }
+
+    @Test
+    void planCardWithoutBorrowedGiCarriesAnEmptyList() throws Exception {
+        llmSays("4 U with a 15 min pause.");
+        flow.mealPrep(user, userMessage, new IncomingMessage("40 g rye bread", null, NOW, ZONE),
+                List.of(new IntentClassifier.FoodItem("rye bread", 40.0)), "en", events::add);
+
+        AssistantEvent.Plan plan = (AssistantEvent.Plan) events.get(0);
+        ArgumentCaptor<ChatMessage> saved = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(repository, atLeastOnce()).save(saved.capture());
+        ChatMessage reply = saved.getAllValues().stream().filter(m -> plan.messageId().equals(m.getId()))
+                .reduce((a, c) -> c).orElseThrow();
+        com.fasterxml.jackson.databind.JsonNode p = objectMapper.readTree(reply.getPayload());
+        assertTrue(p.get("plan").get("giBorrowedFoods").isArray());
+        assertEquals(0, p.get("plan").get("giBorrowedFoods").size());
+    }
+
+    @Test
     void noBannerEventWithoutAHistoryDose() {
         llmSays("4 U with a 15 min pause.");
         flow.mealPrep(user, userMessage, new IncomingMessage("40 g rye bread", null, NOW, ZONE),
