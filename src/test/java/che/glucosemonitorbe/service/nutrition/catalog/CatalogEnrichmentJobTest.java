@@ -52,6 +52,8 @@ class CatalogEnrichmentJobTest {
         when(enrichment.enrich(eq("kale"), any(Deadline.class))).thenReturn(Optional.empty());
 
         assertEquals(1, job.retryMisses());
+        verify(repo).resolveMiss("quinoa", 1L);
+        verify(repo, never()).resolveMiss(eq("kale"), anyLong());
         verify(enrichment).enrich(eq("quinoa"), any(Deadline.class));
         verify(enrichment).enrich(eq("kale"), any(Deadline.class));
     }
@@ -98,5 +100,6 @@ class CatalogEnrichmentJobTest {
         when(repo.pendingMisses(5, 200)).thenThrow(new RuntimeException("db down"));
         when(catalog.all()).thenThrow(new RuntimeException("db down"));
         assertDoesNotThrow(job::runNightly);
+        verify(catalog).all(); // second step still ran after the first threw
     }
 }

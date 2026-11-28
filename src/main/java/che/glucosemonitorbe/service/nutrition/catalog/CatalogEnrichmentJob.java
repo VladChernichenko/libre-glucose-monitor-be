@@ -24,6 +24,7 @@ public class CatalogEnrichmentJob {
     static final int MAX_ATTEMPTS = 5;
     static final int MISS_LIMIT = 200;
     static final Duration PER_NAME_BUDGET = Duration.ofSeconds(10);
+    static final Duration RUN_BUDGET = Duration.ofMinutes(20);
 
     private final CatalogEnrichmentService enrichment;
     private final FoodCatalogRepository repo;
@@ -59,9 +60,22 @@ public class CatalogEnrichmentJob {
     int retryMisses() {
         if (!usda.enabled()) return 0;
         int resolved = 0;
-        for (String name : repo.pendingMisses(MAX_ATTEMPTS, MISS_LIMIT)) {
+        Deadline overall = Deadline.in(RUN_BUDGET);
+        List<String> pending = repo.pendingMisses(MAX_ATTEMPTS, MISS_LIMIT);
+        for (int i = 0; i < pending.size(); i++) {
+            if (overall.passed()) {
+                log.warn("Catalog miss retry hit its {} cap; {} names left for the next run",
+                        RUN_BUDGET, pending.size() - i);
+                break;
+            }
+            String name = pending.get(i);
             try {
-                if (enrichment.enrich(name, Deadline.in(PER_NAME_BUDGET)).isPresent()) resolved++;
+                Optional<Match> hit = enrichment.enrich(name, Deadline.in(PER_NAME_BUDGET));
+                if (hit.isPresent()) {
+                    // enrich() returns early, without resolving, when the catalog already knows the name
+                    repo.resolveMiss(name, hit.get().foodId());
+                    resolved++;
+                }
             } catch (RuntimeException e) {
                 log.warn("Retry of catalog miss '{}' failed: {}", name, e.toString());
             }
