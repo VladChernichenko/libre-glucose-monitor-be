@@ -83,18 +83,29 @@ public class FoodCompositionService {
         boolean estimated = false;
         List<String> names = new ArrayList<>();
         List<String> borrowed = new ArrayList<>();
+        List<String> inexact = new ArrayList<>();
         CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
-            FoodCatalog.Match match = catalog.find(item.name());
+            // exact name (plural-aware) → USDA → guess from part of the name → OFF. The guess comes after
+            // USDA because it can be a different food: "dried apricots" → apricot is 11 g carbs, not 63 g.
+            FoodCatalog.Match match = catalog.findExact(item.name());
             if (match == null && enrichment != null && !noEnrichKeys.contains(key(item.name()))) {
                 match = enrichment.enrich(item.name(), deadline).orElse(null);
+            }
+            boolean guessed = false;
+            if (match == null) {
+                match = catalog.find(item.name());
+                guessed = match != null;
             }
             if (match != null) {
                 anyCatalog = true;
                 double grams = item.grams() > 0 ? item.grams() : match.typicalServingG();
                 boolean usedTypical = item.grams() <= 0 || item.massEstimated();
-                estimated |= usedTypical;
+                estimated |= usedTypical || guessed;
+                if (guessed) {
+                    inexact.add(item.name().trim() + " → " + match.name());
+                }
                 double scale = grams / 100.0;
                 double itemCarbs = match.carbs100g() * scale;
                 carbs += itemCarbs;
@@ -142,6 +153,7 @@ public class FoodCompositionService {
                 .massEstimated(estimated)
                 .normalizedFoods(names)
                 .giBorrowedFoods(borrowed)
+                .inexactMatches(inexact)
                 .build();
         return patterns.enrich(snapshot);
     }

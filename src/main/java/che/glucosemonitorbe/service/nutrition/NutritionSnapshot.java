@@ -36,6 +36,13 @@ public class NutritionSnapshot {
     @Builder.Default
     private List<String> giBorrowedFoods = new ArrayList<>();
 
+    /**
+     * Items matched only by guessing from part of the name, as "<item> → <catalog food>"
+     * ("dried apricots → apricot"): their numbers may be for a different food and should be checked.
+     */
+    @Builder.Default
+    private List<String> inexactMatches = new ArrayList<>();
+
     // Per-food breakdown from AR volume scan (null for non-AR sources)
     private List<FoodMassBreakdown> foodMassBreakdown;
 

@@ -89,7 +89,8 @@ public class CatalogEnrichmentService {
 
     private Optional<FoodCatalog.Match> enrichOrThrow(String name, Deadline deadline) {
         if (name == null || name.isBlank()) return Optional.empty();
-        FoodCatalog.Match existing = catalog.find(name);
+        // exact only: a part-of-the-name guess ("dried apricots" → apricot) must not stop the USDA lookup
+        FoodCatalog.Match existing = catalog.findExact(name);
         if (existing != null) return Optional.of(existing);
         if (deadline.passed() || !usda.enabled()) {
             return miss(name, false);

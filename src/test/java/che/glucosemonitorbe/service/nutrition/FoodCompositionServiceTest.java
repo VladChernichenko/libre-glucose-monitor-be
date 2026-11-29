@@ -408,4 +408,50 @@ class FoodCompositionServiceTest {
         verify(catalogRepo).recordMiss("zorblax");
         verify(catalogRepo, never()).recordMiss("felt dizzy");
     }
+
+    // ---- lookup order: exact catalog → USDA → last-word guess (marked) → OFF ----
+
+    private FoodCompositionService serviceWith(CatalogEnrichmentService enrichment, OpenFoodFactsService off)
+            throws Exception {
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        return new FoodCompositionService(TestCatalogs.fromLegacySeed(),
+                new GlycemicPatternMatchingService(repo), off, enrichment);
+    }
+
+    private static FoodCatalog.Match usdaFood(String name, double carbs100g) {
+        return new FoodCatalog.Match(5000, name, null, carbs100g, 7.0, 3.0, 0.5, 240, null, null, null, null,
+                null, 100);
+    }
+
+    @Test
+    void usdaIsAskedBeforeGuessingFromTheLastWord() throws Exception {
+        CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
+        when(enrichment.enrich(eq("dried apricots"), any()))
+                .thenReturn(Optional.of(usdaFood("apricots, dried, sulfured, uncooked", 62.6)));
+        NutritionSnapshot snap = serviceWith(enrichment, null)
+                .compose(List.of(new FoodPortion("dried apricots", 100)));
+        assertEquals(62.6, snap.getTotalCarbs(), 0.1);
+        assertTrue(snap.getInexactMatches().isEmpty());
+    }
+
+    @Test
+    void exactCatalogMatchNeverAsksUsda() throws Exception {
+        CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
+        NutritionSnapshot snap = serviceWith(enrichment, null).compose(List.of(new FoodPortion("grapes", 100)));
+        assertEquals(18.0, snap.getTotalCarbs(), 0.1);
+        verify(enrichment, never()).enrich(any(), any());
+        assertTrue(snap.getInexactMatches().isEmpty());
+    }
+
+    @Test
+    void lastWordGuessIsMarkedAsInexact() throws Exception {
+        CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
+        when(enrichment.enrich(any(), any())).thenReturn(Optional.empty());
+        NutritionSnapshot snap = serviceWith(enrichment, null)
+                .compose(List.of(new FoodPortion("macaroni and cheese", 200)));
+        assertEquals("FOOD_CATALOG", snap.getSource());
+        assertEquals(List.of("macaroni and cheese → cheese"), snap.getInexactMatches());
+        assertEquals(Boolean.TRUE, snap.getMassEstimated());
+    }
 }

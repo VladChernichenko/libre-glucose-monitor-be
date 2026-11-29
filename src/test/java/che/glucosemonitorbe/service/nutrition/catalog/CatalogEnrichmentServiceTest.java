@@ -45,11 +45,22 @@ class CatalogEnrichmentServiceTest {
     @Test
     void catalogHitNeverCallsTheClient() {
         FoodCatalog.Match known = match(1, "rice", 70.0);
-        when(catalog.find("rice")).thenReturn(known);
+        when(catalog.findExact("rice")).thenReturn(known);
 
         assertThat(service.enrich("rice", Deadline.in(Duration.ofSeconds(3)))).contains(known);
 
         verifyNoInteractions(usda, repo);
+    }
+
+    @Test
+    void aPartOfTheNameHitStillAsksUsda() {
+        when(catalog.find("dried apricots")).thenReturn(match(1, "apricot", 70.0));
+        when(usda.enabled()).thenReturn(true);
+        when(usda.searchGeneric(any(), any())).thenReturn(java.util.Optional.empty());
+
+        service.enrich("dried apricots", Deadline.in(Duration.ofSeconds(3)));
+
+        verify(usda).searchGeneric(eq("dried apricots"), any());
     }
 
     @Test
