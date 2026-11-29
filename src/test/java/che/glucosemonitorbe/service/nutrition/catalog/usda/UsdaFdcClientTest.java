@@ -83,7 +83,7 @@ class UsdaFdcClientTest {
         assertThat(r.get().per100g().fiber100g()).isEqualTo(2.8);
         assertThat(r.get().per100g().kcal100g()).isEqualTo(120);
         assertThat(lastQuery.get()).contains("query=quinoa").contains("dataType=Foundation,SR%20Legacy")
-                .contains("pageSize=5").contains("api_key=k");
+                .contains("pageSize=25").contains("api_key=k");
     }
 
     @Test
@@ -172,5 +172,78 @@ class UsdaFdcClientTest {
         assertThat(client("k").searchGeneric("farro", Duration.ofSeconds(2))).isEmpty();
         assertThat(client("k").searchGeneric("dry farro", Duration.ofSeconds(2)).orElseThrow().fdcId())
                 .isEqualTo(1L);
+    }
+
+    // ---- selection: the plainest variant wins, not the first one (real FDC descriptions) ----
+
+    private long pick(String query, String... foods) {
+        body = "{\"foods\":[" + String.join(",", foods) + "]}";
+        return client("k").searchGeneric(query, Duration.ofSeconds(2)).map(UsdaFood::fdcId).orElse(-1L);
+    }
+
+    private static String f(long id, String desc) {
+        return food(id, desc, "x", n(1005, 10));
+    }
+
+    @Test
+    void freshFruitBeatsCannedInSyrup() {
+        assertThat(pick("papaya", f(1, "Papaya, canned, heavy syrup, drained"), f(2, "Papayas, raw"))).isEqualTo(2L);
+        assertThat(pick("papaya", f(1, "Papaya, canned, heavy syrup, drained"))).isEqualTo(-1L);
+    }
+
+    @Test
+    void plainVarietyBeatsAnUnaskedSpecialOne() {
+        assertThat(pick("rice white cooked",
+                f(1, "Rice, white, glutinous, unenriched, cooked"),
+                f(2, "Rice, white, long-grain, regular, enriched, cooked"))).isEqualTo(2L);
+        assertThat(pick("spaghetti cooked",
+                f(1, "Spaghetti, spinach, cooked"),
+                f(2, "Spaghetti, cooked, enriched, without added salt"))).isEqualTo(2L);
+    }
+
+    @Test
+    void substitutesAndSweetenedFormsAreRejected() {
+        assertThat(pick("fried chicken", f(1, "Chicken, meatless, breaded, fried"))).isEqualTo(-1L);
+        assertThat(pick("bacon", f(1, "Bacon, meatless"))).isEqualTo(-1L);
+        assertThat(pick("soy milk", f(1, "Milk, imitation, non-soy"))).isEqualTo(-1L);
+        assertThat(pick("dried apricots",
+                f(1, "Apricots, dried, sulfured, stewed, with added sugar"),
+                f(2, "Apricots, dried, sulfured, uncooked"))).isEqualTo(2L);
+    }
+
+    @Test
+    void brandedRowsAreRejected() {
+        assertThat(pick("rice brown cooked",
+                f(1, "Rice, brown, parboiled, cooked, UNCLE BENS"),
+                f(2, "Rice, brown, long-grain, cooked"))).isEqualTo(2L);
+        assertThat(pick("greek yogurt", f(1, "Yogurt, Greek, Blueberry, CHOBANI"))).isEqualTo(-1L);
+    }
+
+    @Test
+    void blendsLoseToTheSingleFood() {
+        assertThat(pick("olive oil", f(1, "Oil, corn, peanut, and olive"), f(2, "Oil, olive, salad or cooking")))
+                .isEqualTo(2L);
+        assertThat(pick("milk whole",
+                f(1, "Milk, buttermilk, fluid, whole"),
+                f(2, "Milk, whole, 3.25% milkfat, with added vitamin D"))).isEqualTo(2L);
+    }
+
+    @Test
+    void pluralsAndCategoryHeadsMatch() {
+        assertThat(pick("nectarine", f(1, "Nectarines, raw"))).isEqualTo(1L);
+        assertThat(pick("cod cooked", f(1, "Fish, cod, Atlantic, cooked, dry heat"))).isEqualTo(1L);
+        assertThat(pick("pistachios", f(1, "Nuts, pistachio nuts, raw"))).isEqualTo(1L);
+    }
+
+    @Test
+    void cookedQueryPrefersACookedRow() {
+        assertThat(pick("carrot cooked", f(1, "Carrots, raw"), f(2, "Carrots, cooked, boiled, drained, without salt")))
+                .isEqualTo(2L);
+    }
+
+    @Test
+    void requestsTwentyFiveHits() {
+        pick("papaya", f(2, "Papayas, raw"));
+        assertThat(lastQuery.get()).contains("pageSize=25");
     }
 }
