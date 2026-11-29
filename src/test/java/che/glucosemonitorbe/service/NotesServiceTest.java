@@ -289,7 +289,7 @@ class NotesServiceTest {
     }
 
     @Test
-    void deleteNote_withPhoto_deletesPhotoFromStorage() {
+    void deleteNote_withPhoto_handsThePhotoKeyToTheCleanupListener() {
         UUID userId = UUID.randomUUID();
         UUID noteId = UUID.randomUUID();
         Note existingNote = new Note();
@@ -300,7 +300,11 @@ class NotesServiceTest {
         boolean deleted = notesService.deleteNote(userId, noteId);
 
         assertTrue(deleted);
-        verify(notePhotoStorageService).delete(existingNote.getPhotoKey());
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertEquals(existingNote.getPhotoKey(), ((che.glucosemonitorbe.domain.NoteDeleted) event.getValue()).photoKey());
+        // The object is deleted by NotePhotoCleanupListener, after it checks no other note still uses it.
+        verify(notePhotoStorageService, never()).delete(any());
     }
 
     @Test

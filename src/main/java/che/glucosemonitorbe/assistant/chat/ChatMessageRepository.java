@@ -32,6 +32,12 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             nativeQuery = true)
     List<UUID> findPlannedPlanIds(@Param("userId") UUID userId, @Param("excludeId") UUID excludeId);
 
+    /** Drops the user's chat references to a photo that was deleted from storage; returns rows changed. */
+    @Transactional
+    @Modifying
+    @Query("update ChatMessage m set m.photoKey = null where m.userId = :userId and m.photoKey = :photoKey")
+    int clearPhotoKey(@Param("userId") UUID userId, @Param("photoKey") String photoKey);
+
     /** Sets a reply's text without touching its payload (a card action may have changed it meanwhile). */
     @Transactional
     @Modifying

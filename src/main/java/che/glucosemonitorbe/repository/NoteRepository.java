@@ -80,4 +80,7 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
      * Delete notes by user ID and note ID (for ownership validation)
      */
     void deleteByIdAndUserId(UUID id, UUID userId);
+
+    /** True while any of the user's notes still shows the photo stored at {@code photoKey}. */
+    boolean existsByUserIdAndPhotoKey(UUID userId, String photoKey);
 }

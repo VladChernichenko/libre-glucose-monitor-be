@@ -39,6 +39,7 @@ class ChatMessageRepositoryIT {
 
     @Autowired private ChatMessageRepository repository;
     @Autowired private UserRepository userRepository;
+    @Autowired private jakarta.persistence.EntityManager entityManager;
 
     private UUID userId;
 
@@ -73,5 +74,30 @@ class ChatMessageRepositoryIT {
         assertThat(page.get(0).getText()).isEqualTo("m58");
         assertThat(page.get(49).getText()).isEqualTo("m9");
         assertThat(page).extracting(ChatMessage::getCreatedAt).isSortedAccordingTo(java.util.Comparator.reverseOrder());
+    }
+
+    @Test
+    @DisplayName("clearPhotoKey drops only this user's references to that photo")
+    void clearPhotoKeyDropsOnlyThatPhoto() {
+        String key = "notes/" + userId + "/n/meal.jpg";
+        UUID withKey = save(key);
+        UUID otherPhoto = save("notes/" + userId + "/n/other.jpg");
+        entityManager.flush();
+
+        int changed = repository.clearPhotoKey(userId, key);
+        entityManager.clear();
+
+        assertThat(changed).isEqualTo(1);
+        assertThat(repository.findById(withKey).orElseThrow().getPhotoKey()).isNull();
+        assertThat(repository.findById(otherPhoto).orElseThrow().getPhotoKey()).endsWith("other.jpg");
+        assertThat(repository.clearPhotoKey(UUID.randomUUID(), "notes/" + userId + "/n/other.jpg")).isZero();
+    }
+
+    private UUID save(String photoKey) {
+        ChatMessage m = new ChatMessage();
+        m.setUserId(userId);
+        m.setRole(ChatMessage.Role.USER);
+        m.setPhotoKey(photoKey);
+        return repository.save(m).getId();
     }
 }

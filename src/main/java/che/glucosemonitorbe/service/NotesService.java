@@ -272,10 +272,10 @@ public class NotesService {
         } catch (Exception e) {
             return false;
         }
-        notePhotoStorageService.delete(note.getPhotoKey());
         forecastSnapshotTrigger.noteDeleted(noteId);
+        // The photo is freed by NotePhotoCleanupListener (object + the chat message's reference to it).
         eventPublisher.publishEvent(new NoteDeleted(userId, noteId, note.getChatMessageId(), deletionText(note),
-                note.getTimestamp()));
+                note.getTimestamp(), note.getPhotoKey()));
         return true;
     }
 
