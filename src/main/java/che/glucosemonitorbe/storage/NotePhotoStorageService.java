@@ -52,7 +52,7 @@ public class NotePhotoStorageService {
             StaticCredentialsProvider credentialsProvider = StaticCredentialsProvider.create(
                     AwsBasicCredentials.create(properties.getAccessKeyId(), properties.getSecretAccessKey()));
             S3Configuration pathStyleConfig = S3Configuration.builder()
-                    .pathStyleAccessEnabled(true)
+                    .pathStyleAccessEnabled(properties.isPathStyleAccess())
                     .build();
             URI endpoint = URI.create(properties.getEndpoint());
             Region region = Region.of(properties.getRegion());
@@ -104,8 +104,7 @@ public class NotePhotoStorageService {
 
     /**
      * Validates {@code file} and returns its bytes without writing them anywhere. Used when object
-     * storage is off: the phone keeps the picture in its gallery, and recognition uses these bytes
-     * for this request only.
+     * storage is off: recognition uses these bytes for this request only, and the photo is not kept.
      */
     public PhotoObject read(MultipartFile file) {
         validateAndExtensionFor(file);

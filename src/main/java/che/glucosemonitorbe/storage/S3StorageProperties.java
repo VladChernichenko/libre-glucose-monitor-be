@@ -21,6 +21,8 @@ public class S3StorageProperties {
     private String bucket;
     private String accessKeyId;
     private String secretAccessKey;
+    /** Path-style bucket addressing ({@code endpoint/bucket/key}); MinIO needs it, AWS S3 does not. */
+    private boolean pathStyleAccess = true;
 
     public boolean isEnabled() {
         return notBlank(endpoint) && notBlank(bucket) && notBlank(accessKeyId) && notBlank(secretAccessKey);
@@ -68,5 +70,13 @@ public class S3StorageProperties {
 
     public void setSecretAccessKey(String secretAccessKey) {
         this.secretAccessKey = secretAccessKey;
+    }
+
+    public boolean isPathStyleAccess() {
+        return pathStyleAccess;
+    }
+
+    public void setPathStyleAccess(boolean pathStyleAccess) {
+        this.pathStyleAccess = pathStyleAccess;
     }
 }

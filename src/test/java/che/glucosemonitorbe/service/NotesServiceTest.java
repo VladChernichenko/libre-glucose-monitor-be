@@ -668,4 +668,54 @@ class NotesServiceTest {
         Assertions.assertThatThrownBy(() -> notesService.getPhoto(userId, noteId))
                 .isInstanceOf(ResourceNotFoundException.class);
     }
+
+    @Test
+    void uploadPhoto_replacingAPhoto_deletesThePreviousObject() {
+        UUID userId = UUID.randomUUID();
+        UUID noteId = UUID.randomUUID();
+        Note existingNote = new Note();
+        existingNote.setId(noteId);
+        String oldKey = "notes/" + userId + "/" + noteId + "/old.jpg";
+        existingNote.setPhotoKey(oldKey);
+        when(noteRepository.findByIdAndUserId(noteId, userId)).thenReturn(Optional.of(existingNote));
+        MultipartFile photo = new MockMultipartFile("photo", "meal.jpg", "image/jpeg", new byte[]{1, 2, 3});
+        String newKey = "notes/" + userId + "/" + noteId + "/new.jpg";
+        when(notePhotoStorageService.upload(userId, noteId, photo)).thenReturn(newKey);
+        when(noteRepository.save(existingNote)).thenReturn(existingNote);
+        when(noteMapper.toDto(existingNote)).thenReturn(new NoteDto());
+
+        notesService.uploadPhoto(userId, noteId, photo);
+
+        assertEquals(newKey, existingNote.getPhotoKey());
+        verify(notePhotoStorageService).delete(oldKey);
+    }
+
+    @Test
+    void attachStoredPhoto_setsTheUsersKeyOnTheNote() {
+        UUID userId = UUID.randomUUID();
+        UUID noteId = UUID.randomUUID();
+        Note existingNote = new Note();
+        existingNote.setId(noteId);
+        when(noteRepository.findByIdAndUserId(noteId, userId)).thenReturn(Optional.of(existingNote));
+        String key = "notes/" + userId + "/" + UUID.randomUUID() + "/chat.jpg";
+
+        notesService.attachStoredPhoto(userId, noteId, key);
+
+        assertEquals(key, existingNote.getPhotoKey());
+        verify(noteRepository).save(existingNote);
+    }
+
+    @Test
+    void attachStoredPhoto_refusesAnotherUsersKey() {
+        UUID userId = UUID.randomUUID();
+        UUID noteId = UUID.randomUUID();
+
+        Assertions.assertThatThrownBy(() -> notesService.attachStoredPhoto(userId, noteId,
+                        "notes/" + UUID.randomUUID() + "/x/chat.jpg"))
+                .isInstanceOf(IllegalArgumentException.class);
+        Assertions.assertThatThrownBy(() -> notesService.attachStoredPhoto(userId, noteId,
+                        "notes/" + userId + "/../" + UUID.randomUUID() + "/chat.jpg"))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(noteRepository, never()).save(any());
+    }
 }

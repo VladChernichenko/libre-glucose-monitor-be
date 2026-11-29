@@ -84,7 +84,7 @@ public class AssistantController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message longer than " + MAX_TEXT_LENGTH);
         }
         // Read the photo on the request thread: the multipart temp file may be gone once the stream runs.
-        // With object storage off the bytes stay in this request and the phone keeps the gallery copy.
+        // With object storage off the bytes are used for this request only and the photo is not kept.
         String photoKey = null;
         byte[] photoBytes = null;
         String photoContentType = null;
@@ -134,6 +134,18 @@ public class AssistantController {
             }
         }
         return chatHistoryService.history(userId(authentication), cursor, limit);
+    }
+
+    @Operation(summary = "The photo the user sent with a chat message (owner only), streamed from photo storage")
+    @GetMapping("/messages/{id}/photo")
+    public ResponseEntity<byte[]> photo(Authentication authentication, @PathVariable("id") UUID id) {
+        NotePhotoStorageService.PhotoObject photo = chatHistoryService.photoKey(userId(authentication), id)
+                .map(photoStorage::download)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Message has no photo"));
+        MediaType type = photo.contentType() != null
+                ? MediaType.parseMediaType(photo.contentType())
+                : MediaType.APPLICATION_OCTET_STREAM;
+        return ResponseEntity.ok().contentType(type).body(photo.data());
     }
 
     @Operation(summary = "Undo the notes a quick-log message created (owner only; repeat is a no-op)")

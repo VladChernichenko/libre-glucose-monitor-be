@@ -179,6 +179,11 @@ public class MealActionService {
                 .normalizedFoods(foods.isEmpty() ? null : foods)
                 .build()));
         UUID noteId = notesService.createNote(userId, req).getId();
+        String photoKey = mealPhotoKey(userId, p);
+        if (photoKey != null) {
+            // The chat photo of this meal is already in storage: show it on the meal note too.
+            notesService.attachStoredPhoto(userId, noteId, photoKey);
+        }
 
         p.put("state", EATEN);
         p.put("eatenAt", iso(ate));
@@ -189,6 +194,21 @@ public class MealActionService {
             snapshots.noteExcluded(UUID.fromString(p.get("doseNoteId").asText()));
         }
         return save(m, p, noteId);
+    }
+
+    /** Storage key of the photo the user sent with the meal-prep message this plan answers, if any. */
+    private String mealPhotoKey(UUID userId, ObjectNode p) {
+        String userMessageId = p.path("userMessageId").asText(null);
+        if (userMessageId == null) return null;
+        try {
+            return repository.findById(UUID.fromString(userMessageId))
+                    .filter(u -> userId.equals(u.getUserId()))
+                    .map(ChatMessage::getPhotoKey)
+                    .filter(k -> !k.isBlank())
+                    .orElse(null);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** Not eating: ends the plan. After Took the dose note stays (the insulin was injected). */

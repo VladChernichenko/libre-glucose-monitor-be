@@ -382,10 +382,30 @@ public class NotesService {
     public NoteDto uploadPhoto(UUID userId, UUID noteId, MultipartFile photo) {
         Note note = noteRepository.findByIdAndUserId(noteId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Note not found: " + noteId));
+        String previousKey = note.getPhotoKey();
         String key = notePhotoStorageService.upload(userId, noteId, photo);
         note.setPhotoKey(key);
         Note savedNote = noteRepository.save(note);
+        if (previousKey != null && !previousKey.equals(key)) {
+            notePhotoStorageService.delete(previousKey);
+        }
         return toDtoWithPhoto(savedNote);
+    }
+
+    /**
+     * Point a note at a photo already in storage under this user's prefix (the assistant chat uploads
+     * the meal photo before the note exists). Keys outside {@code notes/{userId}/} are refused, so a
+     * note can never be pointed at another user's object.
+     */
+    @CacheEvict(value = "userNotes", key = "#userId")
+    public void attachStoredPhoto(UUID userId, UUID noteId, String photoKey) {
+        if (photoKey == null || !photoKey.startsWith("notes/" + userId + "/") || photoKey.contains("..")) {
+            throw new IllegalArgumentException("Photo key does not belong to user " + userId);
+        }
+        Note note = noteRepository.findByIdAndUserId(noteId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Note not found: " + noteId));
+        note.setPhotoKey(photoKey);
+        noteRepository.save(note);
     }
 
     /**

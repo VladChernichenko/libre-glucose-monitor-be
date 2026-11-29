@@ -1,6 +1,10 @@
 spring:
   application:
     name: glucose-monitor-be
+  config:
+    # Local dev: the gitignored .env beside docker-compose.yml (MinIO S3_* credentials). Optional, so
+    # deployments that inject real environment variables are unaffected.
+    import: optional:file:.env[.properties]
   servlet:
     multipart:
       max-file-size: 10MB
@@ -80,13 +84,16 @@ logging:
 app:
   storage:
     s3:
-      # MinIO / S3-compatible object storage for note meal photos. Leave ENDPOINT/BUCKET
-      # unset to disable photo upload (NotePhotoStorageService.isEnabled() == false).
-      endpoint: ${S3_ENDPOINT}
+      # MinIO / S3-compatible object storage for note meal photos (local: `docker compose up`, see
+      # docker-compose.yml). Leave ENDPOINT/BUCKET unset to disable photo upload
+      # (NotePhotoStorageService.isEnabled() == false). Credentials only from env / .env, never here.
+      endpoint: ${S3_ENDPOINT:}
       region: ${S3_REGION:us-east-1}
-      bucket: ${S3_BUCKET}
-      access-key-id: ${S3_ACCESS_KEY_ID}
+      bucket: ${S3_BUCKET:}
+      access-key-id: ${S3_ACCESS_KEY_ID:}
       secret-access-key: ${S3_SECRET_ACCESS_KEY:}
+      # MinIO serves buckets by path (http://host:9000/bucket/key), not virtual-host subdomains.
+      path-style-access: ${S3_PATH_STYLE_ACCESS:true}
 
   usda:
     # FoodData Central key; blank disables the USDA lookup. Env var only, never commit a key.

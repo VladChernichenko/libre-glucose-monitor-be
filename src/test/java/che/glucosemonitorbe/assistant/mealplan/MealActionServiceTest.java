@@ -508,4 +508,41 @@ class MealActionServiceTest {
         assertTrue(r.level() == null && r.min() == null && r.curve().isEmpty());
         verify(optimizer, never()).forecastDose(any(), any(), anyDouble(), anyDouble(), any(), anyInt());
     }
+
+    @Test
+    void eatingAttachesTheChatMealPhotoToTheMealNote() {
+        ChatMessage userMessage = new ChatMessage();
+        userMessage.setId(UUID.randomUUID());
+        userMessage.setUserId(user);
+        userMessage.setRole(ChatMessage.Role.USER);
+        String key = "notes/" + user + "/" + UUID.randomUUID() + "/meal.jpg";
+        userMessage.setPhotoKey(key);
+        when(repository.findById(userMessage.getId())).thenReturn(Optional.of(userMessage));
+        ChatMessage m = planMessage();
+        ObjectNode p = new ChatHistoryService(repository, objectMapper).readPayload(m);
+        p.put("userMessageId", userMessage.getId().toString());
+        m.setPayload(p.toString());
+        UUID mealNote = stubMealNote();
+
+        service.eating(user, m.getId(), null, NOW.plusMinutes(3));
+
+        verify(notesService).attachStoredPhoto(user, mealNote, key);
+    }
+
+    @Test
+    void eatingWithoutAChatPhotoAttachesNothing() {
+        ChatMessage userMessage = new ChatMessage();
+        userMessage.setId(UUID.randomUUID());
+        userMessage.setUserId(user);
+        when(repository.findById(userMessage.getId())).thenReturn(Optional.of(userMessage));
+        ChatMessage m = planMessage();
+        ObjectNode p = new ChatHistoryService(repository, objectMapper).readPayload(m);
+        p.put("userMessageId", userMessage.getId().toString());
+        m.setPayload(p.toString());
+        stubMealNote();
+
+        service.eating(user, m.getId(), null, NOW.plusMinutes(3));
+
+        verify(notesService, never()).attachStoredPhoto(any(), any(), any());
+    }
 }

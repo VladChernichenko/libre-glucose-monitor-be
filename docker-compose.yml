@@ -1,6 +1,65 @@
+# `docker compose up` starts only MinIO (note photo storage). The other services are obsolete
+# Nightscout-era leftovers (the app uses a native Homebrew Postgres on localhost:5432); they are
+# kept behind the "legacy" profile: `docker compose --profile legacy up`.
+#
+# MinIO credentials come from the environment or a gitignored .env next to this file, never from git:
+#   MINIO_ROOT_USER / MINIO_ROOT_PASSWORD    - MinIO admin (console login)
+#   S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY  - backend's own MinIO user, created by minio-init
+#   S3_BUCKET                                - note photo bucket (default note-photos)
 services:
+  # S3-compatible object store for note meal photos (API :9000, web console :9001)
+  minio:
+    # Community build (pgsty): MinIO no longer publishes minio/minio or minio/mc images.
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: glucose-monitor-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER (env or .env)}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD (env or .env)}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - glucose-monitor-network
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: private photo bucket + a backend user limited to read/write (idempotent on restart)
+  minio-init:
+    image: pgsty/mc:RELEASE.2026-11-12T00-00-00Z
+    container_name: glucose-monitor-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      S3_BUCKET: ${S3_BUCKET:-note-photos}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID (env or .env)}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY (env or .env)}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing "local/$$S3_BUCKET"
+        mc anonymous set none "local/$$S3_BUCKET"
+        mc admin user add local "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY"
+        mc admin policy attach local readwrite --user "$$S3_ACCESS_KEY_ID" || true
+        echo "MinIO ready: bucket $$S3_BUCKET"
+    networks:
+      - glucose-monitor-network
+    restart: "no"
+
   # PostgreSQL Database
   postgres:
+    profiles: ["legacy"]
     image: pgvector/pgvector:pg15
     container_name: glucose-monitor-postgres
     environment:
@@ -22,6 +81,7 @@ services:
       timeout: 5s
       retries: 5
   mongodb:
+    profiles: ["legacy"]
     image: mongo:latest
     container_name: mongodb
     restart: always
@@ -36,6 +96,7 @@ services:
 
   # Local LLM (Ollama)
   ollama:
+    profiles: ["legacy"]
     image: ollama/ollama:latest
     container_name: glucose-monitor-ollama
     ports:
@@ -53,6 +114,7 @@ services:
 
   # Pull required local models into Ollama volume
   ollama-model-pull-llama31:
+    profiles: ["legacy"]
     image: ollama/ollama:latest
     container_name: glucose-monitor-ollama-model-pull-llama31
     depends_on:
@@ -68,6 +130,7 @@ services:
     restart: "no"
 
 volumes:
+  minio_data:
   postgres_data:
   ollama_data:
   mongo_data:

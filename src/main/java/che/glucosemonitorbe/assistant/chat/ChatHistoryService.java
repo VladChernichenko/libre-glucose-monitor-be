@@ -122,6 +122,14 @@ public class ChatHistoryService {
         }
     }
 
+    /** Storage key of the photo on one of the user's own chat messages; empty for others' messages or no photo. */
+    public Optional<String> photoKey(UUID userId, UUID messageId) {
+        return repository.findById(messageId)
+                .filter(m -> userId.equals(m.getUserId()))
+                .map(ChatMessage::getPhotoKey)
+                .filter(k -> !k.isBlank());
+    }
+
     public ObjectNode newPayload() {
         return objectMapper.createObjectNode();
     }
