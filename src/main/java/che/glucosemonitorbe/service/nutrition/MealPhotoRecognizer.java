@@ -10,27 +10,48 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.TreeSet;
 
 /**
- * The only photo recogniser. OpenAI names the foods and estimates the visible grams.
- * It does not invent carbohydrate, fat, protein, fiber, glycemic index or glycemic load.
+ * The only photo recogniser. The vision model names the foods and estimates the visible grams (or counts
+ * pieces); it does not invent carbohydrate, fat, protein, fiber, glycemic index or glycemic load.
+ *
+ * <p>A recognisable dish is named as the dish ("khinkali", "khachapuri imeruli"), preferring a name from
+ * the catalog, which the prompt lists. Splitting every dish into ingredients turned khinkali into a 50 g
+ * "dumpling". Countable items (khinkali, pies, fruit) come back as a count, and the grams become
+ * count × the catalog's one-piece serving, since a photo shows how many far better than how heavy.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MealPhotoRecognizer {
 
-    static final String PROMPT = """
+    /** Catalog names longer than this, or with more qualifiers, are USDA descriptions, not dish names. */
+    private static final int MAX_NAME_WORDS = 4;
+    private static final int MAX_NAME_COMMAS = 1;
+    private static final int MAX_VOCABULARY = 500;
+
+    static final String PROMPT_TEMPLATE = """
             Look at this meal photo. Return ONLY a JSON object of this shape:
-            {"foods":[{"name":"string","grams":number}]}
-            List each visible food as its own array entry (e.g. barley, onions, meat) — not one
-            combined dish name. name is a short catalog food name. grams is the visible portion weight.
+            {"foods":[{"name":"string","grams":number,"count":number}]}
+            If an item is a recognisable dish, give the dish as ONE entry by its own name (for example
+            khachapuri, khinkali, pelmeni, lasagna, pizza) instead of splitting it into ingredients.
+            List separate foods on the plate (rice, salad, a piece of meat) as separate entries.
+            Use a name from this catalog list when one fits, written exactly as listed:
+            %s
+            Otherwise use a short common English food name. Regional dishes (Georgian, Russian, ...)
+            keep their own name, transliterated.
+            grams is your estimate of the visible portion weight.
+            count is the number of pieces for items eaten as whole pieces (khinkali, dumplings, pies,
+            slices of pizza, whole fruit, eggs); use 0 when the item is not counted in pieces.
             Do not include carbohydrates, fat, protein, fiber, glycemic index or glycemic load.
             No markdown and no extra text.
             """;
 
     private final QwenGatewayService gateway;
     private final ObjectMapper objectMapper;
+    private final FoodCatalog catalog;
 
     public List<FoodPortion> recognize(MultipartFile photo) {
         if (photo == null || photo.isEmpty()) return List.of();
@@ -47,12 +68,30 @@ public class MealPhotoRecognizer {
         try {
             String mime = contentType != null ? contentType : "image/jpeg";
             String base64 = java.util.Base64.getEncoder().encodeToString(bytes);
-            String raw = gateway.analyzeImageSync(base64, mime, PROMPT);
+            String raw = gateway.analyzeImageSync(base64, mime, prompt());
             return parse(raw);
         } catch (Exception e) {
             log.warn("Meal photo recognition failed: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    /** The prompt with the catalog's short food and dish names as the preferred vocabulary. */
+    String prompt() {
+        TreeSet<String> names = new TreeSet<>();
+        for (FoodCatalog.Match m : catalog.all()) {
+            String name = m.name() == null ? "" : m.name().trim().toLowerCase(Locale.ROOT);
+            if (usableName(name)) names.add(name);
+            if (names.size() >= MAX_VOCABULARY) break;
+        }
+        return PROMPT_TEMPLATE.formatted(String.join("; ", names));
+    }
+
+    private static boolean usableName(String name) {
+        if (name.isEmpty() || name.chars().anyMatch(Character::isDigit)) return false;
+        long commas = name.chars().filter(c -> c == ',').count();
+        if (commas > MAX_NAME_COMMAS) return false;
+        return name.split("[\\s,]+").length <= MAX_NAME_WORDS;
     }
 
     List<FoodPortion> parse(String raw) {
@@ -70,7 +109,7 @@ public class MealPhotoRecognizer {
             List<FoodPortion> out = new ArrayList<>();
             for (JsonNode food : foods) {
                 String name = food.path("name").asText("").trim();
-                double grams = food.path("grams").asDouble(0);
+                double grams = gramsFor(name, food.path("grams").asDouble(0), food.path("count").asDouble(0));
                 if (name.isEmpty() || grams <= 0) continue;
                 out.add(new FoodPortion(name, grams, true));
             }
@@ -79,5 +118,13 @@ public class MealPhotoRecognizer {
             log.warn("Meal photo JSON was not usable: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    /** Counted pieces of a catalog food weigh count × its one-piece serving; otherwise the model's grams. */
+    private double gramsFor(String name, double modelGrams, double count) {
+        if (count <= 0 || name.isEmpty() || catalog == null) return modelGrams;
+        FoodCatalog.Match m = catalog.findExact(name);
+        if (m == null || m.typicalServingG() <= 0) return modelGrams;
+        return count * m.typicalServingG();
     }
 }
