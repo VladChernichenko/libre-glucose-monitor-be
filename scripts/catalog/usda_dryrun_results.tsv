@@ -1,0 +1,229 @@
+query	usda_description	carbs_100g	fdc_id
+rice white cooked	Rice, white, medium-grain, cooked, unenriched	28.6	168930
+rice brown cooked	-		
+rice basmati cooked	-		
+rice jasmine cooked	-		
+wild rice cooked	Wild rice, cooked	21.3	168897
+couscous cooked	Couscous, cooked	23.2	169700
+bulgur cooked	Bulgur, cooked	18.6	170287
+millet cooked	Millet, cooked	23.7	168871
+barley pearled cooked	Barley, pearled, cooked	28.2	170285
+oats rolled	Oats, whole grain, rolled, old fashioned	68.7	2346396
+polenta	-		
+spaghetti cooked	Spaghetti, protein-fortified, cooked, enriched (n x 6.25)	30.9	168934
+macaroni cooked	-		
+egg noodles cooked	Noodles, egg, enriched, cooked	25.2	169732
+rice noodles cooked	Rice noodles, cooked	24.0	168914
+soba noodles cooked	Noodles, japanese, soba, cooked	21.4	168907
+udon noodles	-		
+lasagna noodles cooked	-		
+gnocchi	-		
+corn tortilla	Tortilla, corn, shelf stable	44.2	2758997
+flour tortilla	Tortilla, wheat flour, shelf stable	50.3	2758996
+pita bread	Bread, pita, white, enriched	55.7	174915
+naan	-		
+bagel	Bagels, egg	53.0	174901
+english muffin	Muffins, English, wheat	44.8	172761
+whole wheat bread	Bread, 100% whole wheat, commercial	44.5	2758994
+rye bread	Bread, rye	48.3	172684
+sourdough bread	Bread, french or vienna (includes sourdough)	51.9	172675
+multigrain bread	-		
+baguette	-		
+hamburger bun	-		
+hot dog bun	-		
+crackers saltine	Crackers, saltines (includes oyster, soda, soup)	74.0	172746
+rice cakes	Snacks, rice cakes, brown rice, buckwheat	80.1	167967
+corn flakes	-		
+granola	Snacks, granola bars, hard, almond	62.0	167543
+muesli	-		
+bran flakes	-		
+puffed rice cereal	-		
+waffles	Waffles, plain, frozen, ready-to-heat	43.0	175038
+french toast	French toast, frozen, ready-to-heat	32.1	172763
+tortilla chips	Snacks, tortilla chips, nacho cheese	60.8	167559
+popcorn air popped	Snacks, popcorn, air-popped	77.8	167959
+pretzels	Pretzels, soft	69.4	169064
+mashed potatoes	Potatoes, mashed, ready-to-eat	13.3	169768
+hash browns	-		
+cassava boiled	-		
+plantain cooked	-		
+corn sweet cooked	Corn, sweet, white, cooked, boiled, drained, with salt	21.7	168540
+green peas cooked	Peas, green, cooked, boiled, drained, with salt	15.6	170102
+butternut squash baked	Squash, winter, butternut, cooked, baked, with salt	10.5	170130
+parsnip cooked	Parsnips, cooked, boiled, drained, with salt	17.0	170508
+red lentils cooked	-		
+black beans cooked	Beans, black, mature seeds, cooked, boiled, with salt	23.7	175237
+pinto beans cooked	Beans, pinto, mature seeds, cooked, boiled, with salt	26.2	173796
+navy beans cooked	Beans, navy, mature seeds, cooked, boiled, with salt	26.0	173794
+white beans cooked	Beans, white, mature seeds, cooked, boiled, with salt	25.1	175249
+lima beans cooked	Lima beans, immature seeds, cooked, boiled, drained, with salt	23.6	169316
+split peas cooked	Peas, split, mature seeds, cooked, boiled, with salt	20.5	175257
+edamame	Edamame, frozen, prepared	8.91	168411
+hummus	Hummus, commercial	15.0	174289
+baked beans	Beans, baked, home prepared	21.6	173731
+refried beans	Refried beans, canned (pinto)	13.4	2758984
+cauliflower cooked	Cauliflower, cooked, boiled, drained, with salt	4.11	168520
+red cabbage	Cabbage, red, raw	6.79	2346408
+brussels sprouts cooked	Brussels sprouts, cooked, boiled, drained, with salt	7.1	168513
+kale raw	Kale, raw	4.42	168421
+spinach raw	Spinach, raw	3.63	168462
+spinach cooked	Spinach, cooked, boiled, drained, with salt	3.75	170531
+lettuce romaine	Lettuce, cos or romaine, raw	3.29	169247
+iceberg lettuce	Lettuce, iceberg, raw	3.37	2346388
+arugula	Arugula, raw	3.65	169387
+cherry tomatoes	-		
+bell pepper red	Peppers, bell, red, raw	6.65	2258590
+bell pepper green	Peppers, bell, green, raw	4.78	2258588
+green onion	Onions, young green, tops only	5.74	170006
+celery	Celery, raw	3.32	2346405
+green beans cooked	Beans, snap, green, cooked, boiled, drained, with salt	7.88	169321
+radish	Radishes, raw	3.4	169276
+turnip cooked	Turnips, cooked, boiled, drained, with salt	5.06	170547
+artichoke cooked	Artichokes, (globe or french), cooked, boiled, drained, with salt	11.4	169311
+pickles	Pickles, cucumber, sour	2.26	169379
+sauerkraut	Sauerkraut, canned, solids and liquids	4.28	169279
+seaweed	Seaweed, agar, raw	6.75	169280
+mandarin	Mandarin, seedless, peeled, raw	13.4	2710832
+grapefruit	Grapefruit, raw, white, California	9.09	174677
+lime	Limes, raw	10.5	168155
+nectarine	Nectarines, raw	10.6	169914
+plum	Plums, raw	11.4	169949
+cherries	Cherries, sweet, raw	16.0	171719
+strawberries	Strawberries, raw	7.68	167762
+raspberries	Raspberries, raw	12.9	2346410
+blueberries	Blueberries, raw	14.6	2346411
+blackberries	Blackberries, raw	9.61	173946
+cranberries	Cranberries, raw	12.0	171722
+cantaloupe	-		
+honeydew melon	Melons, honeydew, raw	8.15	2710816
+papaya	Papayas, raw	10.8	169926
+pomegranate	Pomegranates, raw	18.7	169134
+persimmon	Persimmons, japanese, raw	18.6	169941
+raisins	Raisins, seeded	78.5	168166
+dried apricots	Apricots, dried, sulfured, uncooked	62.6	173941
+prunes	-		
+dried figs	Figs, dried, uncooked	63.9	746768
+coconut	Nuts, coconut meat, raw	15.2	170169
+passion fruit	Passion-fruit, (granadilla), purple, raw	23.4	169108
+lychee	-		
+guava	Guavas, common, raw	14.3	173044
+quince	Quinces, raw	15.3	168163
+feijoa	Feijoa, raw	15.2	168176
+milk whole	-		
+milk skim	Milk, nonfat, fluid, with added nonfat milk solids, vitamin A and vitamin D (fat free or skim)	5.02	171270
+milk 2%	Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D	4.8	171267
+yogurt plain	Yogurt, plain, nonfat	8.08	2647437
+greek yogurt	Yogurt, Greek, plain, lowfat	3.94	170903
+yogurt fruit	Yogurt, fruit variety, nonfat	19.0	169898
+kefir	-		
+cottage cheese	Cheese, cottage, lowfat, 1% milkfat	2.72	173417
+cream cheese	Cheese, cream	5.52	173418
+sour cream	Cream, sour, cultured	4.63	171257
+heavy cream	Cream, heavy	3.8	2346386
+butter	Butter, salted	0.06	173410
+cheddar cheese	Cheese, cheddar	2.44	328637
+mozzarella cheese	Cheese, mozzarella, nonfat	3.5	169051
+feta cheese	Cheese, feta	3.88	173420
+parmesan cheese	Cheese, parmesan, grated	13.9	171247
+swiss cheese	Cheese, swiss	1.44	746767
+brie cheese	Cheese, brie	0.45	172177
+goat cheese	Cheese, goat, hard type	2.17	172197
+ricotta cheese	Cheese, ricotta, whole milk	6.86	746766
+ice cream vanilla	Ice creams, vanilla	23.6	167575
+egg fried	Egg, whole, cooked, fried	0.83	173423
+egg scrambled	Egg, whole, cooked, scrambled	1.61	172187
+omelet	-		
+chicken breast cooked	Chicken, broilers or fryers, breast, meat and skin, cooked, roasted	0.0	171075
+chicken thigh cooked	Chicken, skin (drumsticks and thighs), cooked, roasted	0.0	174496
+turkey breast	Turkey breast, sliced, prepackaged	2.2	172941
+beef steak cooked	Beef, flank, steak, separable lean and fat, trimmed to 0" fat, choice, cooked, braised	0.0	169434
+ground beef cooked	Beef, ground, patties, frozen, cooked, broiled	0.0	169447
+pork chop cooked	Pork, fresh, blade, (chops), boneless, separable lean and fat, cooked, broiled	0.83	168380
+pork tenderloin	Pork, loin, tenderloin, boneless, raw	0.0	2646169
+ham	Ham, minced	1.84	173865
+bacon	Bacon, turkey, microwaved	4.24	171639
+sausage pork	Sausage, pork and beef, fresh, cooked	2.7	174579
+veal cooked	Veal, ground, cooked, broiled	0.0	175291
+duck cooked	Duck, domesticated, meat and skin, cooked, roasted	0.0	172409
+liver beef cooked	Beef, variety meats and by-products, liver, cooked, braised	5.13	168626
+tuna canned	Fish, tuna, light, canned in water, drained solids	0.08	334194
+cod cooked	Fish, cod, Pacific, cooked	0.0	175178
+tilapia cooked	Fish, tilapia, cooked, dry heat	0.0	175177
+trout cooked	Fish, trout, mixed species, cooked, dry heat	0.0	172004
+sardines canned	Fish, sardine, Pacific, canned in tomato sauce, drained solids with bone	0.54	175140
+mackerel cooked	Fish, mackerel, Atlantic, cooked, dry heat	0.0	175120
+herring	Fish, herring, Atlantic, raw	0.0	175116
+mussels cooked	Mollusks, mussel, blue, cooked, moist heat	7.39	174217
+squid cooked	Mollusks, squid, mixed species, cooked, fried	7.79	171982
+pistachios	Nuts, pistachio nuts, raw	27.2	170184
+hazelnuts	Nuts, hazelnuts or filberts	16.7	170581
+pecans	Nuts, pecans	13.9	170182
+sunflower seeds	Seeds, sunflower seed, kernel, raw	24.5	2515381
+pumpkin seeds	Seeds, pumpkin seeds (pepitas), raw	18.7	2515380
+chia seeds	-		
+flaxseed	Seeds, flaxseed	28.9	169414
+sesame seeds	Seeds, sesame seeds, whole, roasted and toasted	25.7	170151
+peanut butter	Peanut butter, creamy	22.7	2262072
+almond butter	Almond butter, creamy	21.2	2262074
+olive oil	Oil, olive, salad or cooking	0.0	171413
+sunflower oil	Oil, sunflower, linoleic, (approx. 65%)	0.0	171025
+mayonnaise	-		
+chocolate dark	Chocolate, dark, 45- 59% cacao solids	61.2	170271
+chocolate milk	Milk, chocolate, lowfat, with added vitamin A and vitamin D	10.2	170881
+honey	Honey	82.4	169640
+sugar	Sugar, turbinado	99.8	170674
+maple syrup	Syrups, maple	67.0	169661
+jam	-		
+cookies chocolate chip	Cookies, chocolate chip, refrigerated dough	61.0	174953
+brownies	-		
+cake chocolate	Cake, snack cakes, creme-filled, chocolate with frosting	60.3	174942
+cheesecake	-		
+doughnut	Doughnuts, french crullers, glazed	59.5	172756
+muffin blueberry	Muffins, blueberry, toaster-type	53.3	172767
+apple pie	Pie, Dutch Apple, Commercially Prepared	44.5	167522
+ice cream chocolate	Ice creams, chocolate	28.2	168809
+granola bar	Snacks, granola bars, hard, almond	62.0	167543
+apple juice	Apple juice, with added vitamin C, from concentrate, shelf stable	11.4	2003590
+grape juice	Grape juice, canned or bottled, unsweetened, with added ascorbic acid	14.8	173041
+cola	-		
+lemonade	Lemonade, frozen concentrate, pink	48.9	173666
+sports drink	-		
+beer	-		
+wine red	-		
+wine white	-		
+soy milk	Soy milk, unsweetened, plain, shelf stable	1.29	1999630
+almond milk	Almond milk, unsweetened, plain, refrigerated	0.671	2257045
+oat milk	Oat milk, unsweetened, plain, refrigerated	5.1	2257046
+pizza cheese	Pizza, cheese topping, regular crust, frozen, cooked	29.0	170317
+lasagna	Lasagna, cheese, frozen, prepared	13.8	173333
+burrito	Burrito, bean and cheese, frozen	34.0	173336
+hamburger	-		
+cheeseburger	-		
+chicken nuggets	Chicken, nuggets, white meat, precooked, frozen, not reheated	16.2	172112
+fried chicken	Chicken, broilers or fryers, meat only, cooked, fried	1.69	171053
+fried rice	-		
+pad thai	-		
+chili con carne	-		
+beef stew	Beef stew, canned entree	7.85	173330
+chicken soup	Soup, chicken broth, ready-to-serve	0.44	174536
+borscht	-		
+minestrone soup	Soup, minestrone, canned, chunky, ready-to-serve	8.64	171550
+caesar salad	-		
+coleslaw	-		
+potato salad	Potato salad, home-prepared	11.2	169269
+macaroni and cheese	Macaroni and Cheese, canned entree	11.5	173325
+dumplings	Dumpling, potato- or cheese-filled, frozen	29.6	169779
+pierogi	-		
+pelmeni	-		
+khachapuri	-		
+khinkali	-		
+lobio	-		
+pkhali	-		
+churchkhela	-		
+blini	-		
+syrniki	-		
+oladyi	-		
+vareniki	-		
+plov	-		
+shawarma	-		
+falafel	Falafel, home-prepared	31.8	172455

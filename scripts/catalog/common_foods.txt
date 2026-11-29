@@ -1,0 +1,239 @@
+# Grains, cereals, starches (cooked forms are what people eat)
+rice white cooked
+rice brown cooked
+rice basmati cooked
+rice jasmine cooked
+wild rice cooked
+couscous cooked
+bulgur cooked
+millet cooked
+barley pearled cooked
+oats rolled
+polenta
+spaghetti cooked
+macaroni cooked
+egg noodles cooked
+rice noodles cooked
+soba noodles cooked
+udon noodles
+lasagna noodles cooked
+gnocchi
+corn tortilla
+flour tortilla
+pita bread
+naan
+bagel
+english muffin
+whole wheat bread
+rye bread
+sourdough bread
+multigrain bread
+baguette
+hamburger bun
+hot dog bun
+crackers saltine
+rice cakes
+corn flakes
+granola
+muesli
+bran flakes
+puffed rice cereal
+waffles
+french toast
+tortilla chips
+popcorn air popped
+pretzels
+# Potatoes and starchy vegetables
+mashed potatoes
+hash browns
+cassava boiled
+plantain cooked
+corn sweet cooked
+green peas cooked
+butternut squash baked
+parsnip cooked
+# Legumes (cooked)
+red lentils cooked
+black beans cooked
+pinto beans cooked
+navy beans cooked
+white beans cooked
+lima beans cooked
+split peas cooked
+edamame
+hummus
+baked beans
+refried beans
+# Vegetables
+cauliflower cooked
+red cabbage
+brussels sprouts cooked
+kale raw
+spinach raw
+spinach cooked
+lettuce romaine
+iceberg lettuce
+arugula
+cherry tomatoes
+bell pepper red
+bell pepper green
+green onion
+celery
+green beans cooked
+radish
+turnip cooked
+artichoke cooked
+pickles
+sauerkraut
+seaweed
+# Fruits
+mandarin
+grapefruit
+lime
+nectarine
+plum
+cherries
+strawberries
+raspberries
+blueberries
+blackberries
+cranberries
+cantaloupe
+honeydew melon
+papaya
+pomegranate
+persimmon
+raisins
+dried apricots
+prunes
+dried figs
+coconut
+passion fruit
+lychee
+guava
+quince
+feijoa
+# Dairy and eggs
+milk whole
+milk skim
+milk 2%
+yogurt plain
+greek yogurt
+yogurt fruit
+kefir
+cottage cheese
+cream cheese
+sour cream
+heavy cream
+butter
+cheddar cheese
+mozzarella cheese
+feta cheese
+parmesan cheese
+swiss cheese
+brie cheese
+goat cheese
+ricotta cheese
+ice cream vanilla
+egg fried
+egg scrambled
+omelet
+# Meat, fish, seafood
+chicken breast cooked
+chicken thigh cooked
+turkey breast
+beef steak cooked
+ground beef cooked
+pork chop cooked
+pork tenderloin
+ham
+bacon
+sausage pork
+veal cooked
+duck cooked
+liver beef cooked
+tuna canned
+cod cooked
+tilapia cooked
+trout cooked
+sardines canned
+mackerel cooked
+herring
+mussels cooked
+squid cooked
+# Nuts, seeds, fats
+pistachios
+hazelnuts
+pecans
+sunflower seeds
+pumpkin seeds
+chia seeds
+flaxseed
+sesame seeds
+peanut butter
+almond butter
+olive oil
+sunflower oil
+mayonnaise
+# Sweets and snacks
+chocolate dark
+chocolate milk
+honey
+sugar
+maple syrup
+jam
+cookies chocolate chip
+brownies
+cake chocolate
+cheesecake
+doughnut
+muffin blueberry
+apple pie
+ice cream chocolate
+granola bar
+# Drinks
+apple juice
+grape juice
+cola
+lemonade
+sports drink
+beer
+wine red
+wine white
+soy milk
+almond milk
+oat milk
+# Common dishes (may not exist in USDA)
+pizza cheese
+lasagna
+burrito
+hamburger
+cheeseburger
+chicken nuggets
+fried chicken
+fried rice
+pad thai
+chili con carne
+beef stew
+chicken soup
+borscht
+minestrone soup
+caesar salad
+coleslaw
+potato salad
+macaroni and cheese
+dumplings
+pierogi
+pelmeni
+khachapuri
+khinkali
+lobio
+pkhali
+churchkhela
+blini
+syrniki
+oladyi
+vareniki
+plov
+shawarma
+falafel
