@@ -21,9 +21,11 @@ import org.springframework.stereotype.Service;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -40,7 +42,8 @@ import java.util.UUID;
  *   <li>Fast carbs logged in the last {@link #LANDING_MINUTES} min: {@code STILL_LANDING}, no grams.</li>
  *   <li>Else one rescue dose, the user's {@code rescueCarbsG} (15 g when unset), forecast once with a
  *       {@code hypo_treatment} note taken now. Recheck in {@link #RECHECK_MINUTES} min.</li>
- *   <li>{@link CarbAdviceHold} keeps it shown until two new stored readings clear the trigger.</li>
+ *   <li>{@link CarbAdviceHold} keeps it shown until two new stored readings clear the trigger, or at
+ *       once when carbs logged since then take the low out of the forecast.</li>
  * </ol>
  */
 @Service
@@ -121,6 +124,14 @@ public class CarbAdviceService {
         boolean mealContext = MealContext.at(now, recent);
 
         if (!CarbAdviceTrigger.fires(now, confirmReading, trendMmolPerMin, forecast, mealContext)) {
+            // Carbs logged after the held advice, and the forecast with them shows no low even without
+            // the meal guard: the held "take 30 g, low 2.0" described a forecast that no longer exists
+            // (2026-11-29: 44 g cake logged a minute after the advice, banner stayed until 2 new readings).
+            if (hold.carbsLoggedSince(userId, carbNoteKeys(userId, now))
+                    && !CarbAdviceTrigger.fires(now, trendMmolPerMin, forecast)) {
+                hold.clear(userId);
+                return Optional.empty();
+            }
             return hold.notTriggered(userId, readingTime)
                     .map(held -> landingSince.map(held::stillLanding).orElse(held));
         }
@@ -133,7 +144,26 @@ public class CarbAdviceService {
         CarbAdvice advice = landingSince.isPresent()
                 ? without.stillLanding(landingSince.get())
                 : withRescueDose(userId, now, currentGlucose, trendMmolPerMin, without);
-        return Optional.of(hold.triggered(userId, readingTime, advice));
+        return Optional.of(hold.triggered(userId, readingTime, advice, carbNoteKeys(recent)));
+    }
+
+    /** Notes up to this far past "now" count as logged (a meal saved a moment ahead of the client clock). */
+    static final int CARB_NOTE_LOOKAHEAD_MINUTES = 15;
+
+    /** Keys of the meal (non-rescue) carb notes in the meal window, including ones timed just ahead of now. */
+    private Set<String> carbNoteKeys(UUID userId, LocalDateTime now) {
+        return carbNoteKeys(notes.findByUserIdAndTimestampBetween(userId, now.minus(MealContext.MEAL_WINDOW),
+                now.plusMinutes(CARB_NOTE_LOOKAHEAD_MINUTES)));
+    }
+
+    private static Set<String> carbNoteKeys(List<Note> notes) {
+        Set<String> keys = new HashSet<>();
+        for (Note n : notes) {
+            // rescue carbs have their own STILL_LANDING path: only meals count here
+            if (n.getCarbs() == null || n.getCarbs() <= 0 || n.isHypoTreatment()) continue;
+            keys.add(n.getId() != null ? n.getId().toString() : n.getTimestamp() + "|" + n.getCarbs());
+        }
+        return keys;
     }
 
     /** The lowest forecast point in (now, now + minutes]. */

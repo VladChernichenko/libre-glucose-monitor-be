@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -24,14 +25,29 @@ public class CarbAdviceHold {
     /** Consecutive new non-triggering readings that end the hold. */
     static final int CLEARING_READINGS = 2;
 
-    private record Held(CarbAdvice advice, LocalDateTime readingTime, int clearStreak) {}
+    /** {@code carbNotes}: keys of the carb notes the held advice's forecast already knew about. */
+    private record Held(CarbAdvice advice, LocalDateTime readingTime, int clearStreak, Set<String> carbNotes) {}
 
     private final Map<UUID, Held> held = new ConcurrentHashMap<>();
 
     /** The trigger is met on the reading stored at {@code readingTime}: show and hold {@code advice}. */
     public CarbAdvice triggered(UUID userId, LocalDateTime readingTime, CarbAdvice advice) {
-        held.put(userId, new Held(advice, readingTime, 0));
+        return triggered(userId, readingTime, advice, Set.of());
+    }
+
+    /** As {@link #triggered(UUID, LocalDateTime, CarbAdvice)}, remembering the carb notes the advice saw. */
+    public CarbAdvice triggered(UUID userId, LocalDateTime readingTime, CarbAdvice advice, Set<String> carbNotes) {
+        held.put(userId, new Held(advice, readingTime, 0, Set.copyOf(carbNotes)));
         return advice;
+    }
+
+    /**
+     * Whether advice is held and {@code currentCarbNotes} has a carb note its forecast did not know
+     * about: carbs logged after the advice was computed.
+     */
+    public boolean carbsLoggedSince(UUID userId, Set<String> currentCarbNotes) {
+        Held h = held.get(userId);
+        return h != null && !h.carbNotes().containsAll(currentCarbNotes);
     }
 
     /**
@@ -49,7 +65,7 @@ public class CarbAdviceHold {
                 return null;
             }
             int streak = h.clearStreak() + 1;
-            return streak >= CLEARING_READINGS ? null : new Held(h.advice(), readingTime, streak);
+            return streak >= CLEARING_READINGS ? null : new Held(h.advice(), readingTime, streak, h.carbNotes());
         });
         return after == null ? Optional.empty() : Optional.of(after.advice());
     }
