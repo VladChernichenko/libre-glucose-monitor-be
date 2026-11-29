@@ -95,13 +95,29 @@ class QuickLogDeletionListenerTest {
     }
 
     @Test
-    void aMealPlanWithItsDoseLeftIsNotMarked() {
+    void deletingTheMealNoteWithTheDoseLeftMarksThePlanMealDeleted() {
+        // The card stops showing the meal as eaten; the dose stays logged and notesDeleted stays unset.
         UUID dose = UUID.randomUUID();
         UUID meal = UUID.randomUUID();
         ChatMessage plan = mealPlan(dose, meal);
+        plan.setPayload("{\"state\":\"EATEN\",\"mealNoteId\":\"" + meal + "\",\"doseNoteId\":\"" + dose + "\"}");
         when(notes.findByIdAndUserId(dose, user)).thenReturn(Optional.of(mock(Note.class)));
 
         listener.onNoteDeleted(new NoteDeleted(user, meal, plan.getId()));
+
+        assertTrue(plan.getPayload().contains("\"mealDeleted\":true"), plan.getPayload());
+        assertFalse(plan.getPayload().contains("notesDeleted"), plan.getPayload());
+    }
+
+    @Test
+    void deletingTheDoseNoteWithTheMealLeftIsNotMarked() {
+        UUID dose = UUID.randomUUID();
+        UUID meal = UUID.randomUUID();
+        ChatMessage plan = mealPlan(dose, meal);
+        plan.setPayload("{\"state\":\"EATEN\",\"mealNoteId\":\"" + meal + "\",\"doseNoteId\":\"" + dose + "\"}");
+        when(notes.findByIdAndUserId(meal, user)).thenReturn(Optional.of(mock(Note.class)));
+
+        listener.onNoteDeleted(new NoteDeleted(user, dose, plan.getId()));
 
         verify(messages, never()).save(any());
     }

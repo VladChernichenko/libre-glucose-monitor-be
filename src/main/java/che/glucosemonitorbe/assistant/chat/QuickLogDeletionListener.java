@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 /**
  * Marks a chat quick log undone once every note it wrote is gone, however they were deleted (Notes tab,
  * chat Undo, chat Remove), so the chat stops offering Undo and stops showing it as the latest line. A meal
- * plan card whose logged dose and meal are all gone is marked {@code notesDeleted} the same way.
+ * plan card whose logged dose and meal are all gone is marked {@code notesDeleted} the same way; one whose
+ * meal note alone is gone (the dose stays) is marked {@code mealDeleted}.
  * Failures are logged and swallowed: the delete itself has already happened.
  */
 @Slf4j
@@ -31,11 +32,12 @@ public class QuickLogDeletionListener {
                     .filter(m -> e.userId().equals(m.getUserId()))
                     .filter(m -> flagFor(m) != null)
                     .filter(m -> history.readNoteIds(m).contains(e.noteId()))
-                    .filter(m -> history.readNoteIds(m).stream().noneMatch(id -> stillThere(e.userId(), id)))
                     .ifPresent(m -> {
-                        String flag = flagFor(m);
                         ObjectNode p = history.readPayload(m);
-                        if (p.path(flag).asBoolean(false)) return;
+                        String flag = history.readNoteIds(m).stream().noneMatch(id -> stillThere(e.userId(), id))
+                                ? flagFor(m)
+                                : mealOnlyFlag(m, p, e.noteId());
+                        if (flag == null || p.path(flag).asBoolean(false)) return;
                         p.put(flag, true);
                         m.setPayload(p.toString());
                         history.save(m);
@@ -53,6 +55,15 @@ public class QuickLogDeletionListener {
             return "notesDeleted";
         }
         return null;
+    }
+
+    /**
+     * A meal plan whose meal note is deleted while its dose stays is {@code mealDeleted}: the meal it planned
+     * is no longer logged, so the card stops showing it as eaten and its text is struck through.
+     */
+    private static String mealOnlyFlag(ChatMessage m, ObjectNode p, UUID deletedNoteId) {
+        return "notesDeleted".equals(flagFor(m)) && deletedNoteId.toString().equals(p.path("mealNoteId").asText(null))
+                ? "mealDeleted" : null;
     }
 
     private boolean stillThere(UUID userId, UUID noteId) {
