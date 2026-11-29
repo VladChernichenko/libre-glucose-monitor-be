@@ -130,7 +130,7 @@ class PreBolusPauseOptimizerTest {
 
             assertThat(choice.pauseMinutes()).isNotNull();
             assertThat(choice.peak()).isCloseTo(9.0, within(1e-9));
-            assertThat(choice.reason()).contains("to 9.0, 10.0 at +4 h.");
+            assertThat(choice.reason()).endsWith(" Meal peak about 9.0, then up to 10.0 by +4 h.");
         }
 
         @Test
@@ -180,7 +180,29 @@ class PreBolusPauseOptimizerTest {
 
             PauseChoice choice = optimizer.choose(USER, NOW, 5.4, 2.0, FAST_CARBS);
 
-            assertThat(choice.reason()).isEqualTo("Eat now; forecast 8.0 to 10.7, 10.6 at +4 h.");
+            assertThat(choice.reason()).isEqualTo("Eat now. Peak about 10.7, still 10.6 at +4 h.");
+        }
+
+        @Test
+        @DisplayName("a curve that peaks and comes down reads 'peak about P, back to L by +4 h'")
+        void reasonSaysBackToLanding() {
+            // 2026-11-29 salad card: "forecast 6.2 to 15.2, 6.2 at +4 h" read oddly.
+            forecastByPause(p -> path(m -> m <= p + 60 ? 12.0 + 3.2 * (m / (double) (p + 60))
+                    : 15.2 - 9.0 * Math.min(1.0, (m - p - 60) / 180.0)));
+
+            PauseChoice choice = optimizer.choose(USER, NOW, 11.7, 6.0, FAST_CARBS);
+
+            assertThat(choice.reason()).endsWith(". Peak about 15.2, back to 6.2 by +4 h.");
+        }
+
+        @Test
+        @DisplayName("a dip clearly under the +4 h value is named")
+        void reasonNamesDipAfterPeak() {
+            forecastByPause(p -> path(m -> m == p + 60 ? 12.0 : m == p + 180 ? 5.0 : m >= p + 200 ? 6.0 : 8.0));
+
+            PauseChoice choice = optimizer.choose(USER, NOW, 8.0, 4.0, FAST_CARBS);
+
+            assertThat(choice.reason()).endsWith(". Peak about 12.0, dipping to 5.0, then 6.0 at +4 h.");
         }
 
         @Test

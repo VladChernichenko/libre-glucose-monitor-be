@@ -191,9 +191,49 @@ public class PreBolusPauseOptimizer {
                 : String.format(Locale.ROOT, (bestPause == 0
                                 ? "Eat now"
                                 : "Wait %1$d min before eating: it lowers the meal peak")
-                                + "; forecast %2$.1f to %3$.1f, %4$.1f at +4 h.",
-                        bestPause, chosen.min(), chosen.peak(), finite(landing(chosen.curve())));
+                                + ".%2$s",
+                        bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)));
         return new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason);
+    }
+
+    /** Below this gap [mmol/L] the +4 h value reads as "still" at the peak, not "back to". */
+    static final double BACK_TO_GAP = 0.5;
+    /** A dip after the peak is named only when it goes this far [mmol/L] under the +4 h value. */
+    static final double DIP_GAP = 0.3;
+
+    /**
+     * The card's forecast in plain words, with a leading space; empty without a finite peak or landing.
+     * 2026-11-29: "forecast 6.2 to 15.2, 6.2 at +4 h" read oddly; now "Peak about 15.2, back to 6.2 by +4 h."
+     * The peak is the meal spike ({@link #postMealPeak}); a dip after it is named when it goes clearly
+     * under where the curve ends.
+     */
+    static String forecastSentence(List<PredictionPointDTO> curve, LocalDateTime mealAt) {
+        double peak = postMealPeak(curve, mealAt);
+        double land = landing(curve);
+        if (!Double.isFinite(peak) || !Double.isFinite(land)) return "";
+        if (land > peak + 0.05) {
+            return String.format(Locale.ROOT, " Meal peak about %.1f, then up to %.1f by +4 h.", peak, land);
+        }
+        if (peak - land < BACK_TO_GAP) {
+            return String.format(Locale.ROOT, " Peak about %.1f, still %.1f at +4 h.", peak, land);
+        }
+        double dip = dipAfterPeak(curve, mealAt, peak);
+        if (Double.isFinite(dip) && dip < land - DIP_GAP) {
+            return String.format(Locale.ROOT, " Peak about %.1f, dipping to %.1f, then %.1f at +4 h.", peak, dip, land);
+        }
+        return String.format(Locale.ROOT, " Peak about %.1f, back to %.1f by +4 h.", peak, land);
+    }
+
+    /** Lowest point after the meal peak's time; NaN when none. */
+    private static double dipAfterPeak(List<PredictionPointDTO> curve, LocalDateTime mealAt, double peak) {
+        LocalDateTime peakAt = curve.stream()
+                .filter(p -> p.getPredictedGlucose() != null && p.getTimestamp() != null
+                        && !p.getTimestamp().isBefore(mealAt) && p.getPredictedGlucose() == peak)
+                .map(PredictionPointDTO::getTimestamp).findFirst().orElse(mealAt);
+        return curve.stream()
+                .filter(p -> p.getPredictedGlucose() != null && p.getTimestamp() != null
+                        && p.getTimestamp().isAfter(peakAt))
+                .mapToDouble(PredictionPointDTO::getPredictedGlucose).min().orElse(Double.NaN);
     }
 
     /**
