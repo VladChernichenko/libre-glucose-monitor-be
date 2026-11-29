@@ -35,10 +35,32 @@ class FoodCatalogSchemaIT {
     }
 
     @Test
+    void georgianDishesAreSeeded() {
+        assertThat(jdbc.queryForObject("select count(*) from food where category = 'georgian dish'", Long.class))
+                .isEqualTo(26);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from food_alias a join food f on f.id = a.food_id
+                where f.category = 'georgian dish'""", Long.class)).isEqualTo(87);
+        assertThat(jdbc.queryForObject("""
+                select n.carbs_100g from food_alias a join food_nutrient n on n.food_id = a.food_id
+                where a.alias = 'хачапури'""", Double.class)).isEqualTo(27.0);
+        assertThat(jdbc.queryForObject("""
+                select n.carbs_100g from food_alias a join food_nutrient n on n.food_id = a.food_id
+                where a.alias = 'khinkali'""", Double.class)).isEqualTo(21.5);
+        // no GI is invented for them
+        assertThat(jdbc.queryForObject("""
+                select count(*) from food_gi g join food f on f.id = g.food_id
+                where f.category = 'georgian dish'""", Long.class)).isZero();
+    }
+
+    @Test
     void seedIsMigrated() {
-        assertThat(count("food")).isEqualTo(172);
-        assertThat(count("food_nutrient")).isEqualTo(172);
-        assertThat(count("food_alias")).isEqualTo(187);
+        // the legacy seed (V27) keeps its explicit ids below 1000
+        assertThat(jdbc.queryForObject("select count(*) from food where id < 1000", Long.class)).isEqualTo(172);
+        assertThat(jdbc.queryForObject("select count(*) from food_nutrient where food_id < 1000", Long.class))
+                .isEqualTo(172);
+        assertThat(jdbc.queryForObject("select count(*) from food_alias where food_id < 1000", Long.class))
+                .isEqualTo(187);
         // 17 legacy zero-carb foods have a NULL gi; they get no food_gi row
         assertThat(count("food_gi")).isEqualTo(155);
         assertThat(jdbc.queryForObject("select count(*) from food_gi where kind <> 'legacy'", Long.class)).isZero();
