@@ -32,7 +32,8 @@ CREATE TABLE food_gi (
     gi DOUBLE PRECISION NOT NULL CHECK (gi BETWEEN 1 AND 150),
     gi_source TEXT NOT NULL,
     source_ref TEXT,
-    kind TEXT NOT NULL CHECK (kind IN ('measured', 'legacy', 'borrowed')),
+    -- 'estimated': an LLM guess (gi_source 'llm'), used only when no measured/legacy/borrowed GI exists
+    kind TEXT NOT NULL CHECK (kind IN ('measured', 'legacy', 'borrowed', 'estimated')),
     borrowed_from_food_id BIGINT REFERENCES food(id),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
     CONSTRAINT uq_food_gi_source_ref_food UNIQUE (gi_source, source_ref, food_id)

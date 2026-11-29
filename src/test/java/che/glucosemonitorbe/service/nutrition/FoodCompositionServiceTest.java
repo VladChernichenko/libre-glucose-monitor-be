@@ -3,6 +3,8 @@ package che.glucosemonitorbe.service.nutrition;
 import che.glucosemonitorbe.dto.OFFProductDto;
 import che.glucosemonitorbe.repository.GlycemicResponsePatternRepository;
 import che.glucosemonitorbe.service.nutrition.catalog.CatalogEnrichmentService;
+import che.glucosemonitorbe.service.nutrition.catalog.CatalogRow;
+import che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogIndex;
 import che.glucosemonitorbe.service.nutrition.catalog.FoodCatalogRepository;
 import che.glucosemonitorbe.service.nutrition.catalog.TestCatalogs;
 import che.glucosemonitorbe.service.nutrition.catalog.usda.UsdaFdcClient;
@@ -453,5 +455,82 @@ class FoodCompositionServiceTest {
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(List.of("macaroni and cheese → cheese"), snap.getInexactMatches());
         assertEquals(Boolean.TRUE, snap.getMassEstimated());
+    }
+
+    // -- LLM GI fallback (2026-11-29 spaghetti card: parsley's GI 5 became the meal's GI) --
+
+    private static CatalogRow food(long id, String name, double carbs, double protein, double fat,
+                                   Double gi, String kind) {
+        return new CatalogRow(id, name, name, null, carbs, 0, protein, fat, 100, 10, null, 100,
+                gi, kind, gi == null ? null : "internal-yolo", null);
+    }
+
+    /** The dev-DB rows the spaghetti photo matched: only parsley had a GI. */
+    private static List<CatalogRow> pastaRows() {
+        return List.of(
+                food(1008, "spaghetti cooked", 30.9, 8.86, 0.21, null, null),
+                food(1088, "bacon", 4.24, 29.5, 25.9, null, null),
+                food(1151, "parmesan cheese", 13.9, 28.4, 27.8, null, null),
+                food(101, "parsley", 6.0, 3.0, 0.8, 5.0, "legacy"));
+    }
+
+    private static FoodCompositionService serviceOn(FoodCatalog catalog) {
+        GlycemicResponsePatternRepository repo = mock(GlycemicResponsePatternRepository.class);
+        when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
+        return new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo));
+    }
+
+    private static List<FoodPortion> pastaPhoto(Double spaghettiGi) {
+        return List.of(new FoodPortion("spaghetti cooked", 100, true, spaghettiGi),
+                new FoodPortion("bacon", 100, true, null),
+                new FoodPortion("parmesan cheese", 20, true, null),
+                new FoodPortion("parsley", 10, true, null));
+    }
+
+    @Test
+    void lowCarbItemAloneNoLongerSetsTheMealGi() {
+        FoodCatalog catalog = new FoodCatalog(FoodCatalogIndex.of(pastaRows()));
+        NutritionSnapshot snap = serviceOn(catalog).compose(pastaPhoto(null));
+        assertEquals(38.5, snap.getTotalCarbs(), 0.1);
+        assertNull(snap.getEstimatedGi(), "0.6 g of parsley carbs must not set a 38.5 g meal's GI");
+        assertEquals("DEFAULT_DECAY", snap.getAbsorptionMode());
+    }
+
+    @Test
+    void photoGiEstimateFillsAMissingCatalogGiAndIsCachedOnce() {
+        FoodCatalogRepository repository = mock(FoodCatalogRepository.class);
+        when(repository.loadAll()).thenReturn(pastaRows());
+        FoodCatalog catalog = new FoodCatalog(repository);
+
+        NutritionSnapshot snap = serviceOn(catalog).compose(pastaPhoto(50.0));
+
+        // carb-weighted: (50 × 30.9 + 5 × 0.6) / 31.5 ≈ 49.1; bacon and cheese carry no GI
+        assertEquals(49.1, snap.getEstimatedGi(), 0.1);
+        verify(repository).insertGi(1008L, 50.0, "llm", "photo-estimate", "estimated", null);
+        verify(repository, times(1)).insertGi(anyLong(), anyDouble(), any(), any(), any(), any());
+        verify(repository, times(2)).loadAll(); // startup + one reload after caching
+    }
+
+    @Test
+    void catalogGiWinsOverThePhotoEstimate() {
+        FoodCatalogRepository repository = mock(FoodCatalogRepository.class);
+        when(repository.loadAll()).thenReturn(List.of(food(1, "rice", 28, 2.7, 0.3, 73.0, "measured")));
+        FoodCatalog catalog = new FoodCatalog(repository);
+
+        NutritionSnapshot snap = serviceOn(catalog).compose(
+                List.of(new FoodPortion("rice", 150, true, 40.0)));
+
+        assertEquals(73.0, snap.getEstimatedGi(), 0.01);
+        verify(repository, never()).insertGi(anyLong(), anyDouble(), any(), any(), any(), any());
+    }
+
+    @Test
+    void photoGiEstimateIsClampedToAPlausibleRange() {
+        assertEquals(20.0, FoodCompositionService.plausibleEstimate(3.0), 0.001);
+        assertEquals(100.0, FoodCompositionService.plausibleEstimate(140.0), 0.001);
+        assertEquals(55.0, FoodCompositionService.plausibleEstimate(55.0), 0.001);
+        assertNull(FoodCompositionService.plausibleEstimate(0.0));
+        assertNull(FoodCompositionService.plausibleEstimate(Double.NaN));
+        assertNull(FoodCompositionService.plausibleEstimate(null));
     }
 }

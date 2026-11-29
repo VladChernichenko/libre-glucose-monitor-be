@@ -215,4 +215,9 @@ CREATE INDEX IF NOT EXISTS idx_clinical_knowledge_chunk_embedding
 DELETE FROM clinical_knowledge_chunk
 WHERE source_doc_id IS NULL AND title <> 'General safety disclaimer';
 
+-- V26 food_gi.kind gained 'estimated' (LLM GI fallback).
+ALTER TABLE food_gi DROP CONSTRAINT IF EXISTS food_gi_kind_check;
+ALTER TABLE food_gi ADD CONSTRAINT food_gi_kind_check
+    CHECK (kind IN ('measured', 'legacy', 'borrowed', 'estimated'));
+
 COMMIT;

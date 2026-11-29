@@ -15,7 +15,9 @@ import java.util.TreeSet;
 
 /**
  * The only photo recogniser. The vision model names the foods and estimates the visible grams (or counts
- * pieces); it does not invent carbohydrate, fat, protein, fiber, glycemic index or glycemic load.
+ * pieces) and a per-item glycemic index; it does not invent carbohydrate, fat, protein, fiber or glycemic
+ * load. Its GI is only a fallback: the catalog's measured, legacy or borrowed GI always wins, and an
+ * estimate is cached per food ({@link FoodCatalog#cacheEstimatedGi}).
  *
  * <p>A recognisable dish is named as the dish ("khinkali", "khachapuri imeruli"), preferring a name from
  * the catalog, which the prompt lists. Splitting every dish into ingredients turned khinkali into a 50 g
@@ -34,7 +36,7 @@ public class MealPhotoRecognizer {
 
     static final String PROMPT_TEMPLATE = """
             Look at this meal photo. Return ONLY a JSON object of this shape:
-            {"foods":[{"name":"string","grams":number,"count":number}]}
+            {"foods":[{"name":"string","grams":number,"count":number,"gi":number}]}
             If an item is a recognisable dish, give the dish as ONE entry by its own name (for example
             khachapuri, khinkali, pelmeni, lasagna, pizza) instead of splitting it into ingredients.
             List separate foods on the plate (rice, salad, a piece of meat) as separate entries.
@@ -45,7 +47,9 @@ public class MealPhotoRecognizer {
             grams is your estimate of the visible portion weight.
             count is the number of pieces for items eaten as whole pieces (khinkali, dumplings, pies,
             slices of pizza, whole fruit, eggs); use 0 when the item is not counted in pieces.
-            Do not include carbohydrates, fat, protein, fiber, glycemic index or glycemic load.
+            gi is your best estimate of the item's glycemic index as eaten (glucose = 100), for
+            example white bread 75, cooked spaghetti 50; use 0 when the item has almost no carbohydrate.
+            Do not include carbohydrates, fat, protein, fiber or glycemic load.
             No markdown and no extra text.
             """;
 
@@ -111,7 +115,9 @@ public class MealPhotoRecognizer {
                 String name = food.path("name").asText("").trim();
                 double grams = gramsFor(name, food.path("grams").asDouble(0), food.path("count").asDouble(0));
                 if (name.isEmpty() || grams <= 0) continue;
-                out.add(new FoodPortion(name, grams, true));
+                JsonNode gi = food.path("gi");
+                Double giEstimate = gi.isNumber() && gi.asDouble() > 0 ? gi.asDouble() : null;
+                out.add(new FoodPortion(name, grams, true, giEstimate));
             }
             return out;
         } catch (Exception e) {

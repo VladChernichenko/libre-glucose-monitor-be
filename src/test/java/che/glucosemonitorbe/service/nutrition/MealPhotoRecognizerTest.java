@@ -9,6 +9,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MealPhotoRecognizerTest {
@@ -68,6 +69,24 @@ class MealPhotoRecognizerTest {
                 """);
         assertEquals(450, foods.get(0).grams(), 0.01);
         assertTrue(foods.get(0).massEstimated());
+    }
+
+    @Test
+    void parseKeepsThePerItemGiEstimateAndDropsZero() {
+        List<FoodPortion> foods = recognizer.parse("""
+                {"foods":[{"name":"spaghetti","grams":100,"gi":50},{"name":"bacon","grams":100,"gi":0},
+                          {"name":"parsley","grams":10}]}
+                """);
+        assertEquals(50.0, foods.get(0).giEstimate(), 0.01);
+        assertNull(foods.get(1).giEstimate());
+        assertNull(foods.get(2).giEstimate());
+    }
+
+    @Test
+    void promptAsksForAPerItemGi() {
+        String prompt = recognizer.prompt();
+        assertTrue(prompt.contains("\"gi\":number"), prompt);
+        assertTrue(prompt.contains("glycemic index as eaten"), prompt);
     }
 
     @Test

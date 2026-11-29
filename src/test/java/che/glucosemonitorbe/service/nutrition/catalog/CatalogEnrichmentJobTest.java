@@ -86,6 +86,15 @@ class CatalogEnrichmentJobTest {
     }
 
     @Test
+    void llmEstimatedGiGivesWayToABorrowedOne() {
+        Match food = m(10, "carrot boiled", 60.0, "estimated", null);
+        when(catalog.all()).thenReturn(List.of(food, m(2, "carrot", 39.0, "legacy", null)));
+        assertEquals(1, job.upgradeBorrowedGi());
+        verify(repo).replaceBorrowedGi(10L, 39.0, 2L);
+        verify(catalog).reload();
+    }
+
+    @Test
     void sameDonorOrNoDonorLeavesRowAlone() {
         Match same = m(10, "carrot boiled", 39.0, "borrowed", "carrot");
         Match noDonor = m(11, "chicken breast", 20.0, "borrowed", "x");

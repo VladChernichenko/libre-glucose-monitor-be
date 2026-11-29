@@ -145,6 +145,7 @@ public final class FoodCatalogIndex {
         } else {
             CatalogRow pick = firstOfKind(group, "legacy");
             if (pick == null) pick = firstOfKind(group, "borrowed");
+            if (pick == null) pick = firstOfKind(group, "estimated"); // LLM guess: last resort
             if (pick != null) {
                 gi = pick.gi();
                 kind = pick.giKind();

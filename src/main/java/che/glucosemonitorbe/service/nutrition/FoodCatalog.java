@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -51,6 +52,21 @@ public class FoodCatalog {
      * segment (vision often returns "barley with onions and meat"), the label's last word, or
      * that word's variants. Null when nothing matches.
      */
+    /** {@code food_gi.gi_source} of an LLM-estimated GI row. */
+    public static final String LLM_GI_SOURCE = "llm";
+    static final String LLM_GI_REF = "photo-estimate";
+
+    /**
+     * Stores LLM-estimated GIs (food id → GI) as {@code kind='estimated'} rows and reloads the index
+     * once, so each food is estimated only once. A fixed-index (test) catalog does nothing.
+     */
+    public void cacheEstimatedGi(Map<Long, Double> giByFoodId) {
+        if (repository == null || giByFoodId == null || giByFoodId.isEmpty()) return;
+        giByFoodId.forEach((foodId, gi) ->
+                repository.insertGi(foodId, gi, LLM_GI_SOURCE, LLM_GI_REF, "estimated", null));
+        reload();
+    }
+
     public Match find(String label) {
         return index.find(label);
     }

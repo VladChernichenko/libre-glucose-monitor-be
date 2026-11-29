@@ -85,12 +85,15 @@ public class CatalogEnrichmentJob {
         return resolved;
     }
 
-    /** Returns the number of borrowed GIs whose donor, or the donor's GI value, changed. */
+    /**
+     * Returns the number of borrowed GIs whose donor, or the donor's GI value, changed. A food with only
+     * an LLM-estimated GI borrows as soon as a similar donor exists: a borrowed GI wins over an estimate.
+     */
     int upgradeBorrowedGi() {
         List<Match> all = catalog.all();
         int changed = 0;
         for (Match food : all) {
-            if (!"borrowed".equals(food.giKind())) continue;
+            if (!"borrowed".equals(food.giKind()) && !"estimated".equals(food.giKind())) continue;
             List<Match> candidates = all.stream().filter(c -> c.foodId() != food.foodId()).toList();
             Optional<Match> donor = BorrowedGiResolver.findDonor(food.name(), food.category(), candidates);
             if (donor.isEmpty() || donor.get().gi() == null) continue;

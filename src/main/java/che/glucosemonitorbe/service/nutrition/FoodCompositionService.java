@@ -43,6 +43,11 @@ public class FoodCompositionService {
     private static final int OFF_SEARCH_LIMIT = 5;
     /** Carbs/protein/fat/fiber per 100 g cannot exceed the portion mass itself. */
     private static final double MAX_MACRO_100G = 100.0;
+    /** An LLM GI estimate is clamped to this plausible range. */
+    static final double MIN_ESTIMATED_GI = 20;
+    static final double MAX_ESTIMATED_GI = 100;
+    /** The meal GI needs items with a GI to hold at least this share of the meal's carbs; else none. */
+    static final double MIN_GI_CARB_COVERAGE = 0.5;
 
     private final FoodCatalog catalog;
     private final GlycemicPatternMatchingService patterns;
@@ -84,6 +89,7 @@ public class FoodCompositionService {
         List<String> names = new ArrayList<>();
         List<String> borrowed = new ArrayList<>();
         List<String> inexact = new ArrayList<>();
+        Map<Long, Double> estimates = new LinkedHashMap<>();
         CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
@@ -116,8 +122,14 @@ public class FoodCompositionService {
                 if ("borrowed".equals(match.giKind()) && !untraceable) {
                     borrowed.add(match.name() + " \u2190 " + match.giBorrowedFrom());
                 }
-                if (match.gi() != null && !untraceable && itemCarbs > 0) {
-                    giWeighted += match.gi() * itemCarbs;
+                Double itemGi = untraceable ? null : match.gi();
+                if (itemGi == null) {
+                    // no measured/legacy/borrowed (or earlier estimated) GI: the photo model's guess, cached
+                    itemGi = plausibleEstimate(item.giEstimate());
+                    if (itemGi != null) estimates.putIfAbsent(match.foodId(), itemGi);
+                }
+                if (itemGi != null && itemCarbs > 0) {
+                    giWeighted += itemGi * itemCarbs;
                     giWeight += itemCarbs;
                 }
                 continue;
@@ -132,13 +144,18 @@ public class FoodCompositionService {
             fiber += nz(off.getFiber());
             protein += nz(off.getProtein());
             fat += nz(off.getFat());
-            if (off.getEstimatedGi() != null && itemCarbs > 0) {
-                giWeighted += off.getEstimatedGi() * itemCarbs;
+            Double offGi = off.getEstimatedGi() != null ? off.getEstimatedGi() : plausibleEstimate(item.giEstimate());
+            if (offGi != null && itemCarbs > 0) {
+                giWeighted += offGi * itemCarbs;
                 giWeight += itemCarbs;
             }
         }
+        cacheEstimates(estimates);
         boolean any = anyCatalog || anyOff;
-        Double gi = giWeight > 0 ? round1(giWeighted / giWeight) : null;
+        // Carb-weighted over the items that have a GI, and only when they hold most of the carbs: 0.6 g of
+        // parsley (GI 5) set a 38.5 g spaghetti meal's GI when nothing else had one (2026-11-29).
+        Double gi = giWeight > 0 && giWeight >= MIN_GI_CARB_COVERAGE * carbs
+                ? round1(giWeighted / giWeight) : null;
         Double gl = gi == null ? null : round1(gi * Math.max(0, carbs - fiber) / 100.0);
         NutritionSnapshot snapshot = NutritionSnapshot.builder()
                 .absorptionMode(gi != null ? "GI_GL_ENHANCED" : "DEFAULT_DECAY")
@@ -301,6 +318,22 @@ public class FoodCompositionService {
         return p.getProductName().toLowerCase(Locale.ROOT).contains(query);
     }
 
+    /** The photo model's GI guess clamped to [20, 100]; null when absent, zero or not a number. */
+    static Double plausibleEstimate(Double gi) {
+        if (gi == null || !Double.isFinite(gi) || gi <= 0) return null;
+        return Math.max(MIN_ESTIMATED_GI, Math.min(MAX_ESTIMATED_GI, gi));
+    }
+
+    /** Caching never fails the meal: the estimate is still used for this compose. */
+    private void cacheEstimates(Map<Long, Double> estimates) {
+        if (estimates.isEmpty()) return;
+        try {
+            catalog.cacheEstimatedGi(estimates);
+        } catch (RuntimeException e) {
+            log.warn("Could not cache {} estimated GI value(s): {}", estimates.size(), e.toString());
+        }
+    }
+
     private static String source(boolean catalog, boolean off) {
         if (catalog && off) return "MIXED";
         if (off) return "OPEN_FOOD_FACTS";
@@ -316,10 +349,12 @@ public class FoodCompositionService {
             String key = key(item.name());
             FoodPortion prior = byName.get(key);
             if (prior == null) {
-                byName.put(key, new FoodPortion(item.name().trim(), Math.max(0, item.grams()), item.massEstimated()));
+                byName.put(key, new FoodPortion(item.name().trim(), Math.max(0, item.grams()), item.massEstimated(),
+                        item.giEstimate()));
             } else {
                 byName.put(key, new FoodPortion(prior.name(), prior.grams() + Math.max(0, item.grams()),
-                        prior.massEstimated() || item.massEstimated()));
+                        prior.massEstimated() || item.massEstimated(),
+                        prior.giEstimate() != null ? prior.giEstimate() : item.giEstimate()));
             }
         }
         return List.copyOf(byName.values());

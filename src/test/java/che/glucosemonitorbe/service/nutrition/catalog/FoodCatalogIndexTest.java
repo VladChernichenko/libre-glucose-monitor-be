@@ -75,6 +75,23 @@ class FoodCatalogIndexTest {
     }
 
     @Test
+    void borrowedBeatsLlmEstimated() {
+        FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
+                row(1, "pasta", "pasta", 30, 50, 70.0, "estimated", null),
+                row(1, "pasta", "pasta", 30, 50, 49.0, "borrowed", 2L)));
+        assertEquals(49.0, i.find("pasta").gi(), 0.001);
+        assertEquals("borrowed", i.find("pasta").giKind());
+    }
+
+    @Test
+    void llmEstimatedIsUsedWhenItIsTheOnlyGi() {
+        FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
+                row(1, "pasta", "pasta", 30, 50, 52.0, "estimated", null)));
+        assertEquals(52.0, i.find("pasta").gi(), 0.001);
+        assertEquals("estimated", i.find("pasta").giKind());
+    }
+
+    @Test
     void legacyBeatsBorrowed() {
         FoodCatalogIndex i = FoodCatalogIndex.of(List.of(
                 row(1, "oats", "oats", 60, 50, 40.0, "borrowed", 2L),
