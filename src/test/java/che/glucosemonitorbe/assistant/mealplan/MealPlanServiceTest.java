@@ -9,6 +9,7 @@ import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.DosingRefusedException;
+import che.glucosemonitorbe.service.CarbsOnBoardService;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.InsulinCalculatorService;
 import che.glucosemonitorbe.service.UserSettingsService;
@@ -47,6 +48,7 @@ class MealPlanServiceTest {
     private final GlycemicPatternMatchingService patterns = mock(GlycemicPatternMatchingService.class);
     private final UserSettingsService settings = mock(UserSettingsService.class);
     private final HistoryDoseService history = mock(HistoryDoseService.class);
+    private final CarbsOnBoardService cob = mock(CarbsOnBoardService.class);
     private MealPlanService service;
 
     private final NutritionSnapshot nutrition = NutritionSnapshot.builder()
@@ -56,10 +58,11 @@ class MealPlanServiceTest {
     @BeforeEach
     void setUp() {
         service = new MealPlanService(freshness, calcs, calculator, optimizer, patterns, settings, history,
-                Clock.fixed(INSTANT, ZoneOffset.UTC));
+                cob, Clock.fixed(INSTANT, ZoneOffset.UTC));
         UserSettingsDTO s = new UserSettingsDTO();
         s.setTargetGlucoseMmol(5.55);
         s.setIsf(2.0);
+        s.setGramsPerUnitLunch(10.0);
         when(settings.getUserSettings(USER)).thenReturn(s);
         GlucoseCalculationsService.ActiveCobIobInputs inputs = new GlucoseCalculationsService.ActiveCobIobInputs(
                 List.of(), List.of(), List.<InsulinDose>of(), s, new RapidInsulinIobParameters(4.0, 75));
@@ -171,11 +174,16 @@ class MealPlanServiceTest {
         });
     }
 
+    private void carbsOnBoard(double grams) {
+        when(cob.calculateTotalCarbsOnBoard(any(), eq(NOW), any(UserSettingsDTO.class))).thenReturn(grams);
+    }
+
     /** 2026-11-27: the calculator's 2 U left the card's forecast at 10.6 at +4 h; the goal is always target. */
     @Test
     void doseIsAimedAtLandingOnTarget() {
         dose(2.0);
         landingFallsWithDose();
+        carbsOnBoard(30.0); // room for 3 U more at 10 g/U
 
         MealPlan plan = service.plan(USER, nutrition, NOW);
 
@@ -183,6 +191,46 @@ class MealPlanServiceTest {
         assertThat(plan.doseUnits()).isEqualTo(4.5);
         assertThat(plan.pause().curve().get(1).getPredictedGlucose()).isCloseTo(5.6, within(1e-9));
         verify(optimizer).choose(USER, NOW, 8.0, 4.5, new MealMacros(40, 10, 20, 5, 60.0));
+    }
+
+    /**
+     * 2026-11-29 salad: the calculator's 4 U (6.1 U on board, 23 g COB) was re-aimed to 11 U because the
+     * forecast carried the absorbing meal twice. A raise may only cover the carbs on board at the
+     * window's ratio: 4 + 23 / 10 = 6.3 -> 6.0 U.
+     */
+    @Test
+    void raiseIsCappedAtTheCarbsOnBoard() {
+        dose(4.0);
+        when(calculator.maxBolusUnits(any())).thenReturn(20.0);
+        when(optimizer.choose(any(), any(), anyDouble(), anyDouble(), any())).thenAnswer(inv -> {
+            double d = inv.getArgument(3);
+            return new PauseChoice(10, curveLandingAt(15.9 - 1.4 * (d - 4.0)), 15.2, 6.2, "ok");
+        });
+        carbsOnBoard(23.0);
+
+        MealPlan plan = service.plan(USER, nutrition, NOW);
+
+        assertThat(plan.doseUnits()).isEqualTo(6.0);
+        verify(optimizer, never()).choose(any(), any(), anyDouble(), doubleThat(d -> d > 6.0), any());
+    }
+
+    @Test
+    void noCarbsOnBoardMeansNoRaise() {
+        dose(2.0);
+        landingFallsWithDose();
+        carbsOnBoard(0.0);
+
+        assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(2.0);
+    }
+
+    @Test
+    void noRatioForTheWindowMeansNoRaise() {
+        dose(2.0);
+        landingFallsWithDose();
+        carbsOnBoard(30.0);
+        settings.getUserSettings(USER).setGramsPerUnitLunch(null);
+
+        assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(2.0);
     }
 
     @Test
@@ -202,6 +250,7 @@ class MealPlanServiceTest {
     void aLandingDoseAboveMaxBolusIsRefused() {
         dose(2.0);
         landingFallsWithDose();
+        carbsOnBoard(30.0);
         when(calculator.maxBolusUnits(any())).thenReturn(3.0);
 
         MealPlan plan = service.plan(USER, nutrition, NOW);

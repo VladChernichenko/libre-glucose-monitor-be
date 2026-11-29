@@ -9,6 +9,7 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.DosingRefusedException;
 import che.glucosemonitorbe.hovorka.ProteinGluconeogenesis;
+import che.glucosemonitorbe.service.CarbsOnBoardService;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.InsulinCalculatorService;
 import che.glucosemonitorbe.service.UserSettingsService;
@@ -29,7 +30,7 @@ import java.util.stream.Collectors;
 /**
  * Builds the meal card: nutrition ranges, the dose (the calculator's, with target and IOB from the
  * user's own settings and logged insulin, then re-aimed so the card's own forecast lands on target at
- * meal + 4 h) and the dashboard-forecast pause. Without a fresh CGM reading
+ * meal + 4 h, raised by at most the carbs on board at the window's ratio) and the dashboard-forecast pause. Without a fresh CGM reading
  * only the nutrition is returned. A calculator refusal surfaces as {@code refusalCode} with no pause.
  * A dose whose own forecast (insulin on board + the meal + this dose) goes below
  * {@link HypoThresholds#HYPO_MMOL} is withheld as {@link DosingRefusalReason#FORECAST_LOW}; the pause
@@ -39,12 +40,13 @@ import java.util.stream.Collectors;
 @Service
 public class MealPlanService {
 
-    /** The dose is rounded DOWN to this step: never more insulin than the calculator asked for. */
+    /** The dose is rounded DOWN to this step. */
     static final double DOSE_STEP = 0.5;
     /**
      * How many times the dose is re-aimed at its own forecast's 4 h landing. The calculator's dose is
      * the first guess; the forecast (insulin and carbs on board, timing, the meal's absorption) moves it
-     * by (landing - target) / ISF, because the goal is always to land on target.
+     * by (landing - target) / ISF, because the goal is always to land on target. Lowering is free; a raise
+     * above the calculator's dose is capped by {@link #raiseCap}.
      */
     static final int LANDING_STEPS = 2;
 
@@ -55,20 +57,21 @@ public class MealPlanService {
     private final GlycemicPatternMatchingService patterns;
     private final UserSettingsService settings;
     private final HistoryDoseService history;
+    private final CarbsOnBoardService cob;
     private final Clock clock;
 
     @Autowired
     public MealPlanService(CgmFreshnessService freshness, GlucoseCalculationsService calculations,
                            InsulinCalculatorService calculator, PreBolusPauseOptimizer optimizer,
                            GlycemicPatternMatchingService patterns, UserSettingsService settings,
-                           HistoryDoseService history) {
-        this(freshness, calculations, calculator, optimizer, patterns, settings, history, Clock.systemUTC());
+                           HistoryDoseService history, CarbsOnBoardService cob) {
+        this(freshness, calculations, calculator, optimizer, patterns, settings, history, cob, Clock.systemUTC());
     }
 
     MealPlanService(CgmFreshnessService freshness, GlucoseCalculationsService calculations,
                     InsulinCalculatorService calculator, PreBolusPauseOptimizer optimizer,
                     GlycemicPatternMatchingService patterns, UserSettingsService settings,
-                    HistoryDoseService history, Clock clock) {
+                    HistoryDoseService history, CarbsOnBoardService cob, Clock clock) {
         this.freshness = freshness;
         this.calculations = calculations;
         this.calculator = calculator;
@@ -76,6 +79,7 @@ public class MealPlanService {
         this.patterns = patterns;
         this.settings = settings;
         this.history = history;
+        this.cob = cob;
         this.clock = clock;
     }
 
@@ -144,10 +148,12 @@ public class MealPlanService {
         PauseChoice pause = optimizer.choose(userId, now, glucose, dose, macros);
         Double isfNow = s == null ? null : s.getEffectiveIsf(now);
         if (s != null && isfNow != null && Double.isFinite(isfNow) && isfNow > 0) {
+            double cap = raiseCap(dose, inputs, s, now);
             for (int step = 0; step < LANDING_STEPS; step++) {
                 Double landing = landing(pause);
                 if (landing == null) break;
-                double aimed = Math.floor(Math.max(0.0, dose + (landing - target) / isfNow) / DOSE_STEP + 1e-9) * DOSE_STEP;
+                double aimed = Math.min(cap,
+                        Math.floor(Math.max(0.0, dose + (landing - target) / isfNow) / DOSE_STEP + 1e-9) * DOSE_STEP);
                 if (aimed == dose) break;
                 if (aimed > calculator.maxBolusUnits(s)) {
                     return new MealPlan(rc, rf, rp, rfi, n.getEstimatedGi(), label, null,
@@ -164,6 +170,22 @@ public class MealPlanService {
         }
         HistoryDose banner = historyDose(userId, n, macros, now, glucose, target, iob, dose, s);
         return new MealPlan(rc, rf, rp, rfi, n.getEstimatedGi(), label, dose, null, pause, false, banner);
+    }
+
+    /**
+     * The most the landing re-aim may give: the calculator's dose plus the carbs still on board at the
+     * window's g/U, rounded down. The calculator subtracts all insulin on board, including the part those
+     * carbs still need, so that is the only gap the forecast may fill. 2026-11-29: a rising CGM after
+     * soup and a biscuit (23 g on board) was carried forward by the forecast on top of the same COB, and
+     * re-aimed the calculator's 4 U to 11 U; capped, 6 U. No ratio for the window: no raise.
+     */
+    private double raiseCap(double calculatorDose, GlucoseCalculationsService.ActiveCobIobInputs inputs,
+                            UserSettingsDTO s, LocalDateTime now) {
+        Double gpu = s.getEffectiveGramsPerUnit(now);
+        if (gpu == null || !Double.isFinite(gpu) || gpu <= 0) return calculatorDose;
+        double onBoard = cob.calculateTotalCarbsOnBoard(inputs.carbsEntries(), now, s);
+        if (!Double.isFinite(onBoard) || onBoard <= 0) return calculatorDose;
+        return Math.floor((calculatorDose + onBoard / gpu) / DOSE_STEP + 1e-9) * DOSE_STEP;
     }
 
     /** Where the card's forecast ends (meal + 4 h); null without a curve. */
