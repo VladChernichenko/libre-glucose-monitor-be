@@ -46,7 +46,7 @@ public class UsdaFdcClient {
             // a different product than the plain food: coconut oil for "coconut", evaporated milk for "milk 2%",
             // condensed soup (undiluted carbs), juice blends, chocolate almond milk, spinach/vegetable pasta
             "oil", "buttermilk", "evaporated", "condensed", "blend", "chocolate", "spinach", "vegetable",
-            "tofu", "giblet");
+            "tofu", "giblet", "drink", "cocktail", "calorie", "diet");
     /** USDA group names that open many descriptions ("Fish, cod, …", "Nuts, pistachio nuts, …"). */
     private static final Set<String> CATEGORY_WORDS = Set.of(
             "fish", "nut", "seed", "cereal", "beverage", "snack", "candie", "spice", "crustacean", "mollusk", "oil");
@@ -140,8 +140,17 @@ public class UsdaFdcClient {
      * names ignored): rejects "Rice cakes, …" for "rice", accepts "Fish, cod, …" for "cod".
      */
     private static boolean headMatches(String lowerDescription, Set<String> askedStems) {
+        String[] segments = lowerDescription.split(",");
+        // a query naming a group ("sunflower oil", "pumpkin seeds") needs a row that opens with that group,
+        // so "Seeds, sunflower seed kernels, oil roasted" is not sunflower oil
+        Set<String> askedGroups = new HashSet<>(askedStems);
+        askedGroups.retainAll(CATEGORY_WORDS);
+        if (!askedGroups.isEmpty()) {
+            Set<String> first = stems(FoodNameTokens.tokens(segments[0], true));
+            if (askedGroups.stream().noneMatch(first::contains)) return false;
+        }
         boolean afterCategory = false;
-        for (String segment : lowerDescription.split(",")) {
+        for (String segment : segments) {
             Set<String> head = new HashSet<>(stems(FoodNameTokens.tokens(segment, true)));
             boolean onlyCategory = !head.isEmpty() && CATEGORY_WORDS.containsAll(head);
             head.removeAll(CATEGORY_WORDS);

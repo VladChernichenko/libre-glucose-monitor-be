@@ -239,6 +239,10 @@ class UsdaFdcClientTest {
         assertThat(pick("almond milk", f(1, "Beverages, almond milk, chocolate, ready-to-drink"))).isEqualTo(-1L);
         assertThat(pick("olive oil", f(1, "Oil, olive, salad or cooking"))).isEqualTo(1L);
         assertThat(pick("chocolate milk", f(1, "Milk, chocolate, lowfat"))).isEqualTo(1L);
+        assertThat(pick("sunflower oil", f(1, "Seeds, sunflower seed kernels, oil roasted, with salt added"),
+                f(2, "Oil, sunflower, linoleic, (approx. 65%)"))).isEqualTo(2L);
+        assertThat(pick("grape juice", f(1, "Beverages, grape juice drink, canned"))).isEqualTo(-1L);
+        assertThat(pick("mayonnaise", f(1, "Mayonnaise, low sodium, low calorie or diet"))).isEqualTo(-1L);
     }
 
     @Test
