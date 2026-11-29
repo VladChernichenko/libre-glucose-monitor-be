@@ -229,6 +229,19 @@ class UsdaFdcClientTest {
     }
 
     @Test
+    void otherProductsSharingTheNameAreRejected() {
+        assertThat(pick("coconut", f(1, "Oil, coconut"), f(2, "Nuts, coconut meat, raw"))).isEqualTo(2L);
+        assertThat(pick("hazelnuts", f(1, "Oil, hazelnut"))).isEqualTo(-1L);
+        assertThat(pick("milk 2%", f(1, "Milk, evaporated, 2% fat, with added vitamin A and vitamin D"))).isEqualTo(-1L);
+        assertThat(pick("minestrone soup", f(1, "Soup, minestrone, canned, condensed"))).isEqualTo(-1L);
+        assertThat(pick("apple juice", f(1, "Juice, apple and grape blend, with added ascorbic acid"),
+                f(2, "Apple juice, canned or bottled, unsweetened, without added ascorbic acid"))).isEqualTo(2L);
+        assertThat(pick("almond milk", f(1, "Beverages, almond milk, chocolate, ready-to-drink"))).isEqualTo(-1L);
+        assertThat(pick("olive oil", f(1, "Oil, olive, salad or cooking"))).isEqualTo(1L);
+        assertThat(pick("chocolate milk", f(1, "Milk, chocolate, lowfat"))).isEqualTo(1L);
+    }
+
+    @Test
     void pluralsAndCategoryHeadsMatch() {
         assertThat(pick("nectarine", f(1, "Nectarines, raw"))).isEqualTo(1L);
         assertThat(pick("cod cooked", f(1, "Fish, cod, Atlantic, cooked, dry heat"))).isEqualTo(1L);

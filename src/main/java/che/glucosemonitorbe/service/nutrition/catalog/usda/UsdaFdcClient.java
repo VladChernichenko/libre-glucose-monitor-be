@@ -42,7 +42,11 @@ public class UsdaFdcClient {
     private static final String DRY_HEAT_PHRASE = "dry heat";
     /** Substitutes, sweetened and special variants: never picked unless the query names the word. */
     private static final Set<String> REJECT_UNLESS_ASKED = Set.of(
-            "meatless", "imitation", "substitute", "non", "syrup", "sweetened", "sugar", "stewed", "glutinous");
+            "meatless", "imitation", "substitute", "non", "syrup", "sweetened", "sugar", "stewed", "glutinous",
+            // a different product than the plain food: coconut oil for "coconut", evaporated milk for "milk 2%",
+            // condensed soup (undiluted carbs), juice blends, chocolate almond milk, spinach/vegetable pasta
+            "oil", "buttermilk", "evaporated", "condensed", "blend", "chocolate", "spinach", "vegetable",
+            "tofu", "giblet");
     /** USDA group names that open many descriptions ("Fish, cod, …", "Nuts, pistachio nuts, …"). */
     private static final Set<String> CATEGORY_WORDS = Set.of(
             "fish", "nut", "seed", "cereal", "beverage", "snack", "candie", "spice", "crustacean", "mollusk", "oil");
@@ -136,12 +140,21 @@ public class UsdaFdcClient {
      * names ignored): rejects "Rice cakes, …" for "rice", accepts "Fish, cod, …" for "cod".
      */
     private static boolean headMatches(String lowerDescription, Set<String> askedStems) {
+        boolean afterCategory = false;
         for (String segment : lowerDescription.split(",")) {
             Set<String> head = new HashSet<>(stems(FoodNameTokens.tokens(segment, true)));
             boolean onlyCategory = !head.isEmpty() && CATEGORY_WORDS.containsAll(head);
             head.removeAll(CATEGORY_WORDS);
-            if (onlyCategory) continue;
-            return !head.isEmpty() && askedStems.containsAll(head);
+            if (onlyCategory) {
+                afterCategory = true;
+                continue;
+            }
+            if (head.isEmpty()) return false;
+            // after a group name the food segment may carry a qualifier ("Nuts, coconut meat, raw"); the
+            // qualifier still counts against the hit in extraWords
+            return afterCategory
+                    ? head.stream().anyMatch(askedStems::contains)
+                    : askedStems.containsAll(head);
         }
         return false;
     }
