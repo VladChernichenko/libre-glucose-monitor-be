@@ -312,6 +312,30 @@ class CarbAdviceServiceTest {
     }
 
     @Test
+    void mealLoggedAfterTheAdviceThatEndsTheLowDropsTheHeldCard() {
+        // 2026-11-29 16:38: falling fast, advice "take 30 g, low 2.0" is shown and held.
+        assertThat(service.evaluate(USER, NOW, 6.5, -0.15, vShape(6.5, 2.0, 60))).isPresent();
+
+        // 16:39: a 44 g cake is logged (a moment ahead of the client clock); the forecast with it settles
+        // near 5. Same stored reading, still falling fast, but the low is gone: the card goes at once.
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any()))
+                .thenReturn(List.of(new Note(USER, NOW.plusMinutes(1).plusSeconds(6), 44.0, 0.0, "cake")));
+        assertThat(service.evaluate(USER, NOW.plusMinutes(1), 6.5, -0.15, vShape(6.5, 4.9, 30))).isEmpty();
+        // and it does not come back on the next poll
+        assertThat(service.evaluate(USER, NOW.plusMinutes(1), 6.5, -0.15, vShape(6.5, 4.9, 30))).isEmpty();
+    }
+
+    @Test
+    void mealKnownWhenTheAdviceWasMadeDoesNotDropTheHold() {
+        // The meal was already in the forecast that triggered: only new readings clear the card.
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any()))
+                .thenReturn(List.of(new Note(USER, NOW.minusMinutes(20), 30.0, 3.0, "Lunch")));
+        assertThat(service.evaluate(USER, NOW, 6.0, -0.15, vShape(6.0, 3.4, 45))).isPresent();
+
+        assertThat(service.evaluate(USER, NOW.plusMinutes(1), 6.0, 0.0, vShape(6.0, 5.8, 45))).isPresent();
+    }
+
+    @Test
     void staleCgmNoAdvice() {
         when(cgm.freshReading(eq(USER), any())).thenReturn(Optional.empty());
 
