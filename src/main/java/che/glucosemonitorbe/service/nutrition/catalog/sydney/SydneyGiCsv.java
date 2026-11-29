@@ -13,8 +13,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** Tolerant parser for the Sydney GI CSV (BOM, ',' or ';' separator, RFC-4180 quotes). */
+/**
+ * Tolerant parser for the Sydney GI CSV (BOM, ',' or ';' separator, RFC-4180 quotes).
+ *
+ * <p>Every GI is returned on the glucose scale (glucose = 100). Tests made against white bread
+ * read about 1.4× higher, so a reference mentioning "bread" is multiplied by {@value #BREAD_TO_GLUCOSE}.
+ * A missing reference is assumed to be glucose (with a warning); any other reference is rejected.
+ */
 public final class SydneyGiCsv {
+
+    static final double BREAD_TO_GLUCOSE = 0.7;
 
     private static final Set<String> FOOD_ID = Set.of("food id", "id", "foodid");
     private static final Set<String> NAME = Set.of("food name", "name", "food");
@@ -25,7 +33,7 @@ public final class SydneyGiCsv {
     private static final Set<String> COUNTRY = Set.of("country");
     private static final Set<String> REFERENCE = Set.of("reference food & time period", "reference");
 
-    public record ParseResult(List<SydneyGiRow> rows, List<String> rejected) {}
+    public record ParseResult(List<SydneyGiRow> rows, List<String> rejected, List<String> warnings) {}
 
     private SydneyGiCsv() {}
 
@@ -58,6 +66,10 @@ public final class SydneyGiCsv {
 
         List<SydneyGiRow> rows = new ArrayList<>();
         List<String> rejected = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        if (iRef < 0) {
+            warnings.add("no reference column: every GI assumed to be on the glucose scale");
+        }
         for (int r = 1; r < records.size(); r++) {
             String[] f = records.get(r);
             int line = lineNumbers.get(r);
@@ -69,13 +81,24 @@ public final class SydneyGiCsv {
             }
             String country = cell(f, iCountry);
             String reference = cell(f, iRef);
+            String ref = reference.toLowerCase(Locale.ROOT);
+            if (ref.contains("bread")) {
+                gi = Math.round(gi * BREAD_TO_GLUCOSE * 10.0) / 10.0;
+            } else if (ref.isEmpty()) {
+                if (iRef >= 0) {
+                    warnings.add("line " + line + ": no reference food, GI assumed to be on the glucose scale");
+                }
+            } else if (!ref.contains("glucose")) {
+                rejected.add("line " + line + ": unknown reference food '" + reference + "'");
+                continue;
+            }
             String id = iId >= 0 && !cell(f, iId).isEmpty()
                     ? cell(f, iId) : sha1(name + "|" + country + "|" + reference);
             rows.add(new SydneyGiRow(id, name, gi, number(cell(f, iGl)), number(cell(f, iServe)),
                     number(cell(f, iCarbs)), country.isEmpty() ? null : country,
                     reference.isEmpty() ? null : reference));
         }
-        return new ParseResult(rows, rejected);
+        return new ParseResult(rows, rejected, warnings);
     }
 
     private static String readAll(BufferedReader br) throws IOException {

@@ -34,6 +34,47 @@ class SydneyGiCsvTest {
     }
 
     @Test
+    void breadReferenceIsConvertedToGlucoseScale() {
+        String csv = "name,gi,reference\nOats,100,White bread\nRice,140,Bread (2h)\n";
+        var result = SydneyGiCsv.parse(new StringReader(csv));
+        assertThat(result.rejected()).isEmpty();
+        assertThat(result.rows()).extracting(SydneyGiRow::gi).containsExactly(70.0, 98.0);
+        assertThat(result.rows().get(0).reference()).isEqualTo("White bread");
+    }
+
+    @Test
+    void glucoseReferenceIsKeptAsIs() {
+        String csv = "name,gi,reference\nOats,55,Glucose (2h)\n";
+        var result = SydneyGiCsv.parse(new StringReader(csv));
+        assertThat(result.rows()).extracting(SydneyGiRow::gi).containsExactly(55.0);
+        assertThat(result.warnings()).isEmpty();
+    }
+
+    @Test
+    void missingReferenceIsAssumedGlucoseWithWarning() {
+        String csv = "name,gi,reference\nOats,55,\n";
+        var result = SydneyGiCsv.parse(new StringReader(csv));
+        assertThat(result.rows()).extracting(SydneyGiRow::gi).containsExactly(55.0);
+        assertThat(result.warnings()).singleElement().asString().contains("line 2").contains("glucose");
+    }
+
+    @Test
+    void missingReferenceColumnIsAssumedGlucoseWithOneWarning() {
+        String csv = "name,gi\nOats,55\nRice,72\n";
+        var result = SydneyGiCsv.parse(new StringReader(csv));
+        assertThat(result.rows()).extracting(SydneyGiRow::gi).containsExactly(55.0, 72.0);
+        assertThat(result.warnings()).singleElement().asString().contains("reference");
+    }
+
+    @Test
+    void unknownReferenceIsRejected() {
+        String csv = "name,gi,reference\nOats,55,Sucrose\n";
+        var result = SydneyGiCsv.parse(new StringReader(csv));
+        assertThat(result.rows()).isEmpty();
+        assertThat(result.rejected()).singleElement().asString().contains("line 2").contains("Sucrose");
+    }
+
+    @Test
     void missingGiColumnFails() {
         assertThatThrownBy(() -> SydneyGiCsv.parse(new StringReader("name,country\nA,x\n")))
                 .isInstanceOf(IllegalArgumentException.class)

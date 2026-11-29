@@ -48,6 +48,7 @@ public class SydneyGiImporter {
         }
         Map<String, String> mapping = loadMapping();
         parsed.rejected().forEach(r -> log.warn("Sydney GI row rejected: {}", r));
+        parsed.warnings().forEach(w -> log.warn("Sydney GI: {}", w));
         // One transaction: a failure leaves the DB untouched, and the index is reloaded only after commit.
         Integer matched = tx.execute(status -> {
             int count = 0;
