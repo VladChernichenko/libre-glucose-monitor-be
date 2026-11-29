@@ -20,6 +20,20 @@ class ProteinGluconeogenesisTest {
     private static final LocalDateTime T = LocalDateTime.of(2024, 6, 1, 19, 0);
 
     @Test
+    @DisplayName("late rise: a small protein rise stays in the forecast but is not worth a banner")
+    void lateRise_belowThresholdIsNotReported() {
+        // 13 g protein -> 2.6 g slow-carb equivalent: modelled, but too small to call out
+        List<CarbsEntry> model = ProteinGluconeogenesis.withDelayedProteinGlucose(List.of(entry(T, 20.0, 13.0)));
+        assertThat(model).anyMatch(e -> ProteinGluconeogenesis.MEAL_TYPE.equals(e.getMealType()));
+        assertThat(ProteinGluconeogenesis.lateRise(model, T.plusMinutes(30), 240)).isEmpty();
+
+        // 50 g protein -> 10 g: exactly at the threshold, reported
+        List<CarbsEntry> big = ProteinGluconeogenesis.withDelayedProteinGlucose(List.of(entry(T, 20.0, 50.0)));
+        assertThat(ProteinGluconeogenesis.lateRise(big, T.plusMinutes(30), 240))
+                .hasValueSatisfying(r -> assertThat(r.carbEquivalentG()).isEqualTo(10.0));
+    }
+
+    @Test
     @DisplayName("late rise: reported when the protein onset falls in the forecast, not when it is past or far ahead")
     void lateRise_windowed() {
         List<CarbsEntry> model = ProteinGluconeogenesis.withDelayedProteinGlucose(List.of(entry(T, 40.0, 60.0)));

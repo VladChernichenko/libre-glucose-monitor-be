@@ -78,13 +78,20 @@ public final class ProteinGluconeogenesis {
     /** A protein rise that starts within the forecast, or started less than this long ago [min]. */
     public static final int LATE_RISE_ACTIVE_MIN = 120;
 
+    /**
+     * Smallest protein rise [g slow-carb equivalent] worth a banner (≈ 50 g protein, about a
+     * 1.5-2 mmol/L late rise). Smaller rises stay in the forecast; they are just not called out.
+     */
+    public static final double LATE_RISE_BANNER_MIN_G = 10.0;
+
     /** The delayed protein glucose the forecast is about to show (or is showing). */
     public record LateRise(LocalDateTime onsetAt, double carbEquivalentG) {}
 
     /**
      * The earliest delayed-protein entry in {@code modelEntries} (output of
      * {@link #withDelayedProteinGlucose}) whose onset is in {@code (now - 2 h, now + horizon]},
-     * with the grams of all such entries summed; empty when there is none.
+     * with the grams of all such entries summed; empty when there is none or when the sum is below
+     * {@link #LATE_RISE_BANNER_MIN_G}.
      */
     public static Optional<LateRise> lateRise(List<CarbsEntry> modelEntries, LocalDateTime now, int horizonMin) {
         List<CarbsEntry> active = modelEntries.stream()
@@ -95,6 +102,7 @@ public final class ProteinGluconeogenesis {
                 .toList();
         if (active.isEmpty()) return Optional.empty();
         double g = active.stream().mapToDouble(e -> e.getCarbs() == null ? 0 : e.getCarbs()).sum();
+        if (g < LATE_RISE_BANNER_MIN_G) return Optional.empty();
         return Optional.of(new LateRise(active.get(0).getTimestamp(), Math.round(g * 10.0) / 10.0));
     }
 }
