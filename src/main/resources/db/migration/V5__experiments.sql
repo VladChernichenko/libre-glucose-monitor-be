@@ -1,1 +1,0 @@
--- Removed 2026-10-30: experiments dropped (see V13).
