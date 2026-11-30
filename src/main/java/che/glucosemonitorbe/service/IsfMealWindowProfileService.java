@@ -55,7 +55,7 @@ import java.util.*;
 public class IsfMealWindowProfileService {
 
     /** Lookback window for observational data. */
-    public static final int HISTORY_DAYS = 14;
+    public static final int HISTORY_DAYS = 3;
 
     /**
      * A bucket must accumulate at least this much weighted sample mass to expose an ISF value.

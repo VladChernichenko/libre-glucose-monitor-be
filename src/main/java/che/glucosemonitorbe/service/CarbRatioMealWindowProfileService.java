@@ -69,7 +69,7 @@ import java.util.function.Function;
 public class CarbRatioMealWindowProfileService {
 
     /** Lookback window for observational data. */
-    public static final int HISTORY_DAYS = 14;
+    public static final int HISTORY_DAYS = 3;
     /** Clean meals a window needs before it exposes a ratio. */
     public static final int MIN_MEALS = 3;
     /** Non-rescue carbs a note needs to count as a meal. */
