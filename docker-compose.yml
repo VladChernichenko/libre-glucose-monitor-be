@@ -59,7 +59,6 @@ services:
 
   # PostgreSQL Database
   postgres:
-    profiles: ["legacy"]
     image: pgvector/pgvector:pg15
     container_name: glucose-monitor-postgres
     environment:
