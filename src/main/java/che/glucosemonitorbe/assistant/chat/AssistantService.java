@@ -394,6 +394,7 @@ public class AssistantService {
             case MEAL -> fmt(cmd.carbs()) + g;
             case FAST_SUGAR -> fmt(cmd.carbs()) + g + (ru ? " быстрых углеводов" : " fast carbs");
             case LONG_ACTING -> fmt(cmd.units()) + u + (ru ? " базального" : " long-acting");
+            case GLUCOSE -> (ru ? "глюкометр " : "glucometer ") + fmt(cmd.glucose()) + (ru ? " ммоль/л" : " mmol/L");
         };
         StringBuilder sb = new StringBuilder(ru ? "Записано " : "Logged ").append(what);
         if (cmd.at() != null && cmd.at().isBefore(clientNow.minusMinutes(1))) {

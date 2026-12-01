@@ -51,6 +51,27 @@ class AssistantNoteWriterTest {
         });
     }
 
+    @Test
+    void glucometerValueIsSavedAsAGlucoseOnlyNote() {
+        writer.write(user, new QuickLogCommand(GLUCOSE, null, null, AT, 9.2), msg);
+
+        CreateNoteRequest r = captureRequest();
+        assertEquals(9.2, r.getGlucoseValue());
+        assertEquals(0.0, r.getCarbs());
+        assertEquals(0.0, r.getInsulin());
+        assertEquals("Glucometer", r.getMeal());
+        assertEquals(msg, r.getChatMessageId());
+    }
+
+    @Test
+    void glucometerValueOutsideTheMeterRangeIsRejected() {
+        assertThrows(QuickLogRejectedException.class,
+                () -> writer.write(user, new QuickLogCommand(GLUCOSE, null, null, AT, 40.0), msg));
+        assertThrows(QuickLogRejectedException.class,
+                () -> writer.write(user, new QuickLogCommand(GLUCOSE, null, null, AT, 0.5), msg));
+        verify(notes, never()).createNote(any(), any());
+    }
+
     private CreateNoteRequest captureRequest() {
         ArgumentCaptor<CreateNoteRequest> c = ArgumentCaptor.forClass(CreateNoteRequest.class);
         verify(notes).createNote(eq(user), c.capture());

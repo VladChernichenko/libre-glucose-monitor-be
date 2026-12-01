@@ -32,6 +32,9 @@ public class AssistantNoteWriter {
     /** At or above this glucose an insulin-only log is a correction; below it, a pre-bolus. */
     static final double CORRECTION_GLUCOSE_MMOL = 10.0;
     private static final double MAX_BASAL_UNITS = 100.0;
+    /** The range a glucometer reports. */
+    static final double MIN_GLUCOSE_MMOL = 1.1;
+    static final double MAX_GLUCOSE_MMOL = 33.3;
     private static final String MEAL_PRE_BOLUS = "Pre-bolus";
     private static final String MEAL_CORRECTION = "Correction";
 
@@ -51,6 +54,7 @@ public class AssistantNoteWriter {
             case RAPID_WITH_MEAL -> single(userId, cmd, chatMessageId, Note.TYPE_NORMAL, cmd.units(), cmd.carbs(), "Meal");
             case MEAL -> single(userId, cmd, chatMessageId, Note.TYPE_NORMAL, 0.0, cmd.carbs(), "Meal");
             case LONG_ACTING -> single(userId, cmd, chatMessageId, Note.TYPE_LONG_ACTING, cmd.units(), 0.0, "Long-acting insulin");
+            case GLUCOSE -> single(userId, cmd, chatMessageId, Note.TYPE_NORMAL, 0.0, 0.0, "Glucometer");
         };
     }
 
@@ -65,6 +69,14 @@ public class AssistantNoteWriter {
     }
 
     private void validate(UUID userId, QuickLogCommand cmd) {
+        if (cmd.kind() == QuickLogCommand.Kind.GLUCOSE) {
+            Double g = cmd.glucose();
+            if (g == null || !Double.isFinite(g) || g < MIN_GLUCOSE_MMOL || g > MAX_GLUCOSE_MMOL) {
+                throw new QuickLogRejectedException("Glucose must be between " + MIN_GLUCOSE_MMOL + " and "
+                        + MAX_GLUCOSE_MMOL + " mmol/L");
+            }
+            return;
+        }
         boolean needsUnits = switch (cmd.kind()) {
             case RAPID, RAPID_WITH_MEAL, LONG_ACTING -> true;
             default -> false;
@@ -138,6 +150,7 @@ public class AssistantNoteWriter {
         req.setMeal(meal);
         req.setType(type);
         req.setChatMessageId(chatMessageId);
+        req.setGlucoseValue(cmd.glucose());
         UUID id = notesService.createNote(userId, req).getId();
         return new WriteResult(List.of(id), null);
     }

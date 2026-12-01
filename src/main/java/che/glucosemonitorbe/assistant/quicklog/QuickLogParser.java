@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.quicklog;
 
 import che.glucosemonitorbe.assistant.quicklog.QuickLogCommand.Kind;
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.Optional;
@@ -9,7 +10,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
-/** Parses shorthand such as "5u", "5u 50g", "15g correction", "18u T" (English or Russian). */
+/**
+ * Parses shorthand such as "5u", "5u 50g", "15g correction", "18u T" and a glucometer value such as
+ * "9.2 mmol/l", "168 mg/dl" or "sugar 9.2" (English or Russian).
+ */
 @Component
 public class QuickLogParser {
 
@@ -25,6 +29,14 @@ public class QuickLogParser {
             START + NUM + "\\s*(?:units?|u|ед|е)" + END);
     private static final Pattern CARBS = Pattern.compile(
             START + NUM + "\\s*(?:grams?|carbs?|gr|g|гр|г|углеводов|ут)" + END);
+
+    private static final Pattern GLUCOSE_WITH_UNIT = Pattern.compile(
+            START + NUM + "\\s*(?:(mmol|ммоль)(?:\\s*/\\s*(?:l|л))?|(mg|мг)(?:\\s*/\\s*(?:dl|дл))?)" + END);
+    /** "sugar 9.2": the unit is guessed from the size of the number. */
+    private static final Pattern GLUCOSE_WITH_WORD = Pattern.compile(
+            "(?<![\\p{L}\\d])(?:glucose|glucometer|sugar|bg|глюкоза|глюкометр|сахар)\\s*[:=]?\\s*" + NUM + END);
+    /** Above this a bare number is mg/dL; a glucometer's top is 33.3 mmol/L. */
+    static final double MAX_MMOL_GUESS = 33.3;
 
     private static final Set<String> LONG_WORDS = Set.of(
             "t", "tresiba", "lantus", "levemir", "toujeo", "basal", "long", "т", "базал", "базальный");
@@ -58,6 +70,23 @@ public class QuickLogParser {
         }
         if (at.isAfter(now)) {
             return Optional.empty();
+        }
+
+        Double glucose = null;
+        m = GLUCOSE_WITH_UNIT.matcher(s);
+        if (m.find()) {
+            double v = number(m.group(1));
+            glucose = m.group(3) != null ? GlucoseConversion.mgdlToMmol(v) : v;
+            s = remove(s, m);
+        } else if ((m = GLUCOSE_WITH_WORD.matcher(s)).find()) {
+            double v = number(m.group(1));
+            glucose = v > MAX_MMOL_GUESS ? GlucoseConversion.mgdlToMmol(v) : v;
+            s = remove(s, m);
+        }
+        if (glucose != null) {
+            // A glucometer value stands alone; mixing it with a dose or carbs is left to the assistant.
+            if (!s.isBlank() || glucose <= 0) return Optional.empty();
+            return Optional.of(new QuickLogCommand(Kind.GLUCOSE, null, null, at, Math.round(glucose * 10.0) / 10.0));
         }
 
         Double units = null;

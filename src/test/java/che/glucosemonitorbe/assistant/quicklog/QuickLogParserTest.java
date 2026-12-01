@@ -46,6 +46,37 @@ class QuickLogParserTest {
                 Arguments.of("4u correction", RAPID, 4.0, null, NOW));
     }
 
+    static Stream<Arguments> glucometer() {
+        return Stream.of(
+                Arguments.of("9.2mmol/l", 9.2, NOW),
+                Arguments.of("9,2 mmol", 9.2, NOW),
+                Arguments.of("9.2 ммоль/л", 9.2, NOW),
+                Arguments.of("168 mg/dl", 9.3, NOW),
+                Arguments.of("168 мг/дл", 9.3, NOW),
+                Arguments.of("sugar 9.2", 9.2, NOW),
+                Arguments.of("Glucose: 7", 7.0, NOW),
+                Arguments.of("сахар 168", 9.3, NOW),
+                Arguments.of("9.2 mmol at 11:30", 9.2, NOW.withHour(11).withMinute(30)),
+                Arguments.of("9.2 mmol 20 min ago", 9.2, NOW.withHour(11).withMinute(40)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("glucometer")
+    void parsesGlucometerValue(String text, double mmol, LocalDateTime at) {
+        QuickLogCommand c = parser.parse(text, NOW).orElseThrow();
+        assertEquals(GLUCOSE, c.kind(), text);
+        assertEquals(mmol, c.glucose(), 0.001, text);
+        assertEquals(at, c.at(), text);
+        assertNull(c.units());
+        assertNull(c.carbs());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9.2 mmol 3u", "3u sugar 9.2", "9.2 mmol 40g", "15g sugar", "sugar", "mmol"})
+    void glucometerMixedWithOthersIsNotAGlucoseLog(String text) {
+        assertTrue(parser.parse(text, NOW).map(c -> c.kind() != GLUCOSE).orElse(true), text);
+    }
+
     @ParameterizedTest
     @MethodSource("shorthand")
     void parsesShorthand(String text, Kind kind, Double units, Double carbs, LocalDateTime at) {
