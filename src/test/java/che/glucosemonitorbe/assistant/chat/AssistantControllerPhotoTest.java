@@ -36,7 +36,7 @@ class AssistantControllerPhotoTest {
         ChatHistoryService history = new ChatHistoryService(repository, new ObjectMapper());
         AssistantController controller = new AssistantController(mock(AssistantService.class), history, photoStorage,
                 userService, mock(HitRateService.class), mock(MealActionService.class), mock(NoteRemovalFlow.class),
-                new ObjectMapper());
+                mock(DosePurposeService.class), new ObjectMapper());
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 

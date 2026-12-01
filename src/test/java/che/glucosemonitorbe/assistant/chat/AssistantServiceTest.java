@@ -88,7 +88,8 @@ class AssistantServiceTest {
         GuardedReplyService guarded = new GuardedReplyService(llm, traces, objectMapper);
         service = new AssistantService(new QuickLogParser(), writer, history,
                 calculations, insulinCalculator, freshness, userService, objectMapper,
-                new IntentClassifier(llm, objectMapper), mealPrepFlow, facts, retrieval, recentPlan, removalFlow, guarded, sickModeFlow);
+                new IntentClassifier(llm, objectMapper), mealPrepFlow, facts, retrieval, recentPlan, removalFlow, guarded, sickModeFlow,
+                mock(DosePurposeService.class));
     }
 
     private IncomingMessage text(String t) {

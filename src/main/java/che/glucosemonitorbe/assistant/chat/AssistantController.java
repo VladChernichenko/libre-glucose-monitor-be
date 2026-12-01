@@ -61,6 +61,7 @@ public class AssistantController {
     private final HitRateService hitRateService;
     private final MealActionService mealActionService;
     private final NoteRemovalFlow noteRemovalFlow;
+    private final DosePurposeService dosePurpose;
     private final ObjectMapper objectMapper;
 
     @Operation(summary = "Send a chat message; the reply streams as NDJSON AssistantEvents")
@@ -152,6 +153,18 @@ public class AssistantController {
     @PostMapping("/messages/{id}/undo")
     public AssistantService.UndoResult undo(Authentication authentication, @PathVariable("id") UUID id) {
         return assistantService.undo(userId(authentication), id);
+    }
+
+    public record PurposeRequest(DosePurposeService.Purpose purpose) {}
+
+    @Operation(summary = "Answer \"meal or correction?\" for a units-only log (409 unless it was asked)")
+    @PostMapping("/messages/{id}/purpose")
+    public DosePurposeService.Result purpose(Authentication authentication, @PathVariable("id") UUID id,
+                                             @RequestBody PurposeRequest body) {
+        if (body == null || body.purpose() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "purpose is required");
+        }
+        return dosePurpose.answer(userId(authentication), id, body.purpose());
     }
 
     /** Took it: {@code doseUnits} as injected, {@code pauseMinutes} 0-60; times are the user's wall clock. */

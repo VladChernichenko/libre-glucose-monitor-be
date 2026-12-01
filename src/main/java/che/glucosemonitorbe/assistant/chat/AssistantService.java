@@ -95,6 +95,7 @@ public class AssistantService {
     private final NoteRemovalFlow noteRemovalFlow;
     private final GuardedReplyService guardedReply;
     private final SickModeFlow sickModeFlow;
+    private final DosePurposeService dosePurpose;
     /** Overridable in tests. */
     Duration forecastBudget = FORECAST_BUDGET;
 
@@ -112,7 +113,7 @@ public class AssistantService {
         if (msg.hasText() && !msg.hasPhoto()) {
             Optional<QuickLogCommand> cmd = quickLogParser.parse(msg.text(), msg.clientNow());
             if (cmd.isPresent()) {
-                quickLog(userId, userMessage, cmd.get(), msg.clientNow(), language, sink);
+                quickLog(userId, userMessage, cmd.get(), msg.text(), msg.clientNow(), language, sink);
                 return;
             }
         }
@@ -141,8 +142,8 @@ public class AssistantService {
         question(userId, userMessage, msg, c.filters(), language, sink);
     }
 
-    private void quickLog(UUID userId, ChatMessage userMessage, QuickLogCommand cmd, LocalDateTime clientNow,
-                          String language, Consumer<AssistantEvent> sink) {
+    private void quickLog(UUID userId, ChatMessage userMessage, QuickLogCommand cmd, String text,
+                          LocalDateTime clientNow, String language, Consumer<AssistantEvent> sink) {
         long start = System.currentTimeMillis();
         AssistantNoteWriter.WriteResult result;
         try {
@@ -167,7 +168,8 @@ public class AssistantService {
         Forecast forecast = forecast(userId, clientNow);
         Double forecastMin = forecast == null ? null : forecast.lowest();
         String summary = summary(cmd, clientNow, iob, forecastMin, language);
-        AssistantEvent.Logged logged = new AssistantEvent.Logged(result.noteIds(), summary, iob, forecastMin);
+        AssistantEvent.Logged logged = new AssistantEvent.Logged(result.noteIds(), summary, iob, forecastMin,
+                dosePurpose.followUp(userId, text, cmd, clientNow));
 
         ObjectNode payload = objectMapper.valueToTree(logged);
         payload.put("userMessageId", userMessage.getId().toString());

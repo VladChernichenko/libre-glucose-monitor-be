@@ -52,8 +52,10 @@ public sealed interface AssistantEvent permits AssistantEvent.Logged, AssistantE
         };
     }
 
-    /** Quick-log notes were written. {@code forecastMin} is the lowest 4 h forecast value, or null. */
-    record Logged(List<UUID> noteIds, String summary, double iob, Double forecastMin) implements AssistantEvent {}
+    /** Quick-log notes were written. {@code forecastMin} is the lowest 4 h forecast value, or null;
+     * {@code followUp} is a {@link DosePurposeService} question, or null. */
+    record Logged(List<UUID> noteIds, String summary, double iob, Double forecastMin, String followUp)
+            implements AssistantEvent {}
 
     /**
      * Structured meal-prep card. {@code messageId} is the assistant chat message that holds the
