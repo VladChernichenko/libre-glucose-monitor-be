@@ -10,6 +10,7 @@ import che.glucosemonitorbe.assistant.common.CgmReadingDTO;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogParser;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.service.UserSettingsService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -26,13 +27,19 @@ class DosePurposeServiceTest {
     private final ChatMessageRepository repository = mock(ChatMessageRepository.class);
     private final ChatHistoryService history = new ChatHistoryService(repository, new ObjectMapper());
     private final NoteRepository notes = mock(NoteRepository.class);
-    private final DosePurposeService service = new DosePurposeService(freshness, history, notes);
+    private final UserSettingsService settings = mock(UserSettingsService.class);
+    private final DosePurposeService service = new DosePurposeService(freshness, settings, history, notes);
     private final UUID user = UUID.randomUUID();
 
     private String ask(String text, Double mmol) {
+        return ask(text, mmol, null, List.of());
+    }
+
+    private String ask(String text, Double mmol, Double forecastMin, List<UUID> noteIds) {
         when(freshness.freshReading(eq(user), any())).thenReturn(
                 Optional.ofNullable(mmol).map(v -> new CgmReadingDTO(v, NOW, null, null)));
-        return service.followUp(user, text, new QuickLogParser().parse(text, NOW).orElseThrow(), NOW);
+        return service.followUp(user, text, new QuickLogParser().parse(text, NOW).orElseThrow(), NOW,
+                noteIds, forecastMin);
     }
 
     @Test
@@ -41,6 +48,20 @@ class DosePurposeServiceTest {
         assertEquals(DosePurposeService.ASK_MEAL, ask("3u", 7.0));
         assertEquals(DosePurposeService.ASK_MEAL, ask("3 ед", 5.2));
         assertEquals(DosePurposeService.ASK_PURPOSE, ask("3u", null));
+    }
+
+    @Test
+    void aHighReadingIsACorrectionUnlessTheForecastGoesBelowTarget() {
+        double target = che.glucosemonitorbe.dto.UserSettingsDTO.DEFAULT_TARGET_GLUCOSE_MMOL;
+        Note note = new Note();
+        UUID noteId = UUID.randomUUID();
+        when(notes.findByIdAndUserId(noteId, user)).thenReturn(Optional.of(note));
+
+        assertEquals(DosePurposeService.ASK_PURPOSE, ask("3u", 9.0, target - 0.1, List.of(noteId)));
+        verifyNoInteractions(notes);
+        assertEquals(DosePurposeService.CORRECTION, ask("3u", 9.0, target, List.of(noteId)));
+        assertEquals("Correction", note.getMeal());
+        verify(notes).save(note);
     }
 
     @Test

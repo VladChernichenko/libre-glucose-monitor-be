@@ -169,7 +169,7 @@ public class AssistantService {
         Double forecastMin = forecast == null ? null : forecast.lowest();
         String summary = summary(cmd, clientNow, iob, forecastMin, language);
         AssistantEvent.Logged logged = new AssistantEvent.Logged(result.noteIds(), summary, iob, forecastMin,
-                dosePurpose.followUp(userId, text, cmd, clientNow));
+                dosePurpose.followUp(userId, text, cmd, clientNow, result.noteIds(), forecastMin));
 
         ObjectNode payload = objectMapper.valueToTree(logged);
         payload.put("userMessageId", userMessage.getId().toString());
