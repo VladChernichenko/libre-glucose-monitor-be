@@ -68,6 +68,11 @@ abstract class AbstractGlycemicEventE2ETest {
     void resetUsers() {
         userRepository.deleteAll();
         authHeaders = registerAndLogin();
+        // The engine ignores windows from before the account existed; the seeded readings are in the past.
+        userRepository.findAll().forEach(u -> {
+            u.setCreatedAt(LocalDateTime.now().minusDays(30));
+            userRepository.save(u);
+        });
     }
 
     protected static long nowMs() { return Instant.now().toEpochMilli(); }

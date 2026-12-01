@@ -115,6 +115,20 @@ public class GlycemicEvent {
     @Column(name = "mean_residual_mmol", nullable = false)
     private Double meanResidualMmol;
 
+    /** Mean forecast and sensor glucose over the window, so the user can see what was compared [mmol/L]. */
+    @Column(name = "expected_mmol")
+    private Double expectedMmol;
+
+    @Column(name = "actual_mmol")
+    private Double actualMmol;
+
+    /** Logged rapid insulin [U] and carbs [g] still acting in the window, i.e. what the forecast counted. */
+    @Column(name = "insulin_units")
+    private Double insulinUnits;
+
+    @Column(name = "carbs_grams")
+    private Double carbsGrams;
+
     /** How many robust-sigma the mean residual is. */
     @Column(name = "sigma_multiple")
     private Double sigmaMultiple;

@@ -29,7 +29,11 @@ public record GlycemicEventDTO(
         UUID linkedEventId,
         Double meanResidualMmol,
         Double sigmaMultiple,
-        List<String> promptOptions) {
+        List<String> promptOptions,
+        Double expectedMmol,
+        Double actualMmol,
+        Double insulinUnits,
+        Double carbsGrams) {
 
     /** The note-DTO convention the iOS decoder parses; LocalDateTime.now() would otherwise emit nanoseconds. */
     public static final String TIME = "yyyy-MM-dd'T'HH:mm:ss";
@@ -42,6 +46,7 @@ public record GlycemicEventDTO(
                 e.getOnsetAt(), e.getWindowStart(), e.getWindowEnd(), e.getResolvesAt(), e.getDetectedAt(),
                 e.getResolvedAt(), e.getConfidence(), e.isSuppressed(), e.getLinkedEventId(),
                 e.getMeanResidualMmol(), e.getSigmaMultiple(),
-                EventPresentation.promptOptions(e).stream().map(Enum::name).toList());
+                EventPresentation.promptOptions(e).stream().map(Enum::name).toList(),
+                e.getExpectedMmol(), e.getActualMmol(), e.getInsulinUnits(), e.getCarbsGrams());
     }
 }

@@ -82,6 +82,11 @@ class GlycemicEventE2ETest {
     void setUp() {
         userRepository.deleteAll();
         authHeaders = registerAndLogin();
+        // The engine ignores windows from before the account existed; the seeded readings are in the past.
+        userRepository.findAll().forEach(u -> {
+            u.setCreatedAt(LocalDateTime.now().minusDays(30));
+            userRepository.save(u);
+        });
     }
 
     // -- T1: unexplained rise, nothing logged -> UNLOGGED_FOOD ------------------
@@ -99,6 +104,24 @@ class GlycemicEventE2ETest {
         assertEquals(GlycemicEvent.Direction.RISE, flag.get().getDirection());
         assertEquals(State.OPEN, flag.get().getState());
         assertTrue(flag.get().getMeanResidualMmol() > 0, "residual is a rise");
+    }
+
+    @Test
+    @DisplayName("No flag for a window that starts before the account existed; a flag carries its evidence")
+    void windowBeforeAccount_isNotFlagged() {
+        UUID userId = userId();
+        seedRiseWindow(userId);
+        var user = userRepository.findById(userId).orElseThrow();
+        user.setCreatedAt(LocalDateTime.now());
+        userRepository.save(user);
+        assertTrue(detectionService.scanUser(userId).isEmpty());
+
+        user.setCreatedAt(LocalDateTime.now().minusDays(1));
+        userRepository.save(user);
+        GlycemicEvent flag = detectionService.scanUser(userId).orElseThrow();
+        assertEquals(flag.getMeanResidualMmol(), flag.getActualMmol() - flag.getExpectedMmol(), 0.02);
+        assertEquals(0.0, flag.getInsulinUnits());
+        assertEquals(0.0, flag.getCarbsGrams());
     }
 
     // -- T2: same rise WITH a too-small carb note -> UNDER_ESTIMATED_FOOD --------

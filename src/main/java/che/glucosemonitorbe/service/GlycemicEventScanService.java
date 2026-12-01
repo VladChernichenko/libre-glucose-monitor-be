@@ -21,6 +21,7 @@ import che.glucosemonitorbe.glycemic.EventClassifier;
 import che.glucosemonitorbe.glycemic.EventLabelLearner;
 import che.glucosemonitorbe.glycemic.GlycemicEventDetector;
 import che.glucosemonitorbe.glycemic.GlycemicEventDetector.Detection;
+import che.glucosemonitorbe.glycemic.ResidualPoint;
 import che.glucosemonitorbe.hovorka.HovorkaParameterService;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.GlycemicEventRepository;
@@ -121,6 +122,9 @@ public class GlycemicEventScanService {
 
         List<Detection> detections = new ArrayList<>(detector.detect(in));
         detections.sort(Comparator.comparingLong(Detection::onsetMs));
+        // Doses and meals from before the account existed are unknown, so a window reaching back there
+        // is compared with a forecast that never had them.
+        if (startsBeforeAccount(userId, end.minusMinutes(props.getWindowMinutes()), zone)) detections.clear();
 
         LocalDateTime windowStart = end.minusMinutes(props.getWindowMinutes());
         // OPEN events a detection or tail can still touch: the window plus DIA, and any still PROVISIONAL
@@ -150,10 +154,37 @@ public class GlycemicEventScanService {
                     ? new EventClassifier.Classification(ld.category(), c.phase(), c.resolveAfterMinutes(),
                             c.baseConfidence(), "learner")
                     : c;
-            touched.add(persist(userId, d, effective, ld.confidence(), ld.suppressed(), effective.reason(), open, zone));
+            GlycemicEvent saved = persist(userId, d, effective, ld.confidence(), ld.suppressed(), effective.reason(), open, zone);
+            addEvidence(saved, d, in, zone);
+            touched.add(saved);
         }
         touched.addAll(tailService.resolveDue(in, open));
         return touched;
+    }
+
+    private boolean startsBeforeAccount(UUID userId, LocalDateTime windowStart, ZoneId zone) {
+        // createdAt is the server's wall time; the window is on the user's clock.
+        return userRepository.findById(userId).map(User::getCreatedAt)
+                .map(created -> windowStart.atZone(zone).toInstant()
+                        .isBefore(created.atZone(ZoneId.systemDefault()).toInstant()))
+                .orElse(false);
+    }
+
+    /** Sets the numbers the banner explains itself with, on an entity saved in this transaction. */
+    private void addEvidence(GlycemicEvent e, Detection d, GlycemicEventDetector.Input in, ZoneId zone) {
+        double actual = d.series().points().subList(d.run().from(), d.run().to() + 1).stream()
+                .mapToDouble(ResidualPoint::actualMmol).average().orElse(Double.NaN);
+        if (Double.isNaN(actual)) return;
+        e.setActualMmol(round2(actual));
+        e.setExpectedMmol(round2(actual - d.run().mean()));
+
+        LocalDateTime from = toLdt(d.run().startMs(), zone).minusMinutes(Math.round(in.iob().diaHours() * 60));
+        LocalDateTime to = toLdt(d.run().endMs(), zone);
+        List<Note> acting = in.notes().stream()
+                .filter(n -> !n.isLongActing() && n.getTimestamp().isAfter(from) && !n.getTimestamp().isAfter(to))
+                .toList();
+        e.setInsulinUnits(round2(acting.stream().mapToDouble(n -> n.getInsulin() == null ? 0 : n.getInsulin()).sum()));
+        e.setCarbsGrams(round2(acting.stream().mapToDouble(n -> n.getCarbs() == null ? 0 : n.getCarbs()).sum()));
     }
 
     GlycemicEventDetector.Input loadInput(UUID userId, UserSettingsDTO settings, ZoneId zone, LocalDateTime end) {
