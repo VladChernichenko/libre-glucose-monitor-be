@@ -48,7 +48,9 @@ class MealActionInsulinGuardTest {
         when(repository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
         service = new MealActionService(repository, new ChatHistoryService(repository, objectMapper), noteWriter,
                 notesService, objectMapper, mock(PreBolusPauseOptimizer.class), mock(CgmFreshnessService.class),
-                mock(UserSettingsService.class), mock(InsulinCalculatorService.class), snapshots);
+                mock(UserSettingsService.class), mock(InsulinCalculatorService.class), snapshots,
+                mock(che.glucosemonitorbe.repository.NoteRepository.class),
+                mock(che.glucosemonitorbe.storage.NotePhotoStorageService.class));
     }
 
     private ChatMessage plan(String state) {

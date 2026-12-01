@@ -53,7 +53,10 @@ class MealActionServiceTest {
     void setUp() {
         when(repository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
         service = new MealActionService(repository, new ChatHistoryService(repository, objectMapper),
-                noteWriter, notesService, objectMapper, optimizer, freshness, settings, calculator, mock(che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger.class));
+                noteWriter, notesService, objectMapper, optimizer, freshness, settings, calculator,
+                mock(che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger.class),
+                mock(che.glucosemonitorbe.repository.NoteRepository.class),
+                mock(che.glucosemonitorbe.storage.NotePhotoStorageService.class));
     }
 
     private ChatMessage planMessage() {

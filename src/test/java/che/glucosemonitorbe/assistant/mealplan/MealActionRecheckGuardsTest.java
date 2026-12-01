@@ -48,7 +48,9 @@ class MealActionRecheckGuardsTest {
     void setUp() {
         service = new MealActionService(repository, new ChatHistoryService(repository, objectMapper),
                 mock(AssistantNoteWriter.class), mock(NotesService.class), objectMapper, optimizer, freshness,
-                settings, calculator, mock(che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger.class));
+                settings, calculator, mock(che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger.class),
+                mock(che.glucosemonitorbe.repository.NoteRepository.class),
+                mock(che.glucosemonitorbe.storage.NotePhotoStorageService.class));
         when(settings.getUserSettings(user)).thenReturn(new UserSettingsDTO());
         when(calculator.maxBolusUnits(any())).thenReturn(10.0);
         when(freshness.freshReading(user, SERVER)).thenReturn(Optional.of(new CgmReadingDTO(7.2, NOW, null, null)));

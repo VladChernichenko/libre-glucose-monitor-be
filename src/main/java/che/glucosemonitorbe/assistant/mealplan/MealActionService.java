@@ -15,11 +15,13 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.ResourceNotFoundException;
+import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.InsulinCalculatorService;
 import che.glucosemonitorbe.service.NotesService;
 import che.glucosemonitorbe.service.UserSettingsService;
 import che.glucosemonitorbe.service.observer.HypoThresholds;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
+import che.glucosemonitorbe.storage.NotePhotoStorageService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,6 +36,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +52,7 @@ import org.springframework.web.server.ResponseStatusException;
  * {@code PROPOSED -> CONFIRMED}. Each action row-locks the message, so a double tap acts once
  * (the second gets 409). The low re-check of a chosen dose ({@link #recheck}) is read-only.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MealActionService {
@@ -87,6 +91,8 @@ public class MealActionService {
     private final UserSettingsService settings;
     private final InsulinCalculatorService calculator;
     private final ForecastSnapshotTrigger snapshots;
+    private final NoteRepository noteRepository;
+    private final NotePhotoStorageService photoStorage;
 
     /** Outcome of a card action: the new state, the note it saved, and the message's full payload. */
     public record ActionResult(UUID messageId, String state, UUID noteId, JsonNode payload) {}
@@ -219,7 +225,33 @@ public class MealActionService {
         requireState(p, Set.of(PLANNED, TOOK));
         p.put("state", SKIPPED);
         p.put("skippedAt", iso(now));
-        return save(m, p, null);
+        ActionResult result = save(m, p, null);
+        deleteUserMessagePhoto(userId, p);
+        return result;
+    }
+
+    /**
+     * Deletes the photo from the user message that prompted this plan, if no other note still
+     * references the same storage key. Failures are swallowed: the skip itself has already happened.
+     */
+    private void deleteUserMessagePhoto(UUID userId, ObjectNode payload) {
+        String userMessageId = payload.path("userMessageId").asText(null);
+        if (userMessageId == null) return;
+        try {
+            UUID umId = UUID.fromString(userMessageId);
+            ChatMessage userMsg = repository.findById(umId)
+                    .filter(u -> userId.equals(u.getUserId()))
+                    .orElse(null);
+            if (userMsg == null) return;
+            String key = userMsg.getPhotoKey();
+            if (key == null || key.isBlank()) return;
+            if (noteRepository.existsByUserIdAndPhotoKey(userId, key)) return;
+            userMsg.setPhotoKey(null);
+            repository.save(userMsg);
+            photoStorage.delete(key);
+        } catch (RuntimeException e) {
+            log.warn("Photo cleanup on skip failed for user {} plan {}: {}", userId, payload, e.toString());
+        }
     }
 
     /**
