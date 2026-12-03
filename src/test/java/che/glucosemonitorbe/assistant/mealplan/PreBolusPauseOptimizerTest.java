@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
 import che.glucosemonitorbe.domain.User;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -54,7 +55,8 @@ class PreBolusPauseOptimizerTest {
 
         @BeforeEach
         void setUp() {
-            optimizer = new PreBolusPauseOptimizer(calculations, resolver, notes, users, new ObjectMapper());
+            optimizer = new PreBolusPauseOptimizer(calculations, resolver, notes, users, new ObjectMapper(),
+                    new FeatureToggleConfig());
             User user = new User();
             user.setUsername("vlad");
             when(users.getUserById(USER)).thenReturn(user);
@@ -433,7 +435,7 @@ class PreBolusPauseOptimizerTest {
             fixture = new RealDashboardForecast(USER, "vlad");
             PreBolusResolver resolver = new PreBolusResolver();
             optimizer = new PreBolusPauseOptimizer(fixture.service(), resolver, fixture.notes(), fixture.users(),
-                    new ObjectMapper());
+                    new ObjectMapper(), new FeatureToggleConfig());
         }
 
         @Test
