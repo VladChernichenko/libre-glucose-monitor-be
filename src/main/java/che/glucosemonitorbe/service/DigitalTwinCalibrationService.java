@@ -80,8 +80,11 @@ public class DigitalTwinCalibrationService {
     private final FeatureToggleConfig featureToggleConfig;
 
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
-    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory =
-            () -> new DigitalTwinCalibrator(calibratorConfig());
+    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = null;
+
+    private DigitalTwinCalibrator newCalibrator(DigitalTwinCalibrator.Config cfg) {
+        return calibratorFactory != null ? calibratorFactory.get() : new DigitalTwinCalibrator(cfg);
+    }
 
     /** Fits the absorption speed only with switch B and the Gamma kernel it scales both on. */
     DigitalTwinCalibrator.Config calibratorConfig() {
@@ -203,6 +206,10 @@ public class DigitalTwinCalibrationService {
         HovorkaGlucosePredictionService rawPredictor = new HovorkaGlucosePredictionService(
                 paramService, odeSolver, basalResolver, insulinPrefsService, gutModel,
                 userSettingsService, PredictionResidualProvider.NONE);
+        // One config per run: the replay runs the Gamma kernel exactly when the fit is asked for the
+        // absorption speed (switch B and Gamma), so the speed column of the fit is never dead.
+        DigitalTwinCalibrator.Config calibratorCfg = calibratorConfig();
+        rawPredictor.setGammaAbsorptionEnabled(calibratorCfg.fitAbsorptionSpeed);
 
         // -- Temporal split: fit on the earlier part, score on the later part ----
         int boundary = (int) Math.floor(cgm.size() * TRAIN_FRACTION);
@@ -224,7 +231,7 @@ public class DigitalTwinCalibrationService {
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, valCgm, events, cfg, activity, userZone);
 
         // -- Fit -----------------------------------------------------------------
-        DigitalTwinCalibrator.Result result = calibratorFactory.get().calibrate(train, val);
+        DigitalTwinCalibrator.Result result = newCalibrator(calibratorCfg).calibrate(train, val);
 
         // -- Activity gains: fitted against the scales live forecasts will actually use - the
         // twin's when it is applied, neutral when it is not (live then runs the raw model).
@@ -236,7 +243,7 @@ public class DigitalTwinCalibrationService {
                             && PredictionReplayEngine.toEpochMs(n.getTimestamp(), userZone) <= trainEndMs)
                     .count();
             TwinScales fixed = result.improved() ? result.scales() : TwinScales.neutral();
-            activityFit = calibratorFactory.get().fitActivity(train, val, fixed, activityCount);
+            activityFit = newCalibrator(calibratorCfg).fitActivity(train, val, fixed, activityCount);
         }
 
         persist(userId, result, activityFit, now);
@@ -287,7 +294,7 @@ public class DigitalTwinCalibrationService {
                 .count();
         TwinScales fixed = result.improved() ? result.scales() : TwinScales.neutral();
         DigitalTwinCalibrator.CurveFit fit =
-                calibratorFactory.get().fitInsulinCurve(train, val, fixed, code, doseCount);
+                newCalibrator(new DigitalTwinCalibrator.Config()).fitInsulinCurve(train, val, fixed, code, doseCount);
 
         che.glucosemonitorbe.entity.UserInsulinCurve row = insulinCurveRepository
                 .findByUserIdAndInsulinCode(userId, code)
