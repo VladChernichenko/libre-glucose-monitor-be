@@ -1,6 +1,8 @@
 package che.glucosemonitorbe.hovorka.learning;
 
 import che.glucosemonitorbe.domain.CarbsEntry;
+import che.glucosemonitorbe.domain.FoodFactor;
+import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.InsulinDose;
 import che.glucosemonitorbe.domain.RescueCarbProfile;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -11,6 +13,7 @@ import che.glucosemonitorbe.hovorka.ActivityGains;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.HovorkaParameters;
 import che.glucosemonitorbe.hovorka.ProteinGluconeogenesis;
+import che.glucosemonitorbe.hovorka.learning.food.FoodFactorBlend;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -71,7 +75,16 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
      */
     public record Event(long epochMs, double carbs, double insulin, boolean longActing,
                         double protein, double fat, double fiber, boolean rescue, double gi,
-                        boolean correction, String insulinCode) {
+                        boolean correction, String insulinCode,
+                        List<FoodShare> foodShares) {
+
+        /** An event with no food shares. */
+        public Event(long epochMs, double carbs, double insulin, boolean longActing,
+                     double protein, double fat, double fiber, boolean rescue, double gi,
+                     boolean correction, String insulinCode) {
+            this(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, List.of());
+        }
 
         /** An event that is not a labelled correction and records no insulin code. */
         public Event(long epochMs, double carbs, double insulin, boolean longActing,
@@ -97,19 +110,25 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         /** The same event as the live path sees it with nutrition-aware prediction switched off. */
         public Event withoutNutrition() {
             return new Event(epochMs, carbs, insulin, longActing, 0.0, 0.0, 0.0, rescue, 0.0,
-                    correction, insulinCode);
+                    correction, insulinCode, foodShares);
         }
 
         /** The same event, marked as a bolus the user logged as a correction. */
         public Event asCorrection() {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    true, insulinCode);
+                    true, insulinCode, foodShares);
         }
 
         /** The same event, recording which insulin the dose was. */
         public Event withInsulinCode(String code) {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    correction, code);
+                    correction, code, foodShares);
+        }
+
+        /** The same event, recording which foods (and how many carbs of each) the meal was. */
+        public Event withFoodShares(List<FoodShare> shares) {
+            return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, shares == null ? List.of() : shares);
         }
     }
 
@@ -140,6 +159,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         public java.util.function.Function<String, RapidInsulinIobParameters> curveByCode = null;
         /** Horizons (min) to emit samples at - must be a subset of the model's emission schedule. */
         public int[]  sampleHorizons  = {30, 60, 90, 120};
+        /** Per-food speed/strength factors applied to every meal's food shares; empty = none. */
+        public Map<String, FoodFactor> foodFactors = Map.of();
     }
 
     private final HovorkaGlucosePredictionService predictor;
@@ -274,7 +295,13 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
      * CGM reading lies within the alignment tolerance of {@code anchorEpochMs}.
      */
     public List<AnchorSample> replayAt(long anchorEpochMs, TwinScales scales) {
-        AnchorContext a = prepareAnchorAt(anchorEpochMs, sortedEvents);
+        return replayAt(anchorEpochMs, scales, cfg.foodFactors);
+    }
+
+    /** As {@link #replayAt(long, TwinScales)}, with these per-food factors instead of the config's. */
+    public List<AnchorSample> replayAt(long anchorEpochMs, TwinScales scales,
+                                       Map<String, FoodFactor> foodFactors) {
+        AnchorContext a = prepareAnchorAt(anchorEpochMs, sortedEvents, foodFactors);
         if (a == null) return List.of();
         return samplesAt(a, scales.clamped(), ActivityGains.NEUTRAL, null, null);
     }
@@ -321,14 +348,15 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         int step = Math.max(1, (int) Math.ceil(candidates.size() / (double) cfg.maxAnchors));
 
         for (int idx = 0; idx < candidates.size(); idx += step) {
-            AnchorContext anchor = prepareAnchorAt(candidates.get(idx), events);
+            AnchorContext anchor = prepareAnchorAt(candidates.get(idx), events, cfg.foodFactors);
             if (anchor != null) result.add(anchor);
         }
         return result;
     }
 
     /** The scale-independent inputs of one anchor, or null when no CGM reading is near {@code t0}. */
-    private AnchorContext prepareAnchorAt(long t0, List<Event> events) {
+    private AnchorContext prepareAnchorAt(long t0, List<Event> events,
+                                          Map<String, FoodFactor> factors) {
         long horizonMs = cfg.horizonMin * 60_000L;
         Double g0 = nearest(cgmT, cgmG, t0, cfg.alignToleranceMs);
         if (g0 == null) return null;
@@ -366,6 +394,12 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
                     entry.setFiber(n.fiber());
                     entry.setProtein(n.protein());
                     entry.setFat(n.fat());
+                    entry.setFoodShares(n.foodShares());
+                    FoodFactor f = FoodFactorBlend.blend(n.foodShares(), factors::get);
+                    if (f != FoodFactor.NEUTRAL) {
+                        entry.setFoodSpeedScale(f.speed());
+                        entry.setFoodStrengthScale(f.strength());
+                    }
                 }
                 carbs.add(entry);
             }

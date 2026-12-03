@@ -318,7 +318,7 @@ public class DigitalTwinCalibrationService {
      * spans a transition twice a year), else the raw offset they last reported, else UTC - which
      * reproduces the behaviour from before the offset was persisted.
      */
-    private java.time.ZoneId resolveUserZone(UserSettingsDTO settings, UUID userId) {
+    public java.time.ZoneId resolveUserZone(UserSettingsDTO settings, UUID userId) {
         if (settings == null) return ZoneOffset.UTC;
         String tz = settings.getTimezone();
         Integer offsetMinutes = settings.getUtcOffsetMinutes();
@@ -448,7 +448,7 @@ public class DigitalTwinCalibrationService {
      *
      * <p>Package-private and static so that survival is directly testable, matching {@link #macro}.
      */
-    static PredictionReplayEngine.Event toEvent(Note n, java.time.ZoneId userZone) {
+    public static PredictionReplayEngine.Event toEvent(Note n, java.time.ZoneId userZone) {
         String profile = n.getNutritionProfile();
         double carbs   = n.getCarbs()   != null ? n.getCarbs()   : 0.0;
         double insulin = n.getInsulin() != null ? n.getInsulin() : 0.0;
