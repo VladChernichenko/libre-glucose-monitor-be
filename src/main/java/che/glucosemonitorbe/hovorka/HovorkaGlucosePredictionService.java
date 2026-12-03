@@ -684,7 +684,6 @@ public class HovorkaGlucosePredictionService {
                                                           HovorkaParameters p, UserSettingsDTO settings,
                                                           int pathMinutes) {
         GammaMealAppearance appearance = new GammaMealAppearance();
-        double speed = TwinScales.clamp(p.absorptionTimeScale());
         Map<CarbsEntry, Double> fiberByMeal = effectiveFiberByMeal(carbsEntries);
         for (CarbsEntry entry : carbsEntries) {
             if (entry.getTimestamp() == null) continue;
@@ -704,7 +703,11 @@ public class HovorkaGlucosePredictionService {
             }
             MealInputs inputs = new MealInputs(giOf(entry), fiberByMeal.getOrDefault(entry, 0.0), fat, protein,
                     RescueCarbProfile.isRescue(entry.getAbsorptionMode()));
-            appearance.addMeal(step, carbMmol * DallaManGutModel.F, gammaKernelParams.kernelFor(inputs, speed, speed));
+            double speed = TwinScales.clamp(p.absorptionTimeScale()
+                    * (entry.getFoodSpeedScale() != null ? entry.getFoodSpeedScale() : 1.0));
+            double strength = entry.getFoodStrengthScale() != null ? entry.getFoodStrengthScale() : 1.0;
+            appearance.addMeal(step, carbMmol * DallaManGutModel.F * strength,
+                    gammaKernelParams.kernelFor(inputs, speed, speed));
         }
         return appearance.appearance(pathMinutes);
     }

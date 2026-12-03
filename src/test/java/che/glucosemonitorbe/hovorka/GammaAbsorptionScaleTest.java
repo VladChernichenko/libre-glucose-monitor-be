@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.hovorka;
 
 import che.glucosemonitorbe.domain.CarbsEntry;
+import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.RescueCarbProfile;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
@@ -97,5 +98,46 @@ class GammaAbsorptionScaleTest {
         rescue.setAbsorptionMode(RescueCarbProfile.ABSORPTION_MODE);
         assertThat(path(params10Arg().withAbsorptionTimeScale(1.5), rescue)).usingRecursiveComparison()
                 .isEqualTo(path(params10Arg(), rescue));
+    }
+
+    private static CarbsEntry mealWith(Double speed, Double strength) {
+        CarbsEntry e = meal();
+        e.setFoodShares(List.of(new FoodShare("7", 50.0)));
+        e.setFoodSpeedScale(speed);
+        e.setFoodStrengthScale(strength);
+        return e;
+    }
+
+    private static double rise(List<PredictionPointDTO> path) {
+        double max = path.get(0).getPredictedGlucose();
+        for (PredictionPointDTO p : path) max = Math.max(max, p.getPredictedGlucose());
+        return max - path.get(0).getPredictedGlucose();
+    }
+
+    @Test
+    void nullFoodScalesAreBitIdentical() {
+        assertThat(path(params10Arg(), mealWith(null, null))).usingRecursiveComparison()
+                .isEqualTo(path(params10Arg(), meal()));
+    }
+
+    @Test
+    void foodStrengthScalesTheRise() {
+        double base = rise(path(params10Arg(), meal()));
+        double strong = rise(path(params10Arg(), mealWith(null, 1.4)));
+        assertThat(strong / base).isBetween(1.4 * 0.95, 1.4 * 1.05);
+    }
+
+    @Test
+    void productOfTwinAndFoodSpeedIsClamped() {
+        assertThat(path(params10Arg().withAbsorptionTimeScale(2.0), mealWith(1.5, null)))
+                .usingRecursiveComparison()
+                .isEqualTo(path(params10Arg().withAbsorptionTimeScale(2.0), meal()));
+    }
+
+    @Test
+    void dallaManIgnoresFoodScales() {
+        service.setGammaAbsorptionEnabled(false);
+        assertThat(path(params10Arg(), mealWith(1.5, 1.4))).usingRecursiveComparison()
+                .isEqualTo(path(params10Arg(), meal()));
     }
 }

@@ -2,6 +2,7 @@ package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.CarbsEntry;
+import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.entity.Note;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,5 +85,25 @@ class NoteToCarbsEntryMapperTest {
 
         assertThat(entry.getAbsorptionMode()).isEqualTo("DEFAULT_DECAY");
         assertThat(entry.getProtein()).isNull();
+    }
+
+    @Test
+    @DisplayName("maps the snapshot's food breakdown to food shares")
+    void mapsBreakdownToFoodShares() {
+        CarbsEntry entry = sut.toCarbsEntry(note(
+                "{\"estimatedGi\":42.0,\"foodMassBreakdown\":[{\"foodId\":7,\"massG\":100.0,\"carbs\":30.0}]}"));
+
+        assertThat(entry.getFoodShares()).containsExactly(new FoodShare("7", 30.0));
+        assertThat(entry.getFoodSpeedScale()).isNull();
+        assertThat(entry.getFoodStrengthScale()).isNull();
+    }
+
+    @Test
+    @DisplayName("a rescue note carries no food shares")
+    void rescueNoteHasNoFoodShares() {
+        Note n = note("{\"foodMassBreakdown\":[{\"foodId\":7,\"massG\":100.0,\"carbs\":30.0}]}");
+        n.setType(Note.TYPE_HYPO_TREATMENT);
+
+        assertThat(sut.toCarbsEntry(n).getFoodShares()).isNull();
     }
 }

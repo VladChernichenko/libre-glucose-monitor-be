@@ -171,6 +171,30 @@ class GlucoseCalculationsServiceTest {
     }
 
     @Test
+    void prospectiveMealGetsFoodShares() throws Exception {
+        UUID userId = UUID.randomUUID();
+        stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+        when(featureToggleConfig.isNutritionAwarePredictionEnabled()).thenReturn(true);
+        che.glucosemonitorbe.service.nutrition.NutritionSnapshot snapshot =
+                new che.glucosemonitorbe.service.nutrition.NutritionSnapshot();
+        snapshot.setFoodMassBreakdown(List.of(che.glucosemonitorbe.service.nutrition.NutritionSnapshot
+                .FoodMassBreakdown.builder().foodId(7L).massG(100.0).carbs(30.0).build()));
+        when(objectMapper.readValue(eq("{\"p\":1}"),
+                eq(che.glucosemonitorbe.service.nutrition.NutritionSnapshot.class))).thenReturn(snapshot);
+        ArgumentCaptor<List<CarbsEntry>> carbs = ArgumentCaptor.forClass(List.class);
+        when(cobService.calculateTotalCarbsOnBoard(carbs.capture(), any(), any(UserSettingsDTO.class))).thenReturn(0.0);
+        GlucoseCalculationsRequest req = requestWithOffset("alice", 240);
+        req.setProspectiveNotes(List.of(ProspectiveNoteDTO.builder()
+                .carbs(30.0).meal("Lunch").minutesAgo(0).nutritionProfileJson("{\"p\":1}").build()));
+
+        service.calculateGlucoseData(req);
+
+        assertThat(carbs.getAllValues()).flatExtracting(l -> l)
+                .anySatisfy(e -> assertThat(e.getFoodShares())
+                        .containsExactly(new che.glucosemonitorbe.domain.FoodShare("7", 30.0)));
+    }
+
+    @Test
     void prospectiveHypoTreatmentNoteUsesTheRescueProfile() {
         UUID userId = UUID.randomUUID();
         stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);

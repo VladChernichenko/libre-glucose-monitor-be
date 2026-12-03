@@ -946,6 +946,7 @@ public class GlucoseCalculationsService {
                 entry.setPatternName(snapshot.getPatternName());
                 entry.setFattyMeal(snapshot.getFattyMeal());
                 entry.setFruit(snapshot.getFruit());
+                entry.setFoodShares(che.glucosemonitorbe.service.food.FoodShares.of(snapshot));
             } catch (Exception e) {
                 log.warn("Failed to parse nutritionProfileJson for prospective note: {}", e.getMessage());
             }
