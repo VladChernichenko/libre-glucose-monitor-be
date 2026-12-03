@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.hovorka;
 
 import che.glucosemonitorbe.dto.UserSettingsDTO;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.service.DigitalTwinService;
 import che.glucosemonitorbe.service.UserInsulinPreferencesService;
 import che.glucosemonitorbe.service.UserSettingsService;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import che.glucosemonitorbe.hovorka.learning.TwinScales;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,13 +33,38 @@ class HovorkaParameterServiceTest {
     @Mock DigitalTwinService digitalTwinService;
 
     private HovorkaParameterService service;
+    private FeatureToggleConfig toggles;
     private static final UUID USER_ID = UUID.fromString("aaaaaaaa-0000-0000-0000-000000000001");
 
     @BeforeEach
     void setUp() {
-        service = new HovorkaParameterService(userSettingsService, digitalTwinService);
+        toggles = new FeatureToggleConfig();
+        service = new HovorkaParameterService(userSettingsService, digitalTwinService, toggles);
         // No active twin by default -> buildForUser returns the base parameters unchanged.
         lenient().when(digitalTwinService.activeScales(any())).thenReturn(Optional.empty());
+    }
+
+    // -- Twin absorption speed (switch B) -----------------------------------------
+
+    @Test
+    void appliesTwinSpeedWithSwitchBAndGamma() {
+        when(userSettingsService.getUserSettings(USER_ID)).thenReturn(settingsWithWeight(70.0));
+        when(digitalTwinService.activeScales(any())).thenReturn(Optional.of(new TwinScales(1.0, 1.0, 1.3, 1.0)));
+        toggles.setTwinAbsorptionSpeedEnabled(true);
+        toggles.setGammaAbsorptionEnabled(true);
+        assertThat(service.buildForUser(USER_ID).absorptionTimeScale()).isEqualTo(1.3);
+    }
+
+    @Test
+    void storedSpeedIgnoredWhenSwitchBOrGammaIsOff() {
+        when(userSettingsService.getUserSettings(USER_ID)).thenReturn(settingsWithWeight(70.0));
+        when(digitalTwinService.activeScales(any())).thenReturn(Optional.of(new TwinScales(1.0, 1.0, 1.3, 1.0)));
+        toggles.setTwinAbsorptionSpeedEnabled(false);
+        toggles.setGammaAbsorptionEnabled(true);
+        assertThat(service.buildForUser(USER_ID).absorptionTimeScale()).isEqualTo(1.0);
+        toggles.setTwinAbsorptionSpeedEnabled(true);
+        toggles.setGammaAbsorptionEnabled(false);
+        assertThat(service.buildForUser(USER_ID).absorptionTimeScale()).isEqualTo(1.0);
     }
 
     // -- Weight fallback --------------------------------------------------------

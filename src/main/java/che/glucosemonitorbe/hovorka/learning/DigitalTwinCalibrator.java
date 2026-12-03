@@ -35,7 +35,8 @@ import java.util.function.Predicate;
  *       alone ({@link Regime#CORRECTION}), with EGP₀ fixed. Skipped (isfScale = 1.0) when there are
  *       too few. Fitted over all anchors, every bolus whose carbs went unlogged read as insulin that
  *       did nothing and drove the scale to its lower bound.</li>
- *   <li><b>Meal fit</b> - {@code agScale} is then fitted over all anchors with the other two fixed.</li>
+ *   <li><b>Meal fit</b> - {@code agScale} is then fitted over all anchors with the other two fixed,
+ *       together with {@code tMaxGScale} (absorption speed) when {@link Config#fitAbsorptionSpeed}.</li>
  * </ol>
  *
  * <p>Finally a {@link PredictionUncertaintyModel} is fitted on what the calibrated physiology leaves
@@ -82,6 +83,11 @@ public final class DigitalTwinCalibrator {
         public double huberDelta = 1.345;
         /** Number of IRLS re-weighting passes. */
         public int    irlsIterations = 4;
+        /**
+         * Fit the absorption speed {@code tMaxGScale} together with {@code agScale} on the meal stage.
+         * Off: the meal stage is the one-parameter {@code agScale} fit and the speed stays 1.0.
+         */
+        public boolean fitAbsorptionSpeed = false;
     }
 
     /** Outcome of a calibration run. */
@@ -133,14 +139,22 @@ public final class DigitalTwinCalibrator {
         double isfScale = fitIsfFromCorrections(train, egpScale);
 
         // 3) Fit the meal-magnitude scale over all anchors, ISF and EGP₀ fixed.
-        double[] ag = robustFit(
-                train,
-                new double[]{1.0},
-                new double[]{TwinScales.MIN_SCALE},
-                new double[]{TwinScales.MAX_SCALE},
-                p -> new TwinScales(isfScale, p[0], 1.0, egpScale),
-                null);
-        TwinScales scales = new TwinScales(isfScale, ag[0], 1.0, egpScale).clamped();
+        //    With fitAbsorptionSpeed the absorption speed tMaxGScale is fitted with it.
+        double[] meal = cfg.fitAbsorptionSpeed
+                ? robustFit(train,
+                        new double[]{1.0, 1.0},
+                        new double[]{TwinScales.MIN_SCALE, TwinScales.MIN_SCALE},
+                        new double[]{TwinScales.MAX_SCALE, TwinScales.MAX_SCALE},
+                        p -> new TwinScales(isfScale, p[0], p[1], egpScale),
+                        null)
+                : robustFit(train,
+                        new double[]{1.0},
+                        new double[]{TwinScales.MIN_SCALE},
+                        new double[]{TwinScales.MAX_SCALE},
+                        p -> new TwinScales(isfScale, p[0], 1.0, egpScale),
+                        null);
+        TwinScales scales = new TwinScales(isfScale, meal[0],
+                cfg.fitAbsorptionSpeed ? meal[1] : 1.0, egpScale).clamped();
 
         // 4) No hourly residual grid: a per-hour offset learned from meal misses was added to every
         //    forecast at that clock hour, bending quiet forecasts (2026-11-27). Kept neutral.
@@ -361,6 +375,7 @@ public final class DigitalTwinCalibrator {
     static String pinnedScale(TwinScales s) {
         if (isPinned(s.isfScale())) return "isfScale";
         if (isPinned(s.agScale()))  return "agScale";
+        if (isPinned(s.tMaxGScale())) return "tMaxGScale";
         if (isPinned(s.egpScale())) return "egpScale";
         return null;
     }

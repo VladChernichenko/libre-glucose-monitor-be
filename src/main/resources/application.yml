@@ -186,6 +186,8 @@ app:
     personal-insulin-curve-enabled: ${APP_FEATURES_PERSONAL_INSULIN_CURVE_ENABLED:false}
     # Switch A: pre-bolus wait chosen by minutes in the tight glucose range; off = squared-deviation cost.
     tight-range-wait-scoring-enabled: ${APP_FEATURES_TIGHT_RANGE_WAIT_SCORING_ENABLED:false}
+    # Switch B: twin fits and applies a person-wide meal absorption speed (needs gamma-absorption-enabled).
+    twin-absorption-speed-enabled: ${APP_FEATURES_TWIN_ABSORPTION_SPEED_ENABLED:false}
 
   # Glycemic event engine (spec 2026-09-30). All keys optional - defaults live in GlycemicEventProperties.
   glycemic-events:

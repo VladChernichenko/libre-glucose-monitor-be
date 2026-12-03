@@ -80,7 +80,16 @@ public class DigitalTwinCalibrationService {
     private final FeatureToggleConfig featureToggleConfig;
 
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
-    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = DigitalTwinCalibrator::new;
+    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory =
+            () -> new DigitalTwinCalibrator(calibratorConfig());
+
+    /** Fits the absorption speed only with switch B and the Gamma kernel it scales both on. */
+    DigitalTwinCalibrator.Config calibratorConfig() {
+        DigitalTwinCalibrator.Config cfg = new DigitalTwinCalibrator.Config();
+        cfg.fitAbsorptionSpeed = featureToggleConfig.isTwinAbsorptionSpeedEnabled()
+                && featureToggleConfig.isGammaAbsorptionEnabled();
+        return cfg;
+    }
 
     /**
      * Seed users are non-loginable AZT1D dataset fixtures ({@code azt1d-subject-N@dataset.local}) -
@@ -237,9 +246,10 @@ public class DigitalTwinCalibrationService {
             fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
                     events, cfg.basalDurationHours, activity, userZone, now);
         }
-        log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{})",
+        log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{}, tMaxG×{})",
                 userId, result.status(),
-                round(result.scales().isfScale()), round(result.scales().agScale()));
+                round(result.scales().isfScale()), round(result.scales().agScale()),
+                round(result.scales().tMaxGScale()));
         return result;
     }
 

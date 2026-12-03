@@ -226,7 +226,7 @@ public final class MealReplayHarness {
 
         DallaManGutModel gut = new DallaManGutModel();
         HovorkaGlucosePredictionService model = new HovorkaGlucosePredictionService(
-                new HovorkaParameterService(settings, mock(DigitalTwinService.class)),
+                new HovorkaParameterService(settings, mock(DigitalTwinService.class), new FeatureToggleConfig()),
                 new HovorkaOdeSolver(gut), new BasalInsulinResolver(), prefs, gut, settings,
                 PredictionResidualProvider.NONE);
         model.setGammaAbsorptionEnabled(gamma);

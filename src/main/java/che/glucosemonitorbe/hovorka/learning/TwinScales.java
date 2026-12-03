@@ -21,14 +21,15 @@ package che.glucosemonitorbe.hovorka.learning;
  *       {@link ResidualBiasModel}, which is fitted on the scaled model's remaining error.</li>
  * </ul>
  *
- * <h3>Reserved dimensions</h3>
- * <p>{@code tMaxGScale} (absorption speed) is carried so the entity and optimiser vector can grow,
- * but is <b>not</b> wired into the live ODE: the gut time constant is adjusted per meal (multiplied
- * by the fiber factor, replaced for a rescue carb). It defaults to 1.0 (neutral).</p>
+ * <h3>Absorption speed</h3>
+ * <p>{@code tMaxGScale} is the Gamma kernel's time/width scale ({@code HovorkaParameters.absorptionTimeScale}).
+ * It is fitted only when the calibrator is asked to ({@code fitAbsorptionSpeed}) and applied in the
+ * live forecast only with the twin-absorption-speed and Gamma switches both on. It stays 1.0
+ * (neutral) otherwise, and never touches the Dalla Man gut time constant.</p>
  *
  * @param isfScale    multiplier on ISF               [dimensionless, ~0.5-2.0]
  * @param agScale     multiplier on meal magnitude A_G [dimensionless, ~0.5-2.0]
- * @param tMaxGScale  multiplier on gut absorption time (reserved)
+ * @param tMaxGScale  multiplier on the Gamma kernel time/width (absorption speed)
  * @param egpScale    multiplier on endogenous glucose production
  */
 public record TwinScales(

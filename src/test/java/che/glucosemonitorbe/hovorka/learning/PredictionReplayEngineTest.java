@@ -455,6 +455,23 @@ class PredictionReplayEngineTest {
         return cgm;
     }
 
+    @Test
+    void replayAppliesTwinSpeedThroughTheGammaKernel() {
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        List<PredictionReplayEngine.Reading> cgm = flatTrace(8.0, 300);
+        List<PredictionReplayEngine.Event> meal = List.of(
+                new PredictionReplayEngine.Event(T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0));
+        PredictionReplayEngine engine = new PredictionReplayEngine(
+                predictor, params70kg(), new RapidInsulinIobParameters(4.5, 55.0), null,
+                USER, cgm, meal, new PredictionReplayEngine.Config());
+
+        double neutral = predictedAt(engine.replay(TwinScales.neutral()), 120);
+        double slower  = predictedAt(engine.replay(new TwinScales(1.0, 1.0, 1.5, 1.0)), 120);
+
+        assertThat(slower).isNotEqualTo(neutral);
+    }
+
     private static HovorkaGlucosePredictionService rawPredictor() {
         DallaManGutModel gut = new DallaManGutModel();
         HovorkaOdeSolver solver = new HovorkaOdeSolver(gut);

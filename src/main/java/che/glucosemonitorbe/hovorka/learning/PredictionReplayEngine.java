@@ -409,7 +409,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
     // -- Parameter helpers -------------------------------------------------------
 
     /**
-     * Apply the A_G and EGP₀ scales to a parameter set. tMaxGScale stays neutral, and the ISF scale
+     * Apply the A_G, EGP₀ and absorption-speed scales to a parameter set. The speed is always applied
+     * (the calibrator moves it off 1.0 only when asked); replay serves calibration only. The ISF scale
      * is not applied here: it is passed to the predictor, which applies it per dose - a scale put on
      * {@code p.isf()} would be ignored for every user whose settings carry an ISF.
      */
@@ -421,7 +422,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
                 p.egp0()   * c.egpScale(),
                 p.k12(), p.k21(),
                 p.tMaxG(), p.aG() * c.agScale(), p.isf(), p.weightKg(),
-                p.absorptionTimeScale());
+                c.tMaxGScale());
     }
 
     /**

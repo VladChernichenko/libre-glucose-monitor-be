@@ -60,4 +60,8 @@ public class FeatureToggleConfig {
     // of the squared-deviation cost. Off by default.
     private boolean tightRangeWaitScoringEnabled = false;
 
+    // Switch B: the twin fits a person-wide meal absorption speed (tMaxGScale) with the meal scale and
+    // applies it to the Gamma kernels. Needs gamma-absorption-enabled too. Off by default.
+    private boolean twinAbsorptionSpeedEnabled = false;
+
 }

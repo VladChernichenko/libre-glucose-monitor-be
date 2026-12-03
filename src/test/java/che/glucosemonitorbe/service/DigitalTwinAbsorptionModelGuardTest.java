@@ -61,6 +61,17 @@ class DigitalTwinAbsorptionModelGuardTest {
     }
 
     @Test
+    void calibratorFitsSpeedOnlyWithSwitchBAndGamma() {
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(true);
+        when(toggles.isGammaAbsorptionEnabled()).thenReturn(false);
+        assertThat(calibration.calibratorConfig().fitAbsorptionSpeed).isFalse();
+        when(toggles.isGammaAbsorptionEnabled()).thenReturn(true);
+        assertThat(calibration.calibratorConfig().fitAbsorptionSpeed).isTrue();
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(false);
+        assertThat(calibration.calibratorConfig().fitAbsorptionSpeed).isFalse();
+    }
+
+    @Test
     void persistsTheAbsorptionModelTheTwinWasFittedUnder() {
         when(repo.findByUserId(USER)).thenReturn(Optional.empty());
         when(toggles.isGammaAbsorptionEnabled()).thenReturn(true);
