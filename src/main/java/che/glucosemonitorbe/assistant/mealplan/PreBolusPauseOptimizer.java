@@ -108,7 +108,7 @@ public class PreBolusPauseOptimizer {
         if (meal.carbs() <= 0) {
             // The forecast drops a prospective meal without carbs, so every candidate would be
             // "insulin, no meal": there is no pause to choose.
-            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, null, null, 0).curve();
+            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, null, null, 0, true).curve();
             return choice(null, curve, "No carbs, so no pre-bolus pause.", null);
         }
 
@@ -118,7 +118,7 @@ public class PreBolusPauseOptimizer {
         if (inFlight.isPresent()) {
             PreBolusContext ctx = inFlight.get();
             // A calculator top-up is shown in the curve it would produce (meal now, top-up now).
-            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, meal, nutritionJson, 0).curve();
+            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, meal, nutritionJson, 0, true).curve();
             String topUp = dose == null ? "" : String.format(Locale.ROOT, " and the %.1f U top-up now", dose);
             return new PauseChoice(null, curve, finite(postMealPeak(curve, now)), finite(min(curve)), String.format(Locale.ROOT,
                     "A pre-bolus of %.1f U is already in flight (%d min ago), so no waiting before the meal; the forecast has the meal now%s.",
@@ -131,7 +131,7 @@ public class PreBolusPauseOptimizer {
         List<PauseDecision.Candidate> candidates = new ArrayList<>();
         for (int pause : CANDIDATES) {
             if (dose == null && pause > 0) break;
-            Forecast f = forecast(username, now, currentGlucose, dose, meal, nutritionJson, pause);
+            Forecast f = forecast(username, now, currentGlucose, dose, meal, nutritionJson, pause, true);
             List<PredictionPointDTO> curve = f.curve();
             if (pause == 0) eatNow = curve;
             if (!f.reachesMealPlus240()) { // the floor could not be checked over the whole 240 min
@@ -250,12 +250,23 @@ public class PreBolusPauseOptimizer {
      */
     public List<PredictionPointDTO> forecastDose(UUID userId, LocalDateTime now, double currentGlucose,
                                                  double doseUnits, MealMacros meal, int pauseMinutes) {
+        return forecastDose(userId, now, currentGlucose, doseUnits, meal, pauseMinutes, true);
+    }
+
+    /**
+     * As above; {@code personalFoodFactors} false leaves the learned per-food factors out of the
+     * forecast, so the dose can be re-aimed at what the carbs alone would do.
+     */
+    public List<PredictionPointDTO> forecastDose(UUID userId, LocalDateTime now, double currentGlucose,
+                                                 double doseUnits, MealMacros meal, int pauseMinutes,
+                                                 boolean personalFoodFactors) {
         String username = users.getUserById(userId).getUsername();
         Double dose = doseUnits > 0 ? doseUnits : null;
         if (meal == null || meal.carbs() <= 0) {
-            return forecast(username, now, currentGlucose, dose, null, null, 0).curve();
+            return forecast(username, now, currentGlucose, dose, null, null, 0, personalFoodFactors).curve();
         }
-        return forecast(username, now, currentGlucose, dose, meal, nutritionJson(meal), pauseMinutes).curve();
+        return forecast(username, now, currentGlucose, dose, meal, nutritionJson(meal), pauseMinutes,
+                personalFoodFactors).curve();
     }
 
     /**
@@ -270,7 +281,8 @@ public class PreBolusPauseOptimizer {
      * so each candidate is scored and floor-checked over the same 240 min after its own meal.
      */
     private Forecast forecast(String username, LocalDateTime now, double currentGlucose,
-                                              Double dose, MealMacros meal, String nutritionJson, int pause) {
+                                              Double dose, MealMacros meal, String nutritionJson, int pause,
+                              boolean personalFoodFactors) {
         List<ProspectiveNoteDTO> prospective = new ArrayList<>();
         if (dose != null) {
             prospective.add(ProspectiveNoteDTO.builder().insulin(dose).minutesAgo(0).build());
@@ -290,6 +302,8 @@ public class PreBolusPauseOptimizer {
                 .clientTimeInfo(ClientTimeInfo.builder().timestamp(now.toString()).build())
                 .prospectiveNotes(prospective)
                 .predictionPathMinutes(PATH_MINUTES)
+                // null (apply) keeps the request literally as it was
+                .personalFoodFactors(personalFoodFactors ? null : Boolean.FALSE)
                 .build()).getPredictionPath();
         if (path == null) return new Forecast(List.of(), false);
         LocalDateTime until = now.plusMinutes(pause + POST_MEAL_MINUTES);
