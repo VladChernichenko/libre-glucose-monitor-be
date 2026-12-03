@@ -12,6 +12,7 @@ import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine;
 import che.glucosemonitorbe.hovorka.learning.PredictionResidualProvider;
 import che.glucosemonitorbe.service.UserInsulinPreferencesService;
 import che.glucosemonitorbe.service.UserSettingsService;
+import che.glucosemonitorbe.backtest.AbsorptionSpeedGate;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -180,5 +181,28 @@ class HupaUcmCalibrationValidationTest {
         return new HovorkaParameters(vG, f01, f01, egp0,
                 HovorkaParameters.K12_POP, HovorkaParameters.K21_POP,
                 45.0 / 1.68, 1.0, isf, w);
+    }
+
+    /** Gate B: person-wide absorption speed off vs on, both under the Gamma kernel. */
+    @Test
+    void absorptionSpeedGate() throws Exception {
+        Path root = datasetRoot();
+        Assumptions.assumeTrue(!root.toString().isBlank() && Files.isDirectory(root.resolve("Preprocessed")),
+                "HUPA-UCM dataset not present - set -Dhupa.dir=\"/path/to/HUPA-UCM Diabetes Dataset\" to run");
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        RapidInsulinIobParameters rapidIob = new RapidInsulinIobParameters(4.5, 55.0);
+        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        cfg.maxAnchors = 120;
+        List<AbsorptionSpeedGate.SubjectReplay> subs = new ArrayList<>();
+        for (HupaUcmDataset.Subject s : HupaUcmDataset.loadAll(root)) {
+            if (s.cgm().size() < MIN_CGM) continue;
+            HovorkaParameters base = personalParams(s.profile());
+            int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
+            subs.add(new AbsorptionSpeedGate.SubjectReplay(s.id(),
+                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(0, boundary), s.events(), cfg),
+                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(boundary, s.cgm().size()), s.events(), cfg)));
+        }
+        AbsorptionSpeedGate.run("HUPA-UCM", subs);
     }
 }

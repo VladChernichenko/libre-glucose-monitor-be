@@ -14,6 +14,7 @@ import che.glucosemonitorbe.hovorka.HovorkaParameterService;
 import che.glucosemonitorbe.hovorka.learning.PredictionResidualProvider;
 import che.glucosemonitorbe.service.UserInsulinPreferencesService;
 import che.glucosemonitorbe.service.UserSettingsService;
+import che.glucosemonitorbe.backtest.AbsorptionSpeedGate;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
@@ -178,5 +179,32 @@ class T1dUomCalibrationValidationTest {
                     100 * all.inTwin[k] / n, all.aePers[k] / n, 100 * all.inPers[k] / n, all.biasTwin[k] / n));
         }
         return sb.toString();
+    }
+
+    /** Gate B: person-wide absorption speed off vs on, both under the Gamma kernel. */
+    @Test
+    void absorptionSpeedGate() throws Exception {
+        Path root = Path.of(System.getProperty("uom.dir", ""));
+        Assumptions.assumeTrue(!root.toString().isBlank() && Files.isDirectory(root.resolve("Glucose Data")),
+                "T1D-UOM dataset not present - set -Duom.dir=... to run");
+        DallaManGutModel gut = new DallaManGutModel();
+        HovorkaGlucosePredictionService predictor = new HovorkaGlucosePredictionService(
+                mock(HovorkaParameterService.class), new HovorkaOdeSolver(gut), new BasalInsulinResolver(),
+                mock(UserInsulinPreferencesService.class), gut,
+                mock(UserSettingsService.class), PredictionResidualProvider.NONE);
+        predictor.setGammaAbsorptionEnabled(true);
+        RapidInsulinIobParameters rapidIob = new RapidInsulinIobParameters(4.5, 55.0);
+        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        cfg.maxAnchors = 200;
+        List<AbsorptionSpeedGate.SubjectReplay> subs = new ArrayList<>();
+        for (T1dUomDataset.Subject s : T1dUomDataset.loadAll(root)) {
+            if (s.cgm().size() < MIN_CGM) continue;
+            HovorkaParameters base = personalParams(s.profile());
+            int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
+            subs.add(new AbsorptionSpeedGate.SubjectReplay(s.id(),
+                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(0, boundary), s.events(), cfg),
+                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(boundary, s.cgm().size()), s.events(), cfg)));
+        }
+        AbsorptionSpeedGate.run("T1D-UOM", subs);
     }
 }
