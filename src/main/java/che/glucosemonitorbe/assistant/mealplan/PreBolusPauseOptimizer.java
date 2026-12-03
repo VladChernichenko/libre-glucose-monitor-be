@@ -308,6 +308,7 @@ public class PreBolusPauseOptimizer {
                     .protein(meal.protein())
                     .fiber(meal.fiber())
                     .estimatedGi(meal.gi())
+                    .foodMassBreakdown(meal.foods())
                     .build());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialise meal macros", e);

@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -191,6 +192,24 @@ class MealPlanServiceTest {
         assertThat(plan.doseUnits()).isEqualTo(4.5);
         assertThat(plan.pause().curve().get(1).getPredictedGlucose()).isCloseTo(5.6, within(1e-9));
         verify(optimizer).choose(USER, NOW, 8.0, 4.5, new MealMacros(40, 10, 20, 5, 60.0));
+    }
+
+    @Test
+    void optimizerGetsTheMealsFoods() {
+        dose(3.0);
+        carbsOnBoard(30.0);
+        NutritionSnapshot withFoods = NutritionSnapshot.builder()
+                .totalCarbs(40.0).fat(10.0).protein(20.0).fiber(5.0).estimatedGi(60.0)
+                .confidence(0.9).patternName("Fast Spike")
+                .foodMassBreakdown(List.of(
+                        NutritionSnapshot.FoodMassBreakdown.builder().label("buckwheat").foodId(7L).build(),
+                        NutritionSnapshot.FoodMassBreakdown.builder().label("milk").build()))
+                .build();
+
+        service.plan(USER, withFoods, NOW);
+
+        verify(optimizer).choose(eq(USER), eq(NOW), anyDouble(), anyDouble(),
+                argThat(m -> m.foods() != null && m.foods().size() == 2 && m.foods().get(0).getFoodId() == 7L));
     }
 
     /**

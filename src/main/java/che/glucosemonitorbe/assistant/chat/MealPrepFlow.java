@@ -92,7 +92,7 @@ public class MealPrepFlow {
                 .put("plannedAt", MealActionService.iso(msg.clientNow()))
                 .put("doseValidUntil", MealActionService.iso(msg.clientNow().plus(MealActionService.DOSE_VALIDITY)));
         MealMacros macros = new MealMacros(plan.carbs().mid(), plan.fat().mid(),
-                plan.protein().mid(), plan.fiber().mid(), plan.gi());
+                plan.protein().mid(), plan.fiber().mid(), plan.gi(), n.get().getFoodMassBreakdown());
         payload.set("meal", objectMapper.valueToTree(macros));
         ArrayNode itemsNode = payload.putArray("items");
         for (IntentClassifier.FoodItem i : items) {

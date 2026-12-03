@@ -144,7 +144,8 @@ public class MealPlanService {
             return new MealPlan(rc, rf, rp, rfi, n.getEstimatedGi(), label, null, e.getReason().name(), null, false);
         }
 
-        MealMacros macros = new MealMacros(carbs, fat, protein, fiber, n.getEstimatedGi());
+        MealMacros macros = new MealMacros(carbs, fat, protein, fiber, n.getEstimatedGi(),
+                n.getFoodMassBreakdown());
         PauseChoice pause = optimizer.choose(userId, now, glucose, dose, macros);
         Double isfNow = s == null ? null : s.getEffectiveIsf(now);
         if (s != null && isfNow != null && Double.isFinite(isfNow) && isfNow > 0) {
@@ -214,7 +215,7 @@ public class MealPlanService {
         Double isfNow = s.getEffectiveIsf(now);
         if (isfNow == null || !Double.isFinite(isfNow) || isfNow <= 0) return null;
         double correction = (glucose - target) / isfNow;
-        Situation situation = new Situation(foodText(n), macros, now.getHour() * 60 + now.getMinute(),
+        Situation situation = new Situation(foodText(n), macros.withoutFoods(), now.getHour() * 60 + now.getMinute(),
                 glucose, iob, 0);
         return history.evaluate(userId, situation, dose, correction, iob, macros.carbs()).orElse(null);
     }

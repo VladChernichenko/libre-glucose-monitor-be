@@ -247,6 +247,21 @@ class PreBolusPauseOptimizerTest {
         }
 
         @Test
+        void prospectiveMealCarriesTheBreakdown() {
+            when(calculations.calculateGlucoseData(any())).thenReturn(GlucoseCalculationsResponse.builder()
+                    .predictionPath(path(270, m -> 6.0)).build());
+            MealMacros meal = new MealMacros(60, 0, 0, 0, 75.0, List.of(
+                    NutritionSnapshot.FoodMassBreakdown.builder().label("buckwheat").foodId(7L).carbs(60).build()));
+
+            optimizer.forecastDose(USER, NOW, 7.2, 5.0, meal, 15);
+
+            ArgumentCaptor<GlucoseCalculationsRequest> req = ArgumentCaptor.forClass(GlucoseCalculationsRequest.class);
+            verify(calculations).calculateGlucoseData(req.capture());
+            assertThat(req.getValue().getProspectiveNotes().get(1).getNutritionProfileJson())
+                    .contains("\"foodId\":7");
+        }
+
+        @Test
         @DisplayName("a low after now+240 but within pause+240 rejects that pause; each curve is cropped to pause+240")
         void lowAfterNowPlus240_rejectsLongPause() {
             // Cost prefers longer pauses; a dip at +250 lies inside the 10- and 15-min windows only.

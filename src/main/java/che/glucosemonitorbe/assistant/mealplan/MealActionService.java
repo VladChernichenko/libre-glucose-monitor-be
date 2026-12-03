@@ -165,7 +165,7 @@ public class MealActionService {
         JsonNode planned = p.path("meal");
         MealMacros meal = new MealMacros(
                 pick(carbs, planned, "carbs"), pick(fat, planned, "fat"), pick(protein, planned, "protein"),
-                pick(fiber, planned, "fiber"), gi != null ? gi : nullable(planned, "gi"));
+                pick(fiber, planned, "fiber"), gi != null ? gi : nullable(planned, "gi"), plannedFoods(planned));
         validate(meal);
 
         List<String> foods = foodNames(p);
@@ -183,6 +183,7 @@ public class MealActionService {
                 .totalCarbs(meal.carbs()).fat(meal.fat()).protein(meal.protein()).fiber(meal.fiber())
                 .estimatedGi(meal.gi())
                 .normalizedFoods(foods.isEmpty() ? null : foods)
+                .foodMassBreakdown(meal.foods())
                 .build()));
         UUID noteId = notesService.createNote(userId, req).getId();
         String photoKey = mealPhotoKey(userId, p);
@@ -361,13 +362,21 @@ public class MealActionService {
         }
         JsonNode planned = p.path("meal");
         MealMacros meal = new MealMacros(planned.path("carbs").asDouble(0.0), planned.path("fat").asDouble(0.0),
-                planned.path("protein").asDouble(0.0), planned.path("fiber").asDouble(0.0), nullable(planned, "gi"));
+                planned.path("protein").asDouble(0.0), planned.path("fiber").asDouble(0.0), nullable(planned, "gi"),
+                plannedFoods(planned));
         JsonNode pause = p.path("plan").path("pause").path("pauseMinutes");
         List<PredictionPointDTO> curve = optimizer.forecastDose(userId, now, glucose, doseUnits, meal,
                 pause.isNumber() ? pause.asInt() : 0);
         double min = PreBolusPauseOptimizer.min(curve);
         if (Double.isNaN(min)) return DoseRecheck.refused(DoseRecheck.FORECAST_UNAVAILABLE);
         return new DoseRecheck(curve, min, DoseRecheck.level(min), null);
+    }
+
+    /** The planned per-food breakdown on the card's meal; null for older cards that have none. */
+    private List<NutritionSnapshot.FoodMassBreakdown> plannedFoods(JsonNode planned) {
+        JsonNode n = planned.path("foods");
+        if (!n.isArray()) return null;
+        return objectMapper.convertValue(n, new com.fasterxml.jackson.core.type.TypeReference<>() { });
     }
 
     /** The dose was taken but the meal is not logged by tookAt + pause + 45 min. */
