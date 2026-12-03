@@ -196,6 +196,11 @@ public final class MealReplayHarness {
      * production (nutrition-aware mapper, delayed protein, per-dose insulin curves, basal notes).
      */
     public static Forecaster hovorka(Data d, boolean gamma) {
+        return hovorka(d, gamma, null);
+    }
+
+    /** As {@link #hovorka(Data, boolean)}, asking for a prediction path of {@code pathMinutes} (null: the default). */
+    public static Forecaster hovorka(Data d, boolean gamma, Integer pathMinutes) {
         UUID userId = d.settings().getUserId();
         String username = "replay";
         UserSettingsService settings = mock(UserSettingsService.class);
@@ -245,6 +250,7 @@ public final class MealReplayHarness {
             return svc.calculateGlucoseData(GlucoseCalculationsRequest.builder()
                     .userId(username).currentGlucose(g0).currentTrendMmolPerMin(trend)
                     .predictionHorizonMinutes(240)
+                    .predictionPathMinutes(pathMinutes)
                     .prospectiveNotes(ahead.isEmpty() ? null : ahead)
                     .clientTimeInfo(ClientTimeInfo.builder().timestamp(now.toString()).build())
                     .build()).getPredictionPath();
