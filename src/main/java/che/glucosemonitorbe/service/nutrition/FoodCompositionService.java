@@ -90,6 +90,7 @@ public class FoodCompositionService {
         List<String> borrowed = new ArrayList<>();
         List<String> inexact = new ArrayList<>();
         Map<Long, Double> estimates = new LinkedHashMap<>();
+        List<NutritionSnapshot.FoodMassBreakdown> breakdown = new ArrayList<>();
         CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
         for (FoodPortion item : merge(items)) {
             names.add(shown(item));
@@ -132,10 +133,20 @@ public class FoodCompositionService {
                     giWeighted += itemGi * itemCarbs;
                     giWeight += itemCarbs;
                 }
+                // the catalog id is kept only for an exact or USDA match; a guessed match may be another food
+                breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
+                        .label(shown(item)).massG(grams).carbs(itemCarbs)
+                        .fat(match.fat100g() * scale).protein(match.protein100g() * scale)
+                        .fiber(match.fiber100g() * scale).gi(itemGi != null ? itemGi : 0)
+                        .foodId(guessed ? null : match.foodId()).build());
                 continue;
             }
             NutritionSnapshot off = resolveOff(item);
-            if (off == null) continue;
+            if (off == null) {
+                breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
+                        .label(shown(item)).massG(Math.max(0, item.grams())).build());
+                continue;
+            }
             anyOff = true;
             estimated |= item.grams() <= 0 || item.massEstimated()
                     || Boolean.TRUE.equals(off.getMassEstimated());
@@ -149,6 +160,13 @@ public class FoodCompositionService {
                 giWeighted += offGi * itemCarbs;
                 giWeight += itemCarbs;
             }
+            breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
+                    .label(shown(item)).massG(Math.max(0, item.grams())).carbs(itemCarbs)
+                    .fat(nz(off.getFat())).protein(nz(off.getProtein())).fiber(nz(off.getFiber()))
+                    .gi(offGi != null ? offGi : 0)
+                    .offProductName(off.getNormalizedFoods() == null || off.getNormalizedFoods().isEmpty()
+                            ? null : off.getNormalizedFoods().get(0))
+                    .build());
         }
         cacheEstimates(estimates);
         boolean any = anyCatalog || anyOff;
@@ -169,6 +187,7 @@ public class FoodCompositionService {
                 .glycemicLoad(gl)
                 .massEstimated(estimated)
                 .normalizedFoods(names)
+                .foodMassBreakdown(breakdown)
                 .giBorrowedFoods(borrowed)
                 .inexactMatches(inexact)
                 .build();

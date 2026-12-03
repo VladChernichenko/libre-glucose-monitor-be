@@ -59,6 +59,8 @@ public class NutritionSnapshot {
     @AllArgsConstructor
     public static class FoodMassBreakdown {
         private String label;
+        /** Catalog food id for an exact or USDA match; null for a guessed match, an OFF product or no match. */
+        private Long foodId;
         private double massG;
         private double carbs;
         private double fat;
