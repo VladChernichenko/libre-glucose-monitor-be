@@ -107,10 +107,11 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
             this(epochMs, carbs, insulin, longActing, protein, fat, fiber, false, 0.0);
         }
 
-        /** The same event as the live path sees it with nutrition-aware prediction switched off. */
+        /** The same event as the live path sees it with nutrition-aware prediction switched off:
+         *  no macros and no food shares, as the live path sets none then. */
         public Event withoutNutrition() {
             return new Event(epochMs, carbs, insulin, longActing, 0.0, 0.0, 0.0, rescue, 0.0,
-                    correction, insulinCode, foodShares);
+                    correction, insulinCode, List.of());
         }
 
         /** The same event, marked as a bolus the user logged as a correction. */

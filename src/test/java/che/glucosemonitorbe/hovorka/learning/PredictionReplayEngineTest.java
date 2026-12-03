@@ -503,6 +503,27 @@ class PredictionReplayEngineTest {
     }
 
     @Test
+    void withoutNutritionDropsFoodShares() {
+        PredictionReplayEngine.Event shared =
+                new PredictionReplayEngine.Event(T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0)
+                        .withFoodShares(List.of(new FoodShare("7", 60.0)));
+        assertThat(shared.withoutNutrition().foodShares()).isEmpty();
+
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        java.util.function.Function<PredictionReplayEngine.Event, PredictionReplayEngine> engineOf =
+                e -> new PredictionReplayEngine(predictor, params70kg(),
+                        new RapidInsulinIobParameters(4.5, 55.0), null, USER, flatTrace(8.0, 300),
+                        List.of(e), new PredictionReplayEngine.Config());
+        PredictionReplayEngine.Event plain = new PredictionReplayEngine.Event(
+                T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0).withoutNutrition();
+        assertThat(engineOf.apply(shared.withoutNutrition()).replayAt(T0, TwinScales.neutral(),
+                Map.of("7", new FoodFactor(1.0, 1.4))))
+                .isNotEmpty()
+                .isEqualTo(engineOf.apply(plain).replayAt(T0, TwinScales.neutral(), Map.of()));
+    }
+
+    @Test
     void strengthFactorRaisesTheReplayedRise() {
         PredictionReplayEngine engine = foodEngine(new PredictionReplayEngine.Config(), true);
 
