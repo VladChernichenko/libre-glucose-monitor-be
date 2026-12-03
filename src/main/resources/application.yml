@@ -188,6 +188,8 @@ app:
     tight-range-wait-scoring-enabled: ${APP_FEATURES_TIGHT_RANGE_WAIT_SCORING_ENABLED:false}
     # Switch B: twin fits and applies a person-wide meal absorption speed (needs gamma-absorption-enabled).
     twin-absorption-speed-enabled: ${APP_FEATURES_TWIN_ABSORPTION_SPEED_ENABLED:false}
+    # Switch C: APPLIED per-food absorption factors reshape that food's meals in the forecast (needs gamma-absorption-enabled).
+    personal-food-response-enabled: ${APP_FEATURES_PERSONAL_FOOD_RESPONSE_ENABLED:false}
 
   # Glycemic event engine (spec 2026-09-30). All keys optional - defaults live in GlycemicEventProperties.
   glycemic-events:

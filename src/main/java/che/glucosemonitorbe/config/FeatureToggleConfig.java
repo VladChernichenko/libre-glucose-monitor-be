@@ -64,4 +64,8 @@ public class FeatureToggleConfig {
     // applies it to the Gamma kernels. Needs gamma-absorption-enabled too. Off by default.
     private boolean twinAbsorptionSpeedEnabled = false;
 
+    // Switch C: learned per-food speed/strength factors (APPLIED rows) reshape that food's meals in the
+    // Gamma forecast. Needs gamma-absorption-enabled too. Off by default.
+    private boolean personalFoodResponseEnabled = false;
+
 }

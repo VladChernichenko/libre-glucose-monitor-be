@@ -54,4 +54,7 @@ public class GlucoseCalculationsRequest {
      * every candidate is seen for 240 min after its own meal.
      */
     private Integer predictionPathMinutes;
+
+    /** Null or true applies the learned per-food factors (when switch C is on); false forecasts without them. */
+    private Boolean personalFoodFactors;
 }
