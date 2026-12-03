@@ -496,7 +496,7 @@ public class HovorkaGlucosePredictionService {
         // separately - its whole measured effect is carried by insulinEffect via the user's ISF.
         HovorkaParameters pAdj = new HovorkaParameters(
                 p.vG(), p.f01(), egpNow, egpNow, p.k12(), p.k21(),
-                p.tMaxG(), p.aG(), p.isf(), p.weightKg());
+                p.tMaxG(), p.aG(), p.isf(), p.weightKg(), p.absorptionTimeScale());
 
         // -- Pre-compute per-dose IOB timelines, each tagged with the ISF that --
         //    was in effect when that dose was administered --------------------
@@ -684,6 +684,7 @@ public class HovorkaGlucosePredictionService {
                                                           HovorkaParameters p, UserSettingsDTO settings,
                                                           int pathMinutes) {
         GammaMealAppearance appearance = new GammaMealAppearance();
+        double speed = TwinScales.clamp(p.absorptionTimeScale());
         Map<CarbsEntry, Double> fiberByMeal = effectiveFiberByMeal(carbsEntries);
         for (CarbsEntry entry : carbsEntries) {
             if (entry.getTimestamp() == null) continue;
@@ -703,7 +704,7 @@ public class HovorkaGlucosePredictionService {
             }
             MealInputs inputs = new MealInputs(giOf(entry), fiberByMeal.getOrDefault(entry, 0.0), fat, protein,
                     RescueCarbProfile.isRescue(entry.getAbsorptionMode()));
-            appearance.addMeal(step, carbMmol * DallaManGutModel.F, gammaKernelParams.kernelFor(inputs, 1.0, 1.0));
+            appearance.addMeal(step, carbMmol * DallaManGutModel.F, gammaKernelParams.kernelFor(inputs, speed, speed));
         }
         return appearance.appearance(pathMinutes);
     }

@@ -39,6 +39,8 @@ package che.glucosemonitorbe.hovorka;
  *                  by {@code DallaManGutModel.F}.
  * @param isf       Insulin sensitivity factor [mmol/L per unit] - from user settings
  * @param weightKg  Body weight [kg] - from user_settings or 70 kg default
+ * @param absorptionTimeScale Person-wide meal absorption time scale for the Gamma kernel only
+ *                  (1.0 = neutral, &gt; 1 = slower); the Dalla Man path ignores it
  */
 public record HovorkaParameters(
         double vG,
@@ -50,8 +52,20 @@ public record HovorkaParameters(
         double tMaxG,
         double aG,
         double isf,
-        double weightKg
+        double weightKg,
+        double absorptionTimeScale
 ) {
+    /** The ten-argument form: neutral absorption time scale (1.0). */
+    public HovorkaParameters(double vG, double f01, double egpNet, double egp0, double k12, double k21,
+                             double tMaxG, double aG, double isf, double weightKg) {
+        this(vG, f01, egpNet, egp0, k12, k21, tMaxG, aG, isf, weightKg, 1.0);
+    }
+
+    /** A copy with the given Gamma absorption time scale; every other field is unchanged. */
+    public HovorkaParameters withAbsorptionTimeScale(double s) {
+        return new HovorkaParameters(vG, f01, egpNet, egp0, k12, k21, tMaxG, aG, isf, weightKg, s);
+    }
+
     // -- Population constants (Hovorka 2004, Table 1) --------------------------
 
     public static final double K12_POP        = 0.066;   // /min

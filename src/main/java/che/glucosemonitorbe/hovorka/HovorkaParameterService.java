@@ -203,6 +203,7 @@ public class HovorkaParameterService {
                 p.egpNet() * c.egpScale(),
                 p.egp0()   * c.egpScale(),
                 p.k12(), p.k21(),
-                p.tMaxG(), p.aG() * c.agScale(), p.isf(), p.weightKg());
+                p.tMaxG(), p.aG() * c.agScale(), p.isf(), p.weightKg(),
+                p.absorptionTimeScale());
     }
 }
