@@ -2,6 +2,7 @@ package che.glucosemonitorbe.repository;
 
 import che.glucosemonitorbe.domain.User;
 import che.glucosemonitorbe.entity.MealFoodOutcome;
+import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.entity.UserFoodResponse;
 import che.glucosemonitorbe.hovorka.learning.food.FoodStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -27,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers(disabledWithoutDocker = true)
+@Transactional
 @SuppressWarnings({"resource", "null"})
 class UserFoodResponseRepositoryIT {
 
@@ -39,6 +42,7 @@ class UserFoodResponseRepositoryIT {
     @Autowired private UserFoodResponseRepository repo;
     @Autowired private MealFoodOutcomeRepository outcomes;
     @Autowired private UserRepository userRepository;
+    @Autowired private NoteRepository noteRepository;
 
     private UUID user;
 
@@ -46,6 +50,8 @@ class UserFoodResponseRepositoryIT {
     void setUp() {
         outcomes.deleteAll();
         repo.deleteAll();
+        noteRepository.deleteAll();
+        userRepository.deleteAll();
         User u = User.builder().username("foodresp").email("foodresp@example.com").password("hash")
                 .fullName("Food Resp").role(User.Role.USER).enabled(true).accountNonExpired(true)
                 .credentialsNonExpired(true).accountNonLocked(true).build();
@@ -75,10 +81,27 @@ class UserFoodResponseRepositoryIT {
     }
 
     @Test
+    void deleteByUserIdAndFoodIdNotInKeepsOnlyListedFoods() {
+        repo.save(row(user, 7L, "GAMMA", FoodStatus.APPLIED));
+        repo.save(row(user, 8L, "GAMMA", FoodStatus.APPLIED));
+        repo.save(row(user, 9L, "GAMMA", FoodStatus.LEARNING));
+        repo.deleteByUserIdAndFoodIdNotIn(user, List.of(7L, 9L));
+        assertThat(repo.findByUserId(user)).extracting(UserFoodResponse::getFoodId)
+                .containsExactlyInAnyOrder(7L, 9L);
+    }
+
+    @Test
     void outcomeIsUniquePerNote() {
-        UUID note = UUID.randomUUID();
+        Note n = new Note();
+        n.setUserId(user);
+        n.setTimestamp(LocalDateTime.now());
+        n.setCarbs(40.0);
+        n.setInsulin(4.0);
+        n.setMeal("lunch");
+        UUID note = noteRepository.saveAndFlush(n).getId();
         outcomes.saveAndFlush(outcome(note));
         assertThat(outcomes.existsByNoteId(note)).isTrue();
+        // last DB action: the violation marks the transaction rollback-only
         assertThatThrownBy(() -> outcomes.saveAndFlush(outcome(note)))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
