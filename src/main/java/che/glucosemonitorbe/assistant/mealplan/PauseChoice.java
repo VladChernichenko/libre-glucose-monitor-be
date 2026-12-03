@@ -17,12 +17,20 @@ import java.util.List;
  * @param inFlight     true only when a pre-bolus is already in flight: the curve then has the meal now
  *                     and only the calculator's top-up (if any) now, so it is not comparable with a
  *                     forecast for another dose
+ * @param personalFoodId the main food whose applied personal curve shaped this choice (the 20-minute
+ *                     candidate was allowed and the reason names it); null otherwise
  */
 public record PauseChoice(Integer pauseMinutes, List<PredictionPointDTO> curve, Double peak, Double min,
-                          String reason, boolean inFlight) {
+                          String reason, boolean inFlight, Long personalFoodId) {
+
+    /** A choice without a personal food curve. */
+    public PauseChoice(Integer pauseMinutes, List<PredictionPointDTO> curve, Double peak, Double min,
+                       String reason, boolean inFlight) {
+        this(pauseMinutes, curve, peak, min, reason, inFlight, null);
+    }
 
     /** A choice made without a pre-bolus in flight. */
     public PauseChoice(Integer pauseMinutes, List<PredictionPointDTO> curve, Double peak, Double min, String reason) {
-        this(pauseMinutes, curve, peak, min, reason, false);
+        this(pauseMinutes, curve, peak, min, reason, false, null);
     }
 }

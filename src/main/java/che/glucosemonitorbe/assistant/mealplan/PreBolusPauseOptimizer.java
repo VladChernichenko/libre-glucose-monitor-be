@@ -9,6 +9,7 @@ import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.UserService;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import che.glucosemonitorbe.service.prebolus.PreBolusContext;
 import che.glucosemonitorbe.service.prebolus.PreBolusResolver;
@@ -50,6 +51,9 @@ public class PreBolusPauseOptimizer {
     /** Longest pre-bolus pause ever suggested [min]: 30 min was too long to wait in practice. */
     static final int MAX_PAUSE_MINUTES = 15;
     static final int[] CANDIDATES = {0, 5, 10, MAX_PAUSE_MINUTES};
+    /** With switches A and C on and an applied personal curve for the meal's main food: one more candidate. */
+    static final int PERSONAL_MAX_PAUSE_MINUTES = 20;
+    static final int[] PERSONAL_CANDIDATES = {0, 5, 10, 15, PERSONAL_MAX_PAUSE_MINUTES};
     /** No candidate may forecast below this [mmol/L]. */
     static final double MIN_FLOOR = 4.5;
 
@@ -81,16 +85,18 @@ public class PreBolusPauseOptimizer {
     private final UserService users;
     private final ObjectMapper objectMapper;
     private final FeatureToggleConfig toggles;
+    private final FoodResponseService foods;
 
     public PreBolusPauseOptimizer(GlucoseCalculationsService calculations, PreBolusResolver preBolusResolver,
                                   NoteRepository notes, UserService users, ObjectMapper objectMapper,
-                                  FeatureToggleConfig toggles) {
+                                  FeatureToggleConfig toggles, FoodResponseService foods) {
         this.calculations = calculations;
         this.preBolusResolver = preBolusResolver;
         this.notes = notes;
         this.users = users;
         this.objectMapper = objectMapper;
         this.toggles = toggles;
+        this.foods = foods;
     }
 
     /**
@@ -129,7 +135,11 @@ public class PreBolusPauseOptimizer {
         double lowestMin = Double.MAX_VALUE;
         boolean anyShort = false;
         List<PauseDecision.Candidate> candidates = new ArrayList<>();
-        for (int pause : CANDIDATES) {
+        boolean tightRange = toggles.isTightRangeWaitScoringEnabled();
+        Optional<FoodResponseService.AppliedFood> personal = tightRange && toggles.isPersonalFoodResponseEnabled()
+                ? foods.mainAppliedFood(userId, meal.foods()) : Optional.empty();
+        int maxPause = personal.isPresent() ? PERSONAL_MAX_PAUSE_MINUTES : MAX_PAUSE_MINUTES;
+        for (int pause : personal.isPresent() ? PERSONAL_CANDIDATES : CANDIDATES) {
             if (dose == null && pause > 0) break;
             Forecast f = forecast(username, now, currentGlucose, dose, meal, nutritionJson, pause, true);
             List<PredictionPointDTO> curve = f.curve();
@@ -143,7 +153,7 @@ public class PreBolusPauseOptimizer {
             candidates.add(new PauseDecision.Candidate(pause, curve, f.reachesMealPlus240()));
         }
         Integer bestPause = PauseDecision.decide(candidates, now, currentGlucose,
-                toggles.isTightRangeWaitScoringEnabled());
+                tightRange);
         List<PredictionPointDTO> bestCurve = bestPause == null ? null : candidates.stream()
                 .filter(cd -> cd.pause() == bestPause).findFirst().orElseThrow().curve();
 
@@ -152,7 +162,7 @@ public class PreBolusPauseOptimizer {
                     ? "The forecast does not reach %d min after the meal, so the %.1f mmol/L floor cannot be checked."
                     : "No forecast reaches %d min after the meal, so the %.1f mmol/L floor cannot be checked: no pre-bolus pause, eat now.",
                     POST_MEAL_MINUTES, MIN_FLOOR);
-            return choice(null, eatNow, reason, now);
+            return personalised(choice(null, eatNow, reason, now), personal);
         }
         if (bestPause == null) {
             String lowest = lowestMin == Double.MAX_VALUE ? ""
@@ -161,8 +171,8 @@ public class PreBolusPauseOptimizer {
                     ? String.format(Locale.ROOT, "Eating now forecasts a low under %.1f mmol/L%s.", MIN_FLOOR, lowest)
                     : String.format(Locale.ROOT,
                             "Every pause from 0 to %d min forecasts a low under %.1f mmol/L%s, so no pre-bolus pause: eat now.",
-                            MAX_PAUSE_MINUTES, MIN_FLOOR, lowest);
-            return choice(null, eatNow, reason, now);
+                            maxPause, MIN_FLOOR, lowest);
+            return personalised(choice(null, eatNow, reason, now), personal);
         }
         PauseChoice chosen = choice(bestPause, bestCurve, null, now.plusMinutes(bestPause));
         String reason = dose == null
@@ -172,7 +182,17 @@ public class PreBolusPauseOptimizer {
                                 : "Wait %1$d min before eating: it lowers the meal peak")
                                 + ".%2$s",
                         bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)));
-        return new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason);
+        return personalised(new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason),
+                personal);
+    }
+
+    /** Names the personal curve in the reason and records its food; unchanged without one. */
+    private static PauseChoice personalised(PauseChoice c, Optional<FoodResponseService.AppliedFood> personal) {
+        if (personal.isEmpty()) return c;
+        FoodResponseService.AppliedFood f = personal.get();
+        return new PauseChoice(c.pauseMinutes(), c.curve(), c.peak(), c.min(), c.reason()
+                + String.format(Locale.ROOT, " Personal curve for %s (%d meals).", f.label(), f.cleanMeals()),
+                false, f.foodId());
     }
 
     /** Below this gap [mmol/L] the +4 h value reads as "still" at the peak, not "back to". */
