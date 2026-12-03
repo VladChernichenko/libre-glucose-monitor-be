@@ -17,6 +17,8 @@ public final class AbsorptionSpeedGate {
     private static final int[] ALL_H = {30, 60, 90, 120};
     private static final double REQUIRED_GAIN = 0.02;
     private static final double EPS = 1e-9;
+    /** Same tolerance the calibrator uses for "resting on a clamp" (replicated: it is package-private). */
+    private static final double PINNED_TOLERANCE = 1e-3;
 
     private AbsorptionSpeedGate() {}
 
@@ -72,7 +74,9 @@ public final class AbsorptionSpeedGate {
                 continue;
             }
             scored++;
-            boolean pinned = rOn.status().contains("tMaxGScale pinned");
+            double tMaxG = rOn.scales().tMaxGScale();
+            boolean pinned = tMaxG <= TwinScales.MIN_SCALE + PINNED_TOLERANCE
+                    || tMaxG >= TwinScales.MAX_SCALE - PINNED_TOLERANCE;
             if (rOn.improved()) applied++;
             if (pinned) pinnedSpeed++;
             sb.append(String.format("%-10s %8.2f %8s %8s %8d  %s%n", s.id(), rOn.scales().tMaxGScale(),
@@ -87,7 +91,7 @@ public final class AbsorptionSpeedGate {
         GateRow row = new GateRow(cohort, off.meal(0), on.meal(0), off.meal(1), on.meal(1),
                 allOff, allOn, applied, pinnedSpeed);
 
-        sb.append(String.format("scored %d, speed-fit twin applied on %d, tMaxGScale pinned on %d%n", scored, applied, pinnedSpeed));
+        sb.append(String.format("scored %d, speed-fit twin applied on %d, tMaxGScale at bound (fit, whether or not applied) on %d%n", scored, applied, pinnedSpeed));
         sb.append(String.format("%n-- pooled MAE [mmol/L], speed off -> on --%n"));
         sb.append(String.format("meal @60   n=%.0f  %.3f -> %.3f (%+.1f%%)%n", off.mealN[0], row.meal60Off(), row.meal60On(), gain(row.meal60Off(), row.meal60On())));
         sb.append(String.format("meal @120  n=%.0f  %.3f -> %.3f (%+.1f%%)%n", off.mealN[1], row.meal120Off(), row.meal120On(), gain(row.meal120Off(), row.meal120On())));
