@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.scheduler;
 
 import che.glucosemonitorbe.service.DigitalTwinCalibrationService;
+import che.glucosemonitorbe.service.food.FoodResponseCalibrationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -10,7 +11,9 @@ import org.springframework.stereotype.Component;
  * Nightly re-calibration of every real user's digital twin. Runs off-peak (03:15 local) since a full
  * per-user fit replays the ODE many times; the {@link DigitalTwinCalibrationService} itself is a
  * no-op when the {@code digital-twin-enabled} feature flag is off. Seed (AZT1D dataset) users are
- * excluded by {@link DigitalTwinCalibrationService#calibrateAllRealUsers()}.
+ * excluded by {@link DigitalTwinCalibrationService#calibrateAllRealUsers()}. Right after the twin,
+ * the per-food factors are refitted on its newly applied scales ({@link FoodResponseCalibrationService},
+ * a no-op unless switch C is on); each step runs even when the other fails.
  */
 @Slf4j
 @Component
@@ -18,6 +21,7 @@ import org.springframework.stereotype.Component;
 public class DigitalTwinCalibrationScheduler {
 
     private final DigitalTwinCalibrationService calibrationService;
+    private final FoodResponseCalibrationService foodCalibration;
 
     @Scheduled(cron = "${app.digital-twin.cron:0 15 3 * * *}")
     public void recalibrateAll() {
@@ -26,6 +30,11 @@ public class DigitalTwinCalibrationScheduler {
             calibrationService.calibrateAllRealUsers();
         } catch (Exception e) {
             log.error("DigitalTwinCalibrationScheduler failed: {}", e.getMessage(), e);
+        }
+        try {
+            foodCalibration.calibrateAllRealUsers();
+        } catch (Exception e) {
+            log.error("DigitalTwinCalibrationScheduler food calibration failed: {}", e.getMessage(), e);
         }
     }
 }

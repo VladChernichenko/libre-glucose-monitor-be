@@ -24,8 +24,10 @@ import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import che.glucosemonitorbe.repository.UserRepository;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,6 +81,11 @@ public class DigitalTwinCalibrationService {
     private final DigitalTwinService digitalTwinService;
     private final FeatureToggleConfig featureToggleConfig;
 
+    /** Switch C: last night's food factors for the replay. Field-injected so that tests may build
+     *  the service with {@code new}. */
+    @Autowired(required = false)
+    private FoodResponseService foodResponseService;
+
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
     java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = null;
 
@@ -98,7 +105,7 @@ public class DigitalTwinCalibrationService {
      * Seed users are non-loginable AZT1D dataset fixtures ({@code azt1d-subject-N@dataset.local}) -
      * excluded from real-user batches so we never spend the nightly compute budget calibrating them.
      */
-    private static final String SEED_EMAIL_PATTERN = "azt1d-subject-%@dataset.local";
+    public static final String SEED_EMAIL_PATTERN = "azt1d-subject-%@dataset.local";
 
     /** Aggregate outcome of a batch calibration pass. */
     public record BatchSummary(int totalUsers, int attempted, int applied, int skipped, int failed) {}
@@ -192,9 +199,14 @@ public class DigitalTwinCalibrationService {
         List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId, windowStart, nowUserWall);
         List<PredictionReplayEngine.Event> events = new ArrayList<>(notes.size());
         boolean nutritionAware = featureToggleConfig.isNutritionAwarePredictionEnabled();
+        // Switch C: the replay applies last night's APPLIED food factors, as the live forecast does
+        // (which carries food shares only with nutrition-aware prediction on).
+        boolean foodFactors = foodResponseService != null && featureToggleConfig.isPersonalFoodResponseEnabled()
+                && featureToggleConfig.isGammaAbsorptionEnabled() && nutritionAware;
         for (Note n : notes) {
             if (n.getTimestamp() == null) continue;
             PredictionReplayEngine.Event event = toEvent(n, userZone);
+            if (foodFactors) event = event.withFoodShares(foodResponseService.sharesOf(n));
             // The live forecast only reads GI and macros when nutrition-aware prediction is on;
             // the replay must see the same meals it does.
             events.add(nutritionAware ? event : event.withoutNutrition());
@@ -207,9 +219,9 @@ public class DigitalTwinCalibrationService {
                 paramService, odeSolver, basalResolver, insulinPrefsService, gutModel,
                 userSettingsService, PredictionResidualProvider.NONE);
         // One config per run: the replay runs the Gamma kernel exactly when the fit is asked for the
-        // absorption speed (switch B and Gamma), so the speed column of the fit is never dead.
+        // absorption speed (switch B and Gamma) or food factors apply (switch C), which act only there.
         DigitalTwinCalibrator.Config calibratorCfg = calibratorConfig();
-        rawPredictor.setGammaAbsorptionEnabled(calibratorCfg.fitAbsorptionSpeed);
+        rawPredictor.setGammaAbsorptionEnabled(calibratorCfg.fitAbsorptionSpeed || foodFactors);
 
         // -- Temporal split: fit on the earlier part, score on the later part ----
         int boundary = (int) Math.floor(cgm.size() * TRAIN_FRACTION);
@@ -225,6 +237,7 @@ public class DigitalTwinCalibrationService {
         PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
         cfg.basalDurationHours = insulinPrefsService.getLongActingDurationHours(userId);
         cfg.curveByCode = insulinPrefsService.rapidCurveByCode(userId);
+        if (foodFactors) cfg.foodFactors = foodResponseService.appliedFactors(userId);
         PredictionReplayEngine train = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, trainCgm, events, cfg, activity, userZone);
         PredictionReplayEngine val = new PredictionReplayEngine(
