@@ -135,7 +135,7 @@ public class FoodCompositionService {
                 }
                 // the catalog id is kept only for an exact or USDA match; a guessed match may be another food
                 breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
-                        .label(shown(item)).massG(grams).carbs(itemCarbs)
+                        .label(shown(item)).massG(grams > 0 ? grams : null).carbs(itemCarbs)
                         .fat(match.fat100g() * scale).protein(match.protein100g() * scale)
                         .fiber(match.fiber100g() * scale).gi(itemGi != null ? itemGi : 0)
                         .foodId(guessed ? null : match.foodId()).build());
@@ -144,7 +144,7 @@ public class FoodCompositionService {
             NutritionSnapshot off = resolveOff(item);
             if (off == null) {
                 breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
-                        .label(shown(item)).massG(Math.max(0, item.grams())).build());
+                        .label(shown(item)).massG(item.grams() > 0 ? item.grams() : null).build());
                 continue;
             }
             anyOff = true;
@@ -161,7 +161,7 @@ public class FoodCompositionService {
                 giWeight += itemCarbs;
             }
             breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
-                    .label(shown(item)).massG(Math.max(0, item.grams())).carbs(itemCarbs)
+                    .label(shown(item)).massG(item.grams() > 0 ? item.grams() : null).carbs(itemCarbs)
                     .fat(nz(off.getFat())).protein(nz(off.getProtein())).fiber(nz(off.getFiber()))
                     .gi(offGi != null ? offGi : 0)
                     .offProductName(off.getNormalizedFoods() == null || off.getNormalizedFoods().isEmpty()

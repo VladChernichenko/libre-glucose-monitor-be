@@ -458,6 +458,27 @@ class FoodCompositionServiceTest {
         assertEquals(20.0, b.getCarbs(), 0.001);
     }
 
+    @Test
+    void unmatchedItemWithoutGramsHasNullMass() throws Exception {
+        NutritionSnapshot n = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 0, false, null)));
+        assertNull(n.getFoodMassBreakdown().get(0).getMassG());
+        NutritionSnapshot g = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 80, false, null)));
+        assertEquals(80.0, g.getFoodMassBreakdown().get(0).getMassG(), 0.001);
+    }
+
+    @Test
+    void offItemWithoutGramsHasNullMass() throws Exception {
+        OpenFoodFactsService off = mock(OpenFoodFactsService.class);
+        OFFProductDto product = packagedBar();
+        when(off.searchProducts("Protein Bar XYZ", 5)).thenReturn(List.of(product));
+        when(off.toNutritionSnapshot(eq(product), eq(50.0))).thenReturn(NutritionSnapshot.builder()
+                .source("OPEN_FOOD_FACTS").totalCarbs(20.0).fiber(2.5).protein(10.0).fat(5.0)
+                .normalizedFoods(List.of("Protein Bar XYZ")).build());
+        NutritionSnapshot n = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 0, false, null)));
+        assertNull(n.getFoodMassBreakdown().get(0).getMassG());
+        assertEquals(20.0, n.getFoodMassBreakdown().get(0).getCarbs(), 0.001);
+    }
+
     // ---- lookup order: exact catalog → USDA → last-word guess (marked) → OFF ----
 
     private FoodCompositionService serviceWith(CatalogEnrichmentService enrichment, OpenFoodFactsService off)
