@@ -129,12 +129,13 @@ public class FoodResponseCalibrationService {
 
     /**
      * Fits and stores one user's food factors. Null when the feature is off (nothing touched) or the
-     * user has no clean meal (their rows are then removed).
+     * user has no clean meal (their rows are then removed). Without a keyed candidate meal the CGM is
+     * never loaded (R24).
      */
     public Map<String, FoodFit> calibrateUser(UUID userId) {
         if (!enabled()) return null;
         Window w = load(userId);
-        Map<String, List<Long>> clean = CleanMealFilter.teachingMeals(meals(w), context(w));
+        Map<String, List<Long>> clean = w == null ? Map.of() : CleanMealFilter.teachingMeals(meals(w), context(w));
         Map<String, FoodFit> fits = clean.isEmpty() ? Map.of() : learn(w, clean);
         persist(userId, fits);
         foodResponseService.invalidate(userId);
@@ -144,6 +145,10 @@ public class FoodResponseCalibrationService {
 
     // -- Load ---------------------------------------------------------------------------------
 
+    /**
+     * The user's last 180 days; null, before any CGM is read, when no note is a keyed candidate meal
+     * (at least {@link #MIN_MEAL_CARBS} g with a catalog-keyed food share): nothing could teach a food (R24).
+     */
     private Window load(UUID userId) {
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         ZoneId zone = twinCalibration.resolveUserZone(settings, userId);
@@ -159,6 +164,9 @@ public class FoodResponseCalibrationService {
             Event event = DigitalTwinCalibrationService.toEvent(n, zone).withFoodShares(shares);
             logged.add(new Logged(n, event.epochMs(), event));
         }
+        boolean keyedCandidate = logged.stream().anyMatch(l -> candidate(l.note())
+                && l.event().foodShares().stream().anyMatch(s -> s.foodKey() != null));
+        if (!keyedCandidate) return null;
         long cutoffMs = now.minus(Duration.ofDays(LOOKBACK_DAYS)).toEpochMilli();
         List<Reading> cgm = new ArrayList<>();
         for (CgmReading r : CgmArtifactFilter.clean(cgmReadingRepository
@@ -176,12 +184,17 @@ public class FoodResponseCalibrationService {
         List<CleanMealFilter.Meal> meals = new ArrayList<>();
         for (Logged l : w.logged()) {
             Note n = l.note();
-            if (n.getCarbs() != null && n.getCarbs() >= MIN_MEAL_CARBS && !n.isLongActing()) {
+            if (candidate(n)) {
                 meals.add(new CleanMealFilter.Meal(
                         l.epochMs(), n.getCarbs(), l.event().foodShares(), l.event().rescue()));
             }
         }
         return meals;
+    }
+
+    /** A note big enough to be a teaching meal (the clean-meal filter checks the rest). */
+    private static boolean candidate(Note n) {
+        return n.getCarbs() != null && n.getCarbs() >= MIN_MEAL_CARBS && !n.isLongActing();
     }
 
     private static CleanMealFilter.Context context(Window w) {

@@ -22,17 +22,21 @@ import java.util.function.Function;
  * Fitted factors are then rescaled so the person-wide mean stays neutral ({@link FoodFactorNormalizer}),
  * and each food is gated by leave-one-meal-out: APPLIED only when the personal factor beats the catalog
  * (neutral) one on meals it was not fitted on. Pure computation; the caller supplies the replay.
+ *
+ * <p>Bounded (R24): at most {@link #MAX_MEALS_PER_FOOD} meals per food, the most recent, and each
+ * leave-one-out refit starts from the full fit instead of neutral, which cuts the ~n² replays per food.</p>
  */
 public final class FoodResponseLearner {
 
     public static final int MIN_CLEAN_MEALS = 3;
     public static final double MIN_GAIN = 0.10;
     public static final int SAMPLES_PER_MEAL = 36;
+    /** A food is fitted on at most this many clean meals, its most recent ones (R24). */
+    public static final int MAX_MEALS_PER_FOOD = 20;
 
     /** Ridge sd 0.3 on ln factor, Huber 1.345 and 4 IRLS passes, as the twin. */
     private static final RobustFit.Config FIT_CONFIG = new RobustFit.Config(0.3, SAMPLES_PER_MEAL, 1.345, 4);
     /** Fitted vector q = [1 + ln speed, 1 + ln strength]: RobustFit's ridge toward 1.0 is a ridge on ln toward 0. */
-    private static final double[] START = {1.0, 1.0};
     private static final double[] LOWER = {q(FoodFactor.MIN_SPEED), q(FoodFactor.MIN_STRENGTH)};
     private static final double[] UPPER = {q(FoodFactor.MAX_SPEED), q(FoodFactor.MAX_STRENGTH)};
 
@@ -67,6 +71,7 @@ public final class FoodResponseLearner {
     /**
      * @param factor rescaled and clamped full-fit factor ({@link FoodFactor#NEUTRAL} while LEARNING or when
      *               the replay gave nothing to score)
+     * @param cleanMeals  the clean meals actually used (at most {@link #MAX_MEALS_PER_FOOD})
      * @param maeCatalog  leave-one-out mean |error| at the catalog factor, NaN when not scored
      * @param maePersonal leave-one-out mean |error| at the personal factor, NaN when not scored
      */
@@ -125,13 +130,20 @@ public final class FoodResponseLearner {
 
     /** Robust fit of one food's factor over the given meals (ascending), other foods at {@code fixed}. */
     FoodFactor fitRaw(String food, List<Long> meals, Map<String, FoodFactor> fixed) {
-        double[] q = robustFit.fit(p -> replayAll(food, meals, fixed, factorOf(p)), START, LOWER, UPPER, null);
+        return fitRaw(food, meals, fixed, FoodFactor.NEUTRAL);   // q = {1, 1}
+    }
+
+    /** As {@link #fitRaw(String, List, Map)}, started from {@code start} instead of neutral. */
+    FoodFactor fitRaw(String food, List<Long> meals, Map<String, FoodFactor> fixed, FoodFactor start) {
+        double[] q0 = {q(start.speed()), q(start.strength())};
+        double[] q = robustFit.fit(p -> replayAll(food, meals, fixed, factorOf(p)), q0, LOWER, UPPER, null);
         return factorOf(q);
     }
 
     /**
-     * Full fit, then per meal the refit on the other meals and the held-out meal's catalog replay. Null when
-     * any factor or catalog error is non-finite (the food then fails alone).
+     * Full fit, then per meal the refit on the other meals (warm-started from the full fit, R24) and the
+     * held-out meal's catalog replay. Null when any factor or catalog error is non-finite (the food then
+     * fails alone).
      */
     private Fitted fit(String food, List<Long> meals, Map<String, FoodFactor> fixed) {
         FoodFactor raw = fitRaw(food, meals, fixed);
@@ -141,7 +153,7 @@ public final class FoodResponseLearner {
         List<List<AnchorSample>> catalog = new ArrayList<>(meals.size());
         for (Long meal : meals) {
             List<Long> others = meals.stream().filter(m -> !m.equals(meal)).toList();
-            FoodFactor refit = fitRaw(food, others, fixed);
+            FoodFactor refit = fitRaw(food, others, fixed, raw);
             List<AnchorSample> held = List.copyOf(samples(meal, catalogFactors));
             if (!finite(refit) || !finiteErrors(held)) return null;
             loo.add(refit);
@@ -223,7 +235,10 @@ public final class FoodResponseLearner {
         return n == 0 ? Double.NaN : sum / n;
     }
 
-    /** Distinct meal times per food, ascending, foods sorted; foods without meals dropped. */
+    /**
+     * Distinct meal times per food, ascending, at most the {@link #MAX_MEALS_PER_FOOD} most recent; foods
+     * sorted; foods without meals dropped.
+     */
     private static SortedMap<String, List<Long>> mealsByFood(Map<String, List<Long>> cleanMeals) {
         SortedMap<String, List<Long>> out = new TreeMap<>();
         cleanMeals.forEach((food, list) -> {
@@ -232,6 +247,9 @@ public final class FoodResponseLearner {
             }
             TreeSet<Long> distinct = new TreeSet<>();
             list.stream().filter(Objects::nonNull).forEach(distinct::add);
+            while (distinct.size() > MAX_MEALS_PER_FOOD) {
+                distinct.pollFirst();   // drop the oldest
+            }
             if (!distinct.isEmpty()) {
                 out.put(food, List.copyOf(distinct));
             }

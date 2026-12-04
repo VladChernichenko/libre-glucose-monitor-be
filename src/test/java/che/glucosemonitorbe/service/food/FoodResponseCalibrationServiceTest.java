@@ -290,6 +290,31 @@ class FoodResponseCalibrationServiceTest {
     }
 
     @Test
+    void noKeyedCandidateMealSkipsTheCgmLoadAndRemovesTheRows() {   // R24
+        switchesOn();
+        note(nowMs - 3 * DAY_MS, 40.0, List.of());                                  // no breakdown
+        note(nowMs - 2 * DAY_MS, 40.0, List.of(new FoodShare(null, 40.0)));        // only unkeyed carbs
+        note(nowMs - DAY_MS, 10.0, List.of(new FoodShare("7", 10.0)));             // keyed, under 15 g
+
+        assertThat(service.calibrateUser(USER)).isNull();
+
+        verify(cgmRepo, never()).findByUserIdAndDateTimestampGreaterThanOrderByDateTimestampAsc(any(), anyLong());
+        assertThat(scalesGiven).isEmpty();
+        verify(foodRepo).deleteByUserId(USER);
+        verify(foodRepo, never()).save(any());
+        verify(foods).invalidate(USER);
+    }
+
+    private void note(long epochMs, double carbs, List<FoodShare> shares) {
+        Note n = new Note();
+        n.setTimestamp(wall(epochMs));
+        n.setCarbs(carbs);
+        n.setInsulin(4.0);
+        notes.add(n);
+        sharesByNote.put(n, shares);
+    }
+
+    @Test
     void batchCountsUsersWithAFitAndSurvivesAFailingUser() {
         switchesOn();
         cleanMeals("7", TRUTH_7, 2, 120);

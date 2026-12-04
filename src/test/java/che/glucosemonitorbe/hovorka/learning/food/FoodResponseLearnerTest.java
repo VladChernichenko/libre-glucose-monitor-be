@@ -147,14 +147,14 @@ class FoodResponseLearnerTest {
 
         FoodFit fit = learner.learn(new Input(Map.of("7", meals7, "8", meals8), fixed, carbs90, 100)).get("7");
 
-        var norm = FoodFactorNormalizer.of(Map.of("7", learner.fitRaw("7", meals7, fixed),
-                "8", learner.fitRaw("8", meals8, fixed)), carbs90, 100);
+        FoodFactor full7 = learner.fitRaw("7", meals7, fixed);
+        var norm = FoodFactorNormalizer.of(Map.of("7", full7, "8", learner.fitRaw("8", meals8, fixed)), carbs90, 100);
         assertThat(norm.strengthDivisor()).isGreaterThan(1.2);
         assertThat(norm.speedDivisor()).isGreaterThan(1.1);
         assertThat(fit.heldOut()).hasSize(fit.cleanMeals()).hasSize(5);
         for (HeldOut h : fit.heldOut()) {
             List<Long> others = meals7.stream().filter(m -> m != h.mealEpochMs()).toList();
-            FoodFactor rawLoo = learner.fitRaw("7", others, fixed);
+            FoodFactor rawLoo = learner.fitRaw("7", others, fixed, full7);   // R24: warm-started from the full fit
             FoodFactor expected = norm.apply(rawLoo);
             assertThat(Math.abs(expected.strength() - rawLoo.strength())).isGreaterThan(0.05);
             assertThat(replay.calls).anySatisfy(c -> {
@@ -179,6 +179,37 @@ class FoodResponseLearnerTest {
         assertThat(fit.maeCatalog()).isNaN();
         assertThat(fit.maePersonal()).isNaN();
         assertThat(fit.heldOut()).hasSize(3);
+    }
+
+    @Test
+    void warmStartedLeaveOneOutRefitsRecoverTheColdStartFactors() {   // R24: same optimum within tolerance
+        List<Long> meals7 = meals(6, BASE_7);
+        var learner = new FoodResponseLearner(new SyntheticReplay().food("7", TRUTH, meals7));
+        FoodFactor full = learner.fitRaw("7", meals7, Map.of());
+        for (Long held : meals7) {
+            List<Long> others = meals7.stream().filter(m -> !m.equals(held)).toList();
+            FoodFactor warm = learner.fitRaw("7", others, Map.of(), full);
+            FoodFactor cold = learner.fitRaw("7", others, Map.of());
+            assertThat(warm.speed()).isCloseTo(cold.speed(), within(0.01));
+            assertThat(warm.strength()).isCloseTo(cold.strength(), within(0.01));
+        }
+    }
+
+    @Test
+    void usesAtMostTheTwentyMostRecentCleanMealsOfAFood() {   // R24
+        List<Long> all = meals(25, BASE_7);
+        List<Long> newestFirst = new ArrayList<>(all);
+        java.util.Collections.reverse(newestFirst);
+        var replay = new SyntheticReplay().food("7", TRUTH, all);
+
+        FoodFit fit = new FoodResponseLearner(replay)
+                .learn(input(Map.of("7", newestFirst), CARBS_90, TOTAL_CARBS_90)).get("7");
+
+        List<Long> recent = all.subList(5, 25);
+        assertThat(fit.cleanMeals()).isEqualTo(20);
+        assertThat(fit.heldOut()).extracting(HeldOut::mealEpochMs).containsExactlyElementsOf(recent);
+        assertThat(replay.calls).extracting(Call::meal).doesNotContainAnyElementsOf(all.subList(0, 5));
+        assertThat(fit.status()).isEqualTo(FoodStatus.APPLIED);
     }
 
     @Test
