@@ -1,7 +1,9 @@
 package che.glucosemonitorbe.uom;
 
+import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.FoodFactor;
 import che.glucosemonitorbe.domain.FoodShare;
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.DallaManGutModel;
@@ -20,6 +22,7 @@ import che.glucosemonitorbe.hovorka.learning.food.CleanMealFilter;
 import che.glucosemonitorbe.hovorka.learning.food.FoodResponseLearner;
 import che.glucosemonitorbe.hovorka.learning.food.FoodResponseLearner.FoodFit;
 import che.glucosemonitorbe.hovorka.learning.food.FoodStatus;
+import che.glucosemonitorbe.service.CgmArtifactFilter;
 import che.glucosemonitorbe.service.UserInsulinPreferencesService;
 import che.glucosemonitorbe.service.UserSettingsService;
 import che.glucosemonitorbe.service.nutrition.FoodCatalog;
@@ -110,6 +113,17 @@ class T1dUomFoodResponseGateTest {
         System.out.print(FoodGateReport.render(results, skipped, catalog != null, speed));
         System.out.printf("[gate C] runtime %.0f s%n", (System.nanoTime() - started) / 1e9);
         assertThat(results).isNotEmpty();
+    }
+
+    @Test
+    void cleanMealCoverageUsesArtifactFilteredCgm() {   // C14: as production, a sensor V-glitch is not coverage
+        long t = 1_700_000_000_000L;
+        double[] mmol = {10.0, 10.0, 7.5, 10.0, 10.0};   // 7.5 drops 2.5 in 5 min and snaps back: an artifact
+        List<Reading> cgm = new ArrayList<>();
+        for (int i = 0; i < mmol.length; i++) cgm.add(new Reading(t + i * 300_000L, mmol[i]));
+
+        assertThat(context(List.of(), cgm).cgmEpochs())
+                .containsExactly(t, t + 300_000L, t + 900_000L, t + 1_200_000L);
     }
 
     /** Read-only catalog from the given JDBC URL, or null when none is set. */
@@ -231,13 +245,20 @@ class T1dUomFoodResponseGateTest {
     }
 
     /** Clean-meal context on one CGM window: every carb entry and rapid bolus, no activity or sick time,
-     *  "now" at the window's last reading. */
-    private static CleanMealFilter.Context context(List<Event> events, List<Reading> cgm) {
+     *  CGM coverage on artifact-filtered readings (as production), "now" at the window's last reading. */
+    static CleanMealFilter.Context context(List<Event> events, List<Reading> cgm) {
         return new CleanMealFilter.Context(
                 epochs(events, e -> e.carbs() > 0),
                 epochs(events, e -> e.insulin() > 0 && !e.longActing()),
                 List.of(), epoch -> false,
-                cgm.stream().mapToLong(Reading::epochMs).sorted().toArray(), cgm.get(cgm.size() - 1).epochMs());
+                cleanEpochs(cgm), cgm.get(cgm.size() - 1).epochMs());
+    }
+
+    /** Epochs of the readings {@link CgmArtifactFilter} keeps; it takes entities, so each reading is converted. */
+    private static long[] cleanEpochs(List<Reading> cgm) {
+        List<CgmReading> raw = cgm.stream().map(r -> CgmReading.builder().dateTimestamp(r.epochMs())
+                .sgv((int) Math.round(r.mmol() * GlucoseConversion.MGDL_PER_MMOL)).build()).toList();
+        return CgmArtifactFilter.clean(raw).stream().mapToLong(CgmReading::getDateTimestamp).sorted().toArray();
     }
 
     /** The food fit's engine on one CGM window: anchored at a meal, every 5 min over 0-180 min. */

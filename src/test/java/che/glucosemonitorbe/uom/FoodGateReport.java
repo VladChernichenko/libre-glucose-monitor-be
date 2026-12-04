@@ -187,8 +187,8 @@ final class FoodGateReport {
                         fitted ? String.format("%.2f/%.2f", d.fit().factor().speed(), d.fit().factor().strength()) : "-",
                         fitted ? arrow(st.maeCat(), st.maePers(), 3) : "-",
                         fitted ? pct(st.maeCat(), st.maePers()) : "-",
-                        fitted ? arrow(st.peakCat() / st.meals(), st.peakPers() / st.meals(), 2) : "-",
-                        fitted ? arrow(st.ttpCat() / st.meals(), st.ttpPers() / st.meals(), 0) : "-"));
+                        fitted ? perMeal(st.peakCat(), st.peakPers(), st.meals(), 2) : "-",
+                        fitted ? perMeal(st.ttpCat(), st.ttpPers(), st.meals(), 0) : "-"));
             }
         }
     }
@@ -213,8 +213,8 @@ final class FoodGateReport {
                 g.applied, g.repeated == 0 ? Double.NaN : 100.0 * g.applied / g.repeated,
                 arrow(a.maeCat(), a.maePers(), 3) + " (" + a.n() + ")",
                 arrow(ap.maeCat(), ap.maePers(), 3) + " (" + ap.n() + ")",
-                arrow(a.peakCat() / a.meals(), a.peakPers() / a.meals(), 2),
-                arrow(a.ttpCat() / a.meals(), a.ttpPers() / a.meals(), 0)));
+                perMeal(a.peakCat(), a.peakPers(), a.meals(), 2),
+                perMeal(a.ttpCat(), a.ttpPers(), a.meals(), 0)));
     }
 
     private static Group group(List<SubjectResult> results, Predicate<SubjectResult> subjects,
@@ -238,8 +238,8 @@ final class FoodGateReport {
                 sb.append(String.format("%-5s %-" + NAME_WIDTH + "s %5d %6d %7d %13s %7s %13s %13s%n", r.id(),
                         trim(T1dUomDataset.dishOf(v.key())), v.cleanMeals(), st.meals(), st.n(),
                         arrow(st.maeCat(), st.maePers(), 3), pct(st.maeCat(), st.maePers()),
-                        arrow(st.peakCat() / st.meals(), st.peakPers() / st.meals(), 2),
-                        arrow(st.ttpCat() / st.meals(), st.ttpPers() / st.meals(), 0)));
+                        perMeal(st.peakCat(), st.peakPers(), st.meals(), 2),
+                        perMeal(st.ttpCat(), st.ttpPers(), st.meals(), 0)));
             }
         }
     }
@@ -248,10 +248,15 @@ final class FoodGateReport {
         // Line 3 pools the subjects the twin harness pools (twin scored), on the twin's applied scales.
         double[] sumWithout = new double[H.length + 1], sumWith = new double[H.length + 1];
         long[] n = new long[H.length + 1];
+        boolean anyApplied = false;   // a scored subject with an APPLIED matched dish: otherwise with == without
         for (SubjectResult r : results) {
+            // A subject whose twin was not scored (maeBaseline NaN, e.g. too few training anchors) has no twin
+            // VAL score: T1dUomCalibrationValidationTest leaves it out of its pooled MAE, so line 3 leaves it
+            // out too and stays on the same subjects as the twin gate.
             if (!r.twinScored()) continue;
             accumulate(r.valWithout(), sumWithout, n);
             accumulate(r.valWith(), sumWith, null);
+            anyApplied |= r.dishes().stream().anyMatch(d -> d.matched() && d.applied());
         }
         sb.append(String.format("%n-- line 3: VAL pooled MAE [mmol/L] on the twin's applied scales, foodFactors "
                 + "none -> APPLIED matched dishes --%n"));
@@ -296,13 +301,20 @@ final class FoodGateReport {
                 line2 ? "PASS" : "FAIL", 100 * MIN_APPLIED_SHARE, m.applied, m.repeated, 100 * share));
         int all = H.length;
         double without = ratio(sumWithout[all], n[all]), with = ratio(sumWith[all], n[all]);
-        boolean line3 = n[all] > 0 && with <= without;
-        sb.append(String.format("GATE C: %s - line 3: VAL pooled 30/60/90/120 MAE with APPLIED matched factors "
-                        + "not worse: without %.4f -> with %.4f, n=%d%n",
-                line3 ? "PASS" : "FAIL", without, with, n[all]));
-        boolean anyFail = Boolean.FALSE.equals(line1) || !line2 || !line3;
+        Boolean line3 = null;   // null = not judged: no factor applied, so "with" is "without"
+        if (!anyApplied) {
+            sb.append("GATE C: NOT JUDGED - line 3: no twin-scored subject has an APPLIED matched dish\n");
+        } else {
+            line3 = n[all] > 0 && with <= without;
+            sb.append(String.format("GATE C: %s - line 3: VAL pooled 30/60/90/120 MAE with APPLIED matched factors "
+                            + "not worse: without %.4f -> with %.4f, n=%d%n",
+                    line3 ? "PASS" : "FAIL", without, with, n[all]));
+        }
+        boolean anyFail = Boolean.FALSE.equals(line1) || !line2 || Boolean.FALSE.equals(line3);
+        String notJudged = line1 == null && line3 == null ? "lines 1 and 3" : line1 == null ? "line 1" : "line 3";
         sb.append(anyFail ? "Gate C overall: FAIL\n"
-                : line1 == null ? "Gate C overall: NOT JUDGED (line 1 not judged)\n" : "Gate C overall: PASS\n");
+                : line1 == null || line3 == null ? "Gate C overall: NOT JUDGED (" + notJudged + " not judged)\n"
+                : "Gate C overall: PASS\n");
     }
 
     /** Adds |error| per horizon index and to the last ("all") slot; counts into {@code n} when given. */
@@ -343,6 +355,11 @@ final class FoodGateReport {
 
     private static String pct(double before, double after) {
         return String.format("%+.1f%%", changePct(before, after));
+    }
+
+    /** Per-meal means of two sums as "catalog->personal", or "n/a" when no meal had a peak pair (no 0/0). */
+    private static String perMeal(double catSum, double persSum, int meals, int decimals) {
+        return meals == 0 ? "n/a" : arrow(catSum / meals, persSum / meals, decimals);
     }
 
     private static String arrow(double before, double after, int decimals) {
