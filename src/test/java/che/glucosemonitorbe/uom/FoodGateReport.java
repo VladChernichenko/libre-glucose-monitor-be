@@ -17,8 +17,10 @@ import java.util.function.Predicate;
  */
 final class FoodGateReport {
 
-    /** Line 1: held-out MAE of APPLIED dishes at least this much lower than the catalog's. */
+    /** Line 1: MAE on held-out VAL meals of APPLIED dishes at least this much lower than the catalog's. */
     static final double MIN_GAIN = FoodResponseLearner.MIN_GAIN;
+    /** Line 1 is judged only on at least this many scored VAL meals. */
+    static final int MIN_VAL_MEALS = 3;
     /** Line 2: share of repeated dishes that reach APPLIED. */
     static final double MIN_APPLIED_SHARE = 0.20;
     private static final int[] H = {30, 60, 90, 120};
@@ -50,9 +52,25 @@ final class FoodGateReport {
         }
     }
 
-    /** One subject: its twin, its repeated dishes and its VAL replay without and with the APPLIED matched factors. */
+    /**
+     * Gate line 1, out of selection: one APPLIED matched dish's clean VAL meals, each replayed over 180 min at
+     * catalog and at the dish's train-learned factor.
+     *
+     * @param heldOut the scored meals (a clean meal whose replay has no sample is left out)
+     */
+    record ValDish(String key, int cleanMeals, List<HeldOut> heldOut) {
+        Stats stats() {
+            return Stats.of(heldOut);
+        }
+    }
+
+    /**
+     * One subject: its twin, its repeated dishes, its VAL replay without and with the APPLIED matched factors
+     * (line 3) and its APPLIED matched dishes' VAL meals (line 1).
+     */
     record SubjectResult(String id, int cgm, DigitalTwinCalibrator.Result twin, int trainMeals, int cleanMeals,
-                         List<Dish> dishes, List<AnchorSample> valWithout, List<AnchorSample> valWith) {
+                         List<Dish> dishes, List<AnchorSample> valWithout, List<AnchorSample> valWith,
+                         List<ValDish> line1Val) {
         boolean twinApplied() {
             return twin.improved();
         }
@@ -126,11 +144,12 @@ final class FoodGateReport {
         StringBuilder sb = new StringBuilder();
         sb.append(String.format("%n===== GATE C [T1D-UOM]: per-food factors, dish tag as food key =====%n"));
         sb.append(String.format("catalog: %s | Gamma kernel | twin speed fit (uom.speed): %s | food learning on the "
-                + "twin's TRAIN window, line 3 on VAL%n", judged ? "yes (-Dcatalog.jdbc)" : "none", speed));
+                + "twin's TRAIN window, lines 1 and 3 on VAL%n", judged ? "yes (-Dcatalog.jdbc)" : "none", speed));
         skipped.forEach(s -> sb.append(s).append('\n'));
         subjects(sb, results);
         dishes(sb, results);
         groups(sb, results);
+        valMeals(sb, results);
         gate(sb, results, judged);
         return sb.toString();
     }
@@ -208,6 +227,23 @@ final class FoodGateReport {
         return g;
     }
 
+    private static void valMeals(StringBuilder sb, List<SubjectResult> results) {
+        sb.append(String.format("%n-- line 1: clean VAL meals of APPLIED matched dishes, 180-min replay on the twin's "
+                + "applied scales, catalog -> train-learned factor --%n"));
+        sb.append(String.format("%-5s %-" + NAME_WIDTH + "s %5s %6s %7s %13s %7s %13s %13s%n", "subj", "dish",
+                "clean", "scored", "samples", "MAE 0-180", "change", "peak err", "ttp err min"));
+        for (SubjectResult r : results) {
+            for (ValDish v : r.line1Val()) {
+                Stats st = v.stats();
+                sb.append(String.format("%-5s %-" + NAME_WIDTH + "s %5d %6d %7d %13s %7s %13s %13s%n", r.id(),
+                        trim(T1dUomDataset.dishOf(v.key())), v.cleanMeals(), st.meals(), st.n(),
+                        arrow(st.maeCat(), st.maePers(), 3), pct(st.maeCat(), st.maePers()),
+                        arrow(st.peakCat() / st.meals(), st.peakPers() / st.meals(), 2),
+                        arrow(st.ttpCat() / st.meals(), st.ttpPers() / st.meals(), 0)));
+            }
+        }
+    }
+
     private static void gate(StringBuilder sb, List<SubjectResult> results, boolean judged) {
         // Line 3 pools the subjects the twin harness pools (twin scored), on the twin's applied scales.
         double[] sumWithout = new double[H.length + 1], sumWith = new double[H.length + 1];
@@ -231,11 +267,28 @@ final class FoodGateReport {
         }
         Group m = group(results, r -> true, Dish::matched);
         Stats ap = m.appliedOnly;
-        boolean line1 = ap.n() > 0 && ap.maePers() <= (1.0 - MIN_GAIN) * ap.maeCat();
-        sb.append(String.format("GATE C: %s - line 1: held-out 0-180 min MAE of APPLIED matched dishes >= %.0f%% "
-                        + "lower: catalog %.3f -> personal %.3f (%s), %d dish(es), %d samples%n",
-                line1 ? "PASS" : "FAIL", 100 * MIN_GAIN, ap.maeCat(), ap.maePers(), pct(ap.maeCat(), ap.maePers()),
-                m.applied, ap.n()));
+        sb.append(String.format("context - line 1 selection (train LOO, passes by construction): catalog %.3f -> "
+                        + "personal %.3f (%s), %d dish(es), %d samples%n",
+                ap.maeCat(), ap.maePers(), pct(ap.maeCat(), ap.maePers()), m.applied, ap.n()));
+        Stats val = Stats.EMPTY;
+        int dishes = 0;
+        for (SubjectResult r : results) {
+            for (ValDish v : r.line1Val()) {
+                val = val.plus(v.stats());
+                if (!v.heldOut().isEmpty()) dishes++;
+            }
+        }
+        Boolean line1 = null;   // null = not judged
+        if (val.meals() < MIN_VAL_MEALS) {
+            sb.append(String.format("GATE C: NOT JUDGED - line 1: %d clean VAL meals of APPLIED matched dishes "
+                    + "(< %d)%n", val.meals(), MIN_VAL_MEALS));
+        } else {
+            line1 = val.maePers() <= (1.0 - MIN_GAIN) * val.maeCat();
+            sb.append(String.format("GATE C: %s - line 1: VAL 0-180 min MAE on clean VAL meals of APPLIED matched "
+                            + "dishes >= %.0f%% lower: catalog %.3f -> personal %.3f (%s), %d meals, %d samples, "
+                            + "%d dish(es)%n", line1 ? "PASS" : "FAIL", 100 * MIN_GAIN, val.maeCat(), val.maePers(),
+                    pct(val.maeCat(), val.maePers()), val.meals(), val.n(), dishes));
+        }
         double share = m.repeated == 0 ? Double.NaN : (double) m.applied / m.repeated;
         boolean line2 = m.repeated > 0 && share >= MIN_APPLIED_SHARE;
         sb.append(String.format("GATE C: %s - line 2: APPLIED / repeated matched dishes (>= 3 meals >= 15 g, train) "
@@ -247,6 +300,9 @@ final class FoodGateReport {
         sb.append(String.format("GATE C: %s - line 3: VAL pooled 30/60/90/120 MAE with APPLIED matched factors "
                         + "not worse: without %.4f -> with %.4f, n=%d%n",
                 line3 ? "PASS" : "FAIL", without, with, n[all]));
+        boolean anyFail = Boolean.FALSE.equals(line1) || !line2 || !line3;
+        sb.append(anyFail ? "Gate C overall: FAIL\n"
+                : line1 == null ? "Gate C overall: NOT JUDGED (line 1 not judged)\n" : "Gate C overall: PASS\n");
     }
 
     /** Adds |error| per horizon index and to the last ("all") slot; counts into {@code n} when given. */

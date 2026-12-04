@@ -51,6 +51,9 @@ import static org.mockito.Mockito.mock;
  *       scores; switch B held at {@code -Duom.speed}); its applied scales (or neutral) are used below;</li>
  *   <li>food factors are learned on the twin's TRAIN window only: clean meals (no activity, no sick time),
  *       then the learner with leave-one-meal-out over a 180-min replay;</li>
+ *   <li>gate line 1 is scored on the VAL window, out of selection: the APPLIED catalog-matched dishes'
+ *       clean VAL meals, 180-min replay at catalog vs the train-learned factor (the train leave-one-out
+ *       number, which passes by construction, is printed as context only);</li>
  *   <li>gate line 3 is scored on the VAL window: the default 30/60/90/120-min replay with the APPLIED
  *       catalog-matched dishes' factors vs none.</li>
  * </ol>
@@ -139,7 +142,6 @@ class T1dUomFoodResponseGateTest {
         // 2) Food factors, learned on the TRAIN window only.
         long trainStart = trainCgm.get(0).epochMs();
         long trainEnd = trainCgm.get(trainCgm.size() - 1).epochMs();
-        List<CleanMealFilter.Meal> meals = new ArrayList<>();
         Map<String, Integer> mealsByDish = new TreeMap<>();
         Map<String, Double> carbsByDish = new HashMap<>();
         double totalCarbs = 0;
@@ -148,24 +150,14 @@ class T1dUomFoodResponseGateTest {
             totalCarbs += e.carbs();
             for (FoodShare share : e.foodShares()) carbsByDish.merge(share.foodKey(), share.carbs(), Double::sum);
             if (e.carbs() >= MIN_MEAL_CARBS) {
-                meals.add(new CleanMealFilter.Meal(e.epochMs(), e.carbs(), e.foodShares(), e.rescue()));
                 for (FoodShare share : e.foodShares()) mealsByDish.merge(share.foodKey(), 1, Integer::sum);
             }
         }
-        CleanMealFilter.Context ctx = new CleanMealFilter.Context(
-                epochs(s.events(), e -> e.carbs() > 0),
-                epochs(s.events(), e -> e.insulin() > 0 && !e.longActing()),
-                List.of(), epoch -> false,
-                trainCgm.stream().mapToLong(Reading::epochMs).sorted().toArray(), trainEnd);
-        Map<String, List<Long>> clean = CleanMealFilter.teachingMeals(meals, ctx);
+        List<CleanMealFilter.Meal> meals = meals(s.events(), trainStart, trainEnd);
+        Map<String, List<Long>> clean = CleanMealFilter.teachingMeals(meals, context(s.events(), trainCgm));
 
-        PredictionReplayEngine.Config foodCfg = new PredictionReplayEngine.Config();
-        foodCfg.horizonMin = FOOD_HORIZON_MIN;
-        foodCfg.sampleHorizons = FOOD_SAMPLE_HORIZONS;
-        PredictionReplayEngine foodEngine = new PredictionReplayEngine(predictor, base, rapidIob, null, USER,
-                trainCgm, s.events(), foodCfg);
-        FoodResponseLearner.MealReplay replay = (meal, factors) -> foodEngine.replayAt(meal, used, factors).stream()
-                .filter(x -> Double.isFinite(x.actual())).toList();
+        PredictionReplayEngine foodEngine = foodEngine(predictor, base, rapidIob, trainCgm, s.events());
+        FoodResponseLearner.MealReplay replay = (meal, factors) -> finite(foodEngine.replayAt(meal, used, factors));
         Map<String, FoodFit> fits = clean.isEmpty() ? Map.of() : new FoodResponseLearner(replay)
                 .learn(new FoodResponseLearner.Input(clean, Map.of(), carbsByDish, totalCarbs));
 
@@ -191,9 +183,75 @@ class T1dUomFoodResponseGateTest {
             with = new PredictionReplayEngine(predictor, base, rapidIob, null, USER, valCgm, s.events(), withCfg)
                     .replay(used);
         }
+        // 4) Gate line 1 out of selection: clean VAL meals of the APPLIED matched dishes.
+        List<FoodGateReport.ValDish> line1 = applied.isEmpty() ? List.of()
+                : valMeals(s.events(), valCgm, applied, foodEngine(predictor, base, rapidIob, valCgm, s.events()), used);
         int cleanMeals = clean.values().stream().mapToInt(List::size).sum();
         return new FoodGateReport.SubjectResult(s.id(), s.cgm().size(), twin, meals.size(), cleanMeals,
-                dishes, without, with);
+                dishes, without, with, line1);
+    }
+
+    /**
+     * Each APPLIED matched dish's clean VAL meals (same clean-meal rules as train, on the VAL CGM), replayed over
+     * 180 min on the twin's scales at catalog ({@code Map.of()}) and at the dish's train-learned factor. A meal
+     * whose replay has no sample is not scored.
+     */
+    private static List<FoodGateReport.ValDish> valMeals(List<Event> events, List<Reading> valCgm,
+                                                         Map<String, FoodFactor> applied,
+                                                         PredictionReplayEngine engine, TwinScales used) {
+        long valStart = valCgm.get(0).epochMs();
+        long valEnd = valCgm.get(valCgm.size() - 1).epochMs();
+        Map<String, List<Long>> clean = CleanMealFilter.teachingMeals(meals(events, valStart, valEnd),
+                context(events, valCgm));
+        List<FoodGateReport.ValDish> out = new ArrayList<>();
+        applied.forEach((key, factor) -> {
+            List<Long> dishMeals = clean.getOrDefault(key, List.of());
+            List<FoodResponseLearner.HeldOut> scored = new ArrayList<>();
+            for (long meal : dishMeals) {
+                List<AnchorSample> catalog = finite(engine.replayAt(meal, used, Map.of()));
+                List<AnchorSample> personal = finite(engine.replayAt(meal, used, Map.of(key, factor)));
+                if (!catalog.isEmpty() && !personal.isEmpty()) {
+                    scored.add(new FoodResponseLearner.HeldOut(meal, catalog, personal));
+                }
+            }
+            out.add(new FoodGateReport.ValDish(key, dishMeals.size(), scored));
+        });
+        return out;
+    }
+
+    /** Candidate meals (carbs of at least {@link #MIN_MEAL_CARBS}) logged in [from, to], with their shares. */
+    private static List<CleanMealFilter.Meal> meals(List<Event> events, long from, long to) {
+        List<CleanMealFilter.Meal> out = new ArrayList<>();
+        for (Event e : events) {
+            if (e.carbs() >= MIN_MEAL_CARBS && e.epochMs() >= from && e.epochMs() <= to) {
+                out.add(new CleanMealFilter.Meal(e.epochMs(), e.carbs(), e.foodShares(), e.rescue()));
+            }
+        }
+        return out;
+    }
+
+    /** Clean-meal context on one CGM window: every carb entry and rapid bolus, no activity or sick time,
+     *  "now" at the window's last reading. */
+    private static CleanMealFilter.Context context(List<Event> events, List<Reading> cgm) {
+        return new CleanMealFilter.Context(
+                epochs(events, e -> e.carbs() > 0),
+                epochs(events, e -> e.insulin() > 0 && !e.longActing()),
+                List.of(), epoch -> false,
+                cgm.stream().mapToLong(Reading::epochMs).sorted().toArray(), cgm.get(cgm.size() - 1).epochMs());
+    }
+
+    /** The food fit's engine on one CGM window: anchored at a meal, every 5 min over 0-180 min. */
+    private static PredictionReplayEngine foodEngine(HovorkaGlucosePredictionService predictor, HovorkaParameters base,
+                                                     RapidInsulinIobParameters rapidIob, List<Reading> cgm,
+                                                     List<Event> events) {
+        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        cfg.horizonMin = FOOD_HORIZON_MIN;
+        cfg.sampleHorizons = FOOD_SAMPLE_HORIZONS;
+        return new PredictionReplayEngine(predictor, base, rapidIob, null, USER, cgm, events, cfg);
+    }
+
+    private static List<AnchorSample> finite(List<AnchorSample> samples) {
+        return samples.stream().filter(x -> Double.isFinite(x.actual())).toList();
     }
 
     private static long[] epochs(List<Event> events, Predicate<Event> which) {
