@@ -183,7 +183,8 @@ public final class FoodResponseLearner {
                     FoodStatus.NOT_BETTER, heldOut);
         }
         FoodFactor factor = norm.apply(f.raw());
-        boolean better = maePersonal <= (1.0 - MIN_GAIN) * maeCatalog;
+        // A catalog already at 0 error leaves nothing to beat: 0 <= 0.9 x 0 must not apply the factor.
+        boolean better = maeCatalog > 0 && maePersonal <= (1.0 - MIN_GAIN) * maeCatalog;
         boolean pinned = f.raw().pinned() || factor.pinned();   // a fit that wanted past a bound is not trusted
         FoodStatus status = better && !pinned ? FoodStatus.APPLIED : FoodStatus.NOT_BETTER;
         return new FoodFit(food, factor, meals.size(), maeCatalog, maePersonal, status, heldOut);

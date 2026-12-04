@@ -28,8 +28,8 @@ public final class FoodFactorNormalizer {
 
     /**
      * @param fitted        the fitted (not yet rescaled) factor of every food with enough clean meals
-     * @param carbs90ByFood grams of carbs per food key eaten over the last 90 days; missing, negative or NaN
-     *                      counts as 0
+     * @param carbs90ByFood grams of carbs per food key eaten over the last 90 days; missing, negative or
+     *                      non-finite (NaN, infinity) counts as 0
      * @param totalCarbs90  all grams of carbs over the last 90 days; {@link Normalization#NONE} when not > 0.
      *                      When the fitted foods' grams exceed it (inconsistent inputs) they are taken as all
      *                      the carbs, so the weights never sum past 1.
@@ -59,6 +59,6 @@ public final class FoodFactorNormalizer {
 
     private static double grams(Map<String, Double> carbs90ByFood, String food) {
         Double g = carbs90ByFood.get(food);
-        return g != null && g > 0 ? g : 0.0;
+        return g != null && Double.isFinite(g) && g > 0 ? g : 0.0;
     }
 }

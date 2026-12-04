@@ -182,6 +182,23 @@ class FoodResponseLearnerTest {
     }
 
     @Test
+    void bothMaesZeroIsNotApplied() {   // C11: a perfect catalog leaves nothing to beat
+        FoodResponseLearner.MealReplay perfect = (meal, factors) -> perfectSamples();
+        var fit = new FoodResponseLearner(perfect)
+                .learn(input(Map.of("7", meals(3, BASE_7)), CARBS_90, TOTAL_CARBS_90)).get("7");
+        assertThat(fit.maeCatalog()).isZero();
+        assertThat(fit.maePersonal()).isZero();
+        assertThat(fit.status()).isEqualTo(FoodStatus.NOT_BETTER);
+    }
+
+    /** 36 samples, 5..180 min, each predicted exactly. */
+    private static List<AnchorSample> perfectSamples() {
+        List<AnchorSample> out = new ArrayList<>();
+        for (int h = 5; h <= 180; h += 5) out.add(new AnchorSample(h, 7.0, 7.0, 7.0, Regime.MEAL, 12));
+        return out;
+    }
+
+    @Test
     void warmStartedLeaveOneOutRefitsRecoverTheColdStartFactors() {   // R24: same optimum within tolerance
         List<Long> meals7 = meals(6, BASE_7);
         var learner = new FoodResponseLearner(new SyntheticReplay().food("7", TRUTH, meals7));

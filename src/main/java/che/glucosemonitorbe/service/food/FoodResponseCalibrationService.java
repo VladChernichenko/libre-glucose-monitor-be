@@ -120,7 +120,7 @@ public class FoodResponseCalibrationService {
                 if (calibrateUser(user.getId()) != null) fitted++;
             } catch (Exception e) {
                 failed++;
-                log.warn("Food-response calibration failed for user {}: {}", user.getId(), e.getMessage());
+                log.warn("Food-response calibration failed for user {}", user.getId(), e);
             }
         }
         log.info("Food-response batch (real users): total={}, fitted={}, failed={}", users.size(), fitted, failed);

@@ -57,6 +57,14 @@ class FoodFactorNormalizerTest {
     }
 
     @Test
+    void nonFiniteGramsWeighNothing() {   // C11: +infinity or NaN grams count as 0, never poison the means
+        var fitted = Map.of("7", new FoodFactor(2.0, 1.5), "8", new FoodFactor(0.5, 0.8));
+        var n = FoodFactorNormalizer.of(fitted, Map.of("7", Double.POSITIVE_INFINITY, "8", Double.NaN), 100);
+        assertThat(n.strengthDivisor()).isCloseTo(1.0, within(1e-12));
+        assertThat(n.speedDivisor()).isCloseTo(1.0, within(1e-12));
+    }
+
+    @Test
     void fittedCarbsAboveTheTotalCountAsAllTheCarbs() {   // inconsistent inputs: 150 g of 7 in a 100 g total
         var n = FoodFactorNormalizer.of(Map.of("7", new FoodFactor(2.0, 1.5)), Map.of("7", 150.0), 100);
         assertThat(n.strengthDivisor()).isCloseTo(1.5, within(1e-12));
