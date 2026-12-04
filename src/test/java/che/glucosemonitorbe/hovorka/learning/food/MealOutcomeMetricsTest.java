@@ -56,6 +56,17 @@ class MealOutcomeMetricsTest {
     }
 
     @Test
+    void noCountedStepInTheFirstTwoHoursMeansNoPeak() {   // C13: CGM only from +125 min, never a fake 0 peak
+        List<Reading> r = new ArrayList<>();
+        for (int m = 125; m <= 240; m += 5) r.add(new Reading(T + m * 60_000L, 6.0));
+        var o = MealOutcomeMetrics.of(T, r);
+        assertThat(o.countedMinutes()).isPositive();
+        assertThat(o.peak0to120()).isNaN();
+        assertThat(o.hasPeak()).isFalse();
+        assertThat(MealOutcomeMetrics.of(T, series(m -> 6.0)).hasPeak()).isTrue();
+    }
+
+    @Test
     void noReadingsMeansNothingCounted() {
         var o = MealOutcomeMetrics.of(T, List.of());
         assertThat(o.coverage()).isZero();

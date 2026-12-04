@@ -126,7 +126,8 @@ public class MealOutcomeRecorder {
                            LocalDateTime nowWall) {
         long mealMs = PredictionReplayEngine.toEpochMs(meal.getTimestamp(), zone);
         MealOutcomeMetrics.Outcome o = MealOutcomeMetrics.of(mealMs, cgm);
-        if (o.countedMinutes() == 0) return false;   // no usable CGM: retried while the meal is in the window
+        // No usable CGM, or none in the first 2 h (no real peak): retried while the meal is in the window.
+        if (o.countedMinutes() == 0 || !o.hasPeak()) return false;
 
         Optional<FoodShare> main = FoodShares.main(foodResponseService.sharesOf(meal), MAIN_FOOD_SHARE);
         Long foodId = main.map(FoodShare::foodKey).map(MealOutcomeRecorder::parseLong).orElse(null);
@@ -172,7 +173,8 @@ public class MealOutcomeRecorder {
                 suggested = pause.path("pauseMinutes").isNumber() ? pause.path("pauseMinutes").asInt() : null;
                 personal = !pause.path("personalFoodId").isMissingNode() && !pause.path("personalFoodId").isNull();
                 Integer observed = minutesBetween(payload.path("tookAt"), payload.path("eatenAt"));
-                if (observed != null) return new Waits(suggested, personal, observed);
+                // Eaten before the insulin was taken: not a wait, stored as unknown.
+                if (observed != null) return new Waits(suggested, personal, observed < 0 ? null : observed);
             }
         }
         // Manual meal, or a chat meal whose payload lacks both times: the latest rapid bolus before it.

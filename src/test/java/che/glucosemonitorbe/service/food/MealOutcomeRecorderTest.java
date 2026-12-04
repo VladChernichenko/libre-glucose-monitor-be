@@ -251,6 +251,41 @@ class MealOutcomeRecorderTest {
     }
 
     @Test
+    void aMealWithoutCgmInItsFirstTwoHoursIsNotRecorded() {   // C13: no peak, so retried, never a fake 0
+        Note meal = meal(MEAL_AT, 40);
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any())).thenReturn(List.of(meal));
+        when(cgm.findByUserIdAndDateTimestampGreaterThanOrderByDateTimestampAsc(eq(USER), anyLong()))
+                .thenReturn(flatSix(MEAL_AT.plusMinutes(125)).stream()
+                        .filter(r -> r.getDateTimestamp() <= MEAL_AT.plusMinutes(240).toInstant(ZoneOffset.UTC).toEpochMilli())
+                        .toList());
+
+        assertThat(recorder.recordDue(USER, NOW)).isZero();
+        verify(outcomes, never()).save(any());
+    }
+
+    @Test
+    void aNegativeObservedWaitIsStoredAsUnknown() {   // C13: eaten 8 min before the insulin was taken
+        Note meal = meal(MEAL_AT, 40);
+        UUID msgId = UUID.randomUUID();
+        meal.setChatMessageId(msgId);
+        ChatMessage msg = new ChatMessage();
+        ObjectNode payload = mapper.createObjectNode();
+        payload.putObject("plan").putObject("pause").put("pauseMinutes", 10);
+        payload.put("tookAt", "2026-12-03T18:20:00").put("eatenAt", "2026-12-03T18:12:00");
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any())).thenReturn(List.of(meal));
+        when(chat.findById(msgId)).thenReturn(Optional.of(msg));
+        when(chatHistory.readPayload(msg)).thenReturn(payload);
+        when(shares.sharesOf(meal)).thenReturn(List.of());
+
+        assertThat(recorder.recordDue(USER, NOW)).isEqualTo(1);
+
+        MealFoodOutcome row = savedRow();
+        assertThat(row.getSuggestedWaitMin()).isEqualTo(10);
+        assertThat(row.getObservedWaitMin()).isNull();
+        assertThat(row.getWaitFollowed()).isNull();
+    }
+
+    @Test
     void aConcurrentDuplicateIsSkippedAndTheOthersContinue() {
         Note a = meal(MEAL_AT, 40);
         Note b = meal(MEAL_AT.minusHours(1), 40);

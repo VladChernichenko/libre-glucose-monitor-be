@@ -21,11 +21,16 @@ public final class MealOutcomeMetrics {
 
     private MealOutcomeMetrics() {}
 
-    /** peak0to120 is 0 when no step in 0–120 min counted. coverage = counted steps / 240. */
+    /** peak0to120 is NaN when no step in 0–120 min counted (never a fake 0). coverage = counted steps / 240. */
     public record Outcome(double peak0to120, int minutesTight, int minutesInRange, int minutesUnder, double coverage) {
         /** Number of counted 1-minute steps. */
         public int countedMinutes() {
             return (int) Math.round(coverage * WINDOW_MIN);
+        }
+
+        /** True when at least one step in 0–120 min counted, so {@link #peak0to120()} is a real value. */
+        public boolean hasPeak() {
+            return !Double.isNaN(peak0to120);
         }
     }
 
@@ -50,6 +55,6 @@ public final class MealOutcomeMetrics {
             if (v >= TIGHT_LOW && v <= TIGHT_HIGH) tight++;
             if (v >= TIGHT_LOW && v <= RANGE_HIGH) inRange++;
         }
-        return new Outcome(Double.isInfinite(peak) ? 0.0 : peak, tight, inRange, under, counted / (double) WINDOW_MIN);
+        return new Outcome(Double.isInfinite(peak) ? Double.NaN : peak, tight, inRange, under, counted / (double) WINDOW_MIN);
     }
 }
