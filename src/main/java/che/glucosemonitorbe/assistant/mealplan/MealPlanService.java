@@ -196,14 +196,15 @@ public class MealPlanService {
     }
 
     /**
-     * The landing the dose is re-aimed at. With switch C on and a per-food breakdown it comes from a
-     * forecast without personal food factors, so a food's learned strength never moves the dose; the
-     * floor and low checks still use the personal curve. Otherwise the pause curve's, as before.
+     * The landing the dose is re-aimed at. With switch C on it always comes from a forecast without
+     * personal food factors, whether or not this meal has a breakdown: the pause curve also applies
+     * factors to stored meals of the last hours, so a food's learned strength (this meal's or an earlier
+     * one's) never moves the dose; the floor and low checks still use the personal curve. With C off,
+     * the pause curve's, as before.
      */
     private Double reAimLanding(UUID userId, LocalDateTime now, double glucose, double dose, MealMacros macros,
                                 PauseChoice pause) {
-        if (pause == null || !toggles.isPersonalFoodResponseEnabled()
-                || macros.foods() == null || macros.foods().isEmpty()) {
+        if (pause == null || !toggles.isPersonalFoodResponseEnabled()) {
             return landing(pause);
         }
         double g = PreBolusPauseOptimizer.landing(optimizer.forecastDose(userId, now, glucose, dose, macros,

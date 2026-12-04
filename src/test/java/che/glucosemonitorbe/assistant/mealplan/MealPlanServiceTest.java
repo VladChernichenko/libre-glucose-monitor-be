@@ -488,24 +488,31 @@ class MealPlanServiceTest {
                 anyBoolean());
     }
 
+    /**
+     * No breakdown for this meal, but buckwheat (APPLIED) eaten 2 h ago: the pause curve carries that past
+     * meal's factor and lands higher. The re-aim still reads the food-free forecast, so the dose is the one
+     * with no factors at all.
+     */
     @Test
-    void switchOnWithoutFoodsReAimsFromThePauseCurve() {
+    void switchOnWithoutABreakdownStillReAimsFromTheFoodFreeForecast() {
         dose(2.0);
         carbsOnBoard(30.0);
+        double noFactors = planWithSwitchOff().doseUnits();
+        reset(optimizer);
         toggles.setPersonalFoodResponseEnabled(true);
-        personalCurveLandsHigher();
+        personalCurveLandsHigher();   // the +2 is the earlier buckwheat meal's factor in the pause curve
 
-        // no foods: the pause curve (+2 higher here) is the landing, as today
-        assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(5.0); // capped by COB: 2 U + 30 g at 10 g/U
-        verify(optimizer, never()).forecastDose(any(), any(), anyDouble(), anyDouble(), any(), anyInt(),
-                anyBoolean());
+        assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(noFactors).isEqualTo(4.5);
+        verify(optimizer, atLeastOnce()).forecastDose(eq(USER), eq(NOW), eq(8.0), anyDouble(), any(),
+                anyInt(), eq(false));
+
         reset(optimizer);
         personalCurveLandsHigher();
         NutritionSnapshot emptyFoods = NutritionSnapshot.builder()
                 .totalCarbs(40.0).fat(10.0).protein(20.0).fiber(5.0).estimatedGi(60.0).confidence(0.9)
                 .patternName("Fast Spike").foodMassBreakdown(List.of()).build();
-        service.plan(USER, emptyFoods, NOW);
-        verify(optimizer, never()).forecastDose(any(), any(), anyDouble(), anyDouble(), any(), anyInt(),
-                anyBoolean());
+        assertThat(service.plan(USER, emptyFoods, NOW).doseUnits()).isEqualTo(noFactors);
+        verify(optimizer, atLeastOnce()).forecastDose(eq(USER), eq(NOW), eq(8.0), anyDouble(), any(),
+                anyInt(), eq(false));
     }
 }
