@@ -117,9 +117,14 @@ public final class AbsorptionSpeedGate {
                 && (r.meal120Off() - r.meal120On()) / r.meal120Off() >= REQUIRED_GAIN;
     }
 
+    /** False when any compared value is NaN: a missing score never passes the gate. */
     static boolean notWorse(GateRow r) {
-        if (r.meal60On() > r.meal60Off() + EPS || r.meal120On() > r.meal120Off() + EPS) return false;
-        for (int k = 0; k < 4; k++) if (r.allOn()[k] > r.allOff()[k] + EPS) return false;
+        if (!noWorse(r.meal60Off(), r.meal60On()) || !noWorse(r.meal120Off(), r.meal120On())) return false;
+        for (int k = 0; k < 4; k++) if (!noWorse(r.allOff()[k], r.allOn()[k])) return false;
         return true;
+    }
+
+    private static boolean noWorse(double off, double on) {
+        return !Double.isNaN(off) && !Double.isNaN(on) && on <= off + EPS;
     }
 }
