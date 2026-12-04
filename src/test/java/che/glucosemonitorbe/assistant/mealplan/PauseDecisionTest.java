@@ -39,6 +39,16 @@ class PauseDecisionTest {
     }
 
     @Test
+    void decisionSaysWhichCriterionKeptTheWait() {
+        var tight = List.of(candidate(0, m -> m >= 60 && m < 120 ? 8.1 : 6.0), candidate(10, m -> m >= 60 && m < 90 ? 7.9 : 6.0));
+        assertThat(PauseDecision.decision(tight, NOW, 6.0, true)).isEqualTo(new PauseDecision.Decision(10, true));
+
+        var peak = List.of(candidate(0, m -> m >= 60 && m < 90 ? 9.0 : 6.0), candidate(10, m -> m >= 60 && m < 90 ? 8.0 : 6.0));
+        assertThat(PauseDecision.decision(peak, NOW, 6.0, true)).isEqualTo(new PauseDecision.Decision(10, false));
+        assertThat(PauseDecision.decision(peak, NOW, 6.0, false)).isEqualTo(new PauseDecision.Decision(10, false));
+    }
+
+    @Test
     void smallGainBothWaysPrefersShorter() {
         var cs = List.of(candidate(0, m -> m >= 60 && m < 70 ? 8.2 : 6.0), candidate(10, m -> m >= 60 && m < 65 ? 8.0 : 6.0));
         assertThat(PauseDecision.decide(cs, NOW, 6.0, true)).isEqualTo(0);

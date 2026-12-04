@@ -78,6 +78,11 @@ public class PreBolusPauseOptimizer {
     static final Duration UNLABELED_BOLUS_WINDOW = Duration.ofMinutes(60);
     /** A bolus the user labelled a correction is plain IOB, never a pre-bolus. */
     static final String CORRECTION_LABEL = "correction";
+    /** Why a wait was kept: its meal peak (switch A off: always), or minutes in the tight range (switch A). */
+    private static final String PEAK_WAIT = "it lowers the meal peak";
+    private static final String TIGHT_RANGE_WAIT = String.format(Locale.ROOT,
+            "it keeps glucose in the tight range (%.1f-%.1f mmol/L) longer",
+            TightRangeWaitScore.HYPO, TightRangeWaitScore.TIGHT_HIGH);
 
     private final GlucoseCalculationsService calculations;
     private final PreBolusResolver preBolusResolver;
@@ -136,8 +141,9 @@ public class PreBolusPauseOptimizer {
         boolean anyShort = false;
         List<PauseDecision.Candidate> candidates = new ArrayList<>();
         boolean tightRange = toggles.isTightRangeWaitScoringEnabled();
-        Optional<FoodResponseService.AppliedFood> personal = tightRange && toggles.isPersonalFoodResponseEnabled()
-                ? foods.mainAppliedFood(userId, meal.foods()) : Optional.empty();
+        // Without a dose only pause 0 is scored, so a personal curve never shapes the choice (C8).
+        Optional<FoodResponseService.AppliedFood> personal = dose != null && tightRange
+                && toggles.isPersonalFoodResponseEnabled() ? foods.mainAppliedFood(userId, meal.foods()) : Optional.empty();
         int maxPause = personal.isPresent() ? PERSONAL_MAX_PAUSE_MINUTES : MAX_PAUSE_MINUTES;
         for (int pause : personal.isPresent() ? PERSONAL_CANDIDATES : CANDIDATES) {
             if (dose == null && pause > 0) break;
@@ -152,8 +158,8 @@ public class PreBolusPauseOptimizer {
             }
             candidates.add(new PauseDecision.Candidate(pause, curve, f.reachesMealPlus240()));
         }
-        Integer bestPause = PauseDecision.decide(candidates, now, currentGlucose,
-                tightRange);
+        PauseDecision.Decision decision = PauseDecision.decision(candidates, now, currentGlucose, tightRange);
+        Integer bestPause = decision.pause();
         List<PredictionPointDTO> bestCurve = bestPause == null ? null : candidates.stream()
                 .filter(cd -> cd.pause() == bestPause).findFirst().orElseThrow().curve();
 
@@ -179,9 +185,10 @@ public class PreBolusPauseOptimizer {
                 ? "No dose, so no pause."
                 : String.format(Locale.ROOT, (bestPause == 0
                                 ? "Eat now"
-                                : "Wait %1$d min before eating: it lowers the meal peak")
+                                : "Wait %1$d min before eating: %3$s")
                                 + ".%2$s",
-                        bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)));
+                        bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)),
+                        decision.tightRangeDecided() ? TIGHT_RANGE_WAIT : PEAK_WAIT);
         return personalised(new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason),
                 personal);
     }

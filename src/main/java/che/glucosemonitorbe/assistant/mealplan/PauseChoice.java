@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
 import che.glucosemonitorbe.dto.PredictionPointDTO;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 
@@ -18,10 +19,12 @@ import java.util.List;
  *                     and only the calculator's top-up (if any) now, so it is not comparable with a
  *                     forecast for another dose
  * @param personalFoodId the main food whose applied personal curve shaped this choice (the 20-minute
- *                     candidate was allowed and the reason names it); null otherwise
+ *                     candidate was allowed and the reason names it); null otherwise, and then left out
+ *                     of the JSON so the card payload with the switches off is unchanged
  */
 public record PauseChoice(Integer pauseMinutes, List<PredictionPointDTO> curve, Double peak, Double min,
-                          String reason, boolean inFlight, Long personalFoodId) {
+                          String reason, boolean inFlight,
+                          @JsonInclude(JsonInclude.Include.NON_NULL) Long personalFoodId) {
 
     /** A choice without a personal food curve. */
     public PauseChoice(Integer pauseMinutes, List<PredictionPointDTO> curve, Double peak, Double min,

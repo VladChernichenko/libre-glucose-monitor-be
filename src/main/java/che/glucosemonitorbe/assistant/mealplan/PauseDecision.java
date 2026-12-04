@@ -36,8 +36,22 @@ final class PauseDecision {
     /** One forecast per pause, ascending; {@code reaches}: the uncropped path covered meal + 240 min. */
     record Candidate(int pause, List<PredictionPointDTO> curve, boolean reaches) {}
 
+    /**
+     * The chosen pause (null when no candidate is valid) and what kept it over the shorter waits:
+     * {@code tightRangeDecided} is true only in tight-range mode, when a shorter valid wait came within
+     * {@link PreBolusPauseOptimizer#SIGNIFICANT_PEAK_GAIN} of the best meal peak and lost on minutes in the
+     * tight range; otherwise the meal peak decided (always so with the switch off).
+     */
+    record Decision(Integer pause, boolean tightRangeDecided) {}
+
     /** The chosen pause, or null when no candidate is valid. */
     static Integer decide(List<Candidate> candidates, LocalDateTime now, double currentGlucose, boolean tightRange) {
+        return decision(candidates, now, currentGlucose, tightRange).pause();
+    }
+
+    /** As {@link #decide}, with the criterion that kept the chosen wait over the shorter ones. */
+    static Decision decision(List<Candidate> candidates, LocalDateTime now, double currentGlucose,
+                             boolean tightRange) {
         Integer bestPause = null;
         List<PredictionPointDTO> bestCurve = null;
         double bestCost = Double.MAX_VALUE;
@@ -71,21 +85,25 @@ final class PauseDecision {
                 }
             }
         }
-        if (bestPause == null) return null;
+        if (bestPause == null) return new Decision(null, false);
         // Convenience: the shortest pause whose meal peak is within SIGNIFICANT_PEAK_GAIN of the best one's
         // (and, in tight-range mode, that loses less than SIGNIFICANT_TIGHT_GAIN_MIN tight minutes).
         LocalDateTime bestMeal = now.plusMinutes(bestPause);
         double peakOfBest = PreBolusPauseOptimizer.postMealPeak(bestCurve, bestMeal);
+        boolean tightRangeDecided = false;   // a shorter wait was passed over on tight-range minutes alone
         for (int i = 0; i < validPauses.size() && validPauses.get(i) < bestPause; i++) {
             LocalDateTime shortMeal = now.plusMinutes(validPauses.get(i));
             double peak = PreBolusPauseOptimizer.postMealPeak(validCurves.get(i), shortMeal);
             if (Double.isNaN(peak) || peak - peakOfBest >= PreBolusPauseOptimizer.SIGNIFICANT_PEAK_GAIN) continue;
             if (tightRange && TightRangeWaitScore.minutesInTightRange(bestCurve, bestMeal)
                     - TightRangeWaitScore.minutesInTightRange(validCurves.get(i), shortMeal)
-                    >= SIGNIFICANT_TIGHT_GAIN_MIN) continue;
-            return validPauses.get(i);
+                    >= SIGNIFICANT_TIGHT_GAIN_MIN) {
+                tightRangeDecided = true;
+                continue;
+            }
+            return new Decision(validPauses.get(i), tightRangeDecided);
         }
-        return bestPause;
+        return new Decision(bestPause, tightRangeDecided);
     }
 
     // -- cost (moved from GlucosePredictService) ----------------------------------------------
