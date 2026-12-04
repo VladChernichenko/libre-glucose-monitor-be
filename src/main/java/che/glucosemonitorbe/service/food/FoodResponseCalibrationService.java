@@ -219,7 +219,11 @@ public class FoodResponseCalibrationService {
 
     private Map<String, FoodFit> learn(Window w, Map<String, List<Long>> clean) {
         // Neutral when the twin is not applied: a rejected twin's scales are not what live forecasts use.
-        TwinScales scales = digitalTwinService.activeScales(w.userId()).orElse(TwinScales.neutral());
+        TwinScales active = digitalTwinService.activeScales(w.userId()).orElse(TwinScales.neutral());
+        // Live applies the person-wide speed only with switch B and Gamma on; a stored one is stale otherwise.
+        boolean speed = toggles.isTwinAbsorptionSpeedEnabled() && toggles.isGammaAbsorptionEnabled();
+        TwinScales scales = speed ? active
+                : new TwinScales(active.isfScale(), active.agScale(), 1.0, active.egpScale());
         Map<String, Double> carbs90ByFood = new HashMap<>();
         double totalCarbs90 = 0;
         long from = w.nowMs() - NORMALIZATION_DAYS * DAY_MS;

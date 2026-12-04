@@ -252,6 +252,20 @@ class FoodResponseCalibrationServiceTest {
     }
 
     @Test
+    void storedPersonWideSpeedIsReplayedOnlyWithSwitchB() {   // live applies tMaxGScale only with B and Gamma on
+        switchesOn();
+        cleanMeals("7", TRUTH_7, 3, 120);
+        when(twins.activeScales(USER)).thenReturn(Optional.of(new TwinScales(1.2, 0.9, 1.4, 1.1)));
+
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(false);
+        service.calibrateUser(USER);
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(true);
+        service.calibrateUser(USER);
+
+        assertThat(scalesGiven).containsExactly(new TwinScales(1.2, 0.9, 1.0, 1.1), new TwinScales(1.2, 0.9, 1.4, 1.1));
+    }
+
+    @Test
     void holdsLastNightsAppliedFactorsFixed() {
         switchesOn();
         FoodFactor lastNight = new FoodFactor(1.2, 0.9);
