@@ -285,9 +285,41 @@ public final class T1dUomDataset {
         List<String[]> out = new ArrayList<>();
         for (int i = 1; i < lines.size(); i++) {
             String l = lines.get(i);
-            if (!l.isBlank()) out.add(l.split(",", -1));
+            if (!l.isBlank()) out.add(splitCsvLine(l));
         }
         return out;
+    }
+
+    /**
+     * One CSV line as fields (RFC 4180): a field in double quotes may hold commas, {@code ""} inside it is one
+     * quote; empty fields are kept. A line without quotes splits exactly as {@code split(",", -1)}.
+     */
+    static String[] splitCsvLine(String line) {
+        List<String> out = new ArrayList<>();
+        StringBuilder field = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quoted) {
+                if (c != '"') {
+                    field.append(c);
+                } else if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    field.append('"');
+                    i++;
+                } else {
+                    quoted = false;
+                }
+            } else if (c == '"') {
+                quoted = true;
+            } else if (c == ',') {
+                out.add(field.toString());
+                field.setLength(0);
+            } else {
+                field.append(c);
+            }
+        }
+        out.add(field.toString());
+        return out.toArray(String[]::new);
     }
 
     private static long ts(String s) {
