@@ -3,6 +3,7 @@ package che.glucosemonitorbe.uom;
 import che.glucosemonitorbe.domain.FoodFactor;
 import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.DallaManGutModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
@@ -120,11 +121,12 @@ class T1dUomTwinComparisonTest {
     private static SubjectArms subject(T1dUomDataset.Subject s, HovorkaGlucosePredictionService dallaMan,
                                        HovorkaGlucosePredictionService gamma, RapidInsulinIobParameters rapidIob) {
         HovorkaParameters base = T1dUomCalibrationValidationTest.personalParams(s.profile());
+        UserSettingsDTO settings = T1dUomCalibrationValidationTest.personalSettings(s.profile());
         int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
         List<Reading> trainCgm = s.cgm().subList(0, boundary);
         List<Reading> valCgm = s.cgm().subList(boundary, s.cgm().size());
-        Engines dm = Engines.of(dallaMan, base, rapidIob, trainCgm, valCgm, s.events(), Map.of());
-        Engines g = Engines.of(gamma, base, rapidIob, trainCgm, valCgm, s.events(), Map.of());
+        Engines dm = Engines.of(dallaMan, base, settings, rapidIob, trainCgm, valCgm, s.events(), Map.of());
+        Engines g = Engines.of(gamma, base, settings, rapidIob, trainCgm, valCgm, s.events(), Map.of());
 
         // T0 / T1: today's twin, calibrated on Dalla Man replays; scored on Dalla Man, then on Gamma (live).
         DigitalTwinCalibrator.Result today = calibrate(dm, false);
@@ -134,10 +136,10 @@ class T1dUomTwinComparisonTest {
         Arm n1 = Arm.score(calibrate(g, false), g.val());
         Arm n2 = Arm.score(calibrate(g, true), g.val());
         // N3: food factors learned on TRAIN on the food-free N1 twin, then the twin calibrated again with them.
-        Food food = learnFood(s.events(), trainCgm, gamma, base, rapidIob, n1.used());
+        Food food = learnFood(s.events(), trainCgm, gamma, base, settings, rapidIob, n1.used());
         Arm n3 = n1;   // no APPLIED factor: N3's engines and fit are N1's exactly
         if (!food.applied().isEmpty()) {
-            Engines f = Engines.of(gamma, base, rapidIob, trainCgm, valCgm, s.events(), food.applied());
+            Engines f = Engines.of(gamma, base, settings, rapidIob, trainCgm, valCgm, s.events(), food.applied());
             n3 = Arm.score(calibrate(f, false), f.val());
         }
         return new SubjectArms(s.id(), s.cgm().size(), t0, t1, n1, n2, n3, food);
@@ -146,14 +148,14 @@ class T1dUomTwinComparisonTest {
     /** The twin harness's train/val engine pair on one predictor, with these food factors on both. */
     private record Engines(PredictionReplayEngine train, PredictionReplayEngine val) {
         static Engines of(HovorkaGlucosePredictionService predictor, HovorkaParameters base,
-                          RapidInsulinIobParameters rapidIob, List<Reading> trainCgm, List<Reading> valCgm,
-                          List<Event> events, Map<String, FoodFactor> foodFactors) {
+                          UserSettingsDTO settings, RapidInsulinIobParameters rapidIob,
+                          List<Reading> trainCgm, List<Reading> valCgm, List<Event> events, Map<String, FoodFactor> foodFactors) {
             PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
             cfg.maxAnchors = MAX_ANCHORS;
             cfg.foodFactors = foodFactors;
             return new Engines(
-                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, trainCgm, events, cfg),
-                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, valCgm, events, cfg));
+                    new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, trainCgm, events, cfg),
+                    new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, valCgm, events, cfg));
         }
     }
 
@@ -170,7 +172,8 @@ class T1dUomTwinComparisonTest {
      * by tag counts (catalog match or not); the APPLIED ones are returned.
      */
     private static Food learnFood(List<Event> events, List<Reading> trainCgm, HovorkaGlucosePredictionService gamma,
-                                  HovorkaParameters base, RapidInsulinIobParameters rapidIob, TwinScales twin) {
+                                  HovorkaParameters base, UserSettingsDTO settings,
+                                  RapidInsulinIobParameters rapidIob, TwinScales twin) {
         long from = trainCgm.get(0).epochMs();
         long to = trainCgm.get(trainCgm.size() - 1).epochMs();
         Map<String, Double> carbsByDish = new HashMap<>();
@@ -190,7 +193,7 @@ class T1dUomTwinComparisonTest {
         PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
         cfg.horizonMin = FOOD_HORIZON_MIN;
         cfg.sampleHorizons = FOOD_SAMPLE_HORIZONS;
-        PredictionReplayEngine engine = new PredictionReplayEngine(gamma, base, rapidIob, null, USER,
+        PredictionReplayEngine engine = new PredictionReplayEngine(gamma, base, rapidIob, settings, USER,
                 trainCgm, events, cfg);
         FoodResponseLearner.MealReplay replay = (meal, factors) -> engine.replayAt(meal, twin, factors).stream()
                 .filter(x -> Double.isFinite(x.actual())).toList();

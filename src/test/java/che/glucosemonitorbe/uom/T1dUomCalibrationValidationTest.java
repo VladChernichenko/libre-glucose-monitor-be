@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.uom;
 
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.HovorkaParameters;
 import che.glucosemonitorbe.hovorka.learning.AnchorSample;
@@ -102,9 +103,10 @@ class T1dUomCalibrationValidationTest {
             }
             HovorkaParameters base = personalParams(s.profile());
             int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
-            PredictionReplayEngine train = new PredictionReplayEngine(predictor, base, rapidIob, null, USER,
+            UserSettingsDTO settings = personalSettings(s.profile());
+            PredictionReplayEngine train = new PredictionReplayEngine(predictor, base, rapidIob, settings, USER,
                     s.cgm().subList(0, boundary), s.events(), cfg);
-            PredictionReplayEngine val = new PredictionReplayEngine(predictor, base, rapidIob, null, USER,
+            PredictionReplayEngine val = new PredictionReplayEngine(predictor, base, rapidIob, settings, USER,
                     s.cgm().subList(boundary, s.cgm().size()), s.events(), cfg);
 
             DigitalTwinCalibrator.Result r = new DigitalTwinCalibrator().calibrate(train, val);
@@ -127,6 +129,24 @@ class T1dUomCalibrationValidationTest {
         double egp0 = HovorkaParameters.EGP0_PER_KG * w;
         return new HovorkaParameters(vG, f01, f01, egp0,
                 HovorkaParameters.K12_POP, HovorkaParameters.K21_POP, 45.0 / 1.68, 1.0, p.isfMmolPerU(), w);
+    }
+
+    /**
+     * The settings every UOM replay runs with, as production's twin replays the user's own settings: the
+     * subject's carb ratio (estimated from the logs) in every meal window, at the model ISF of
+     * {@link #personalParams}. The forecast sizes each meal by its window's ratio ({@code mealWindowFactor});
+     * with no settings every meal entered at the neutral magnitude, so the twin's meal scale had to stand in
+     * for the carb ratio and pinned at its 0.5 floor (on Gamma for 6 of 15 subjects). A ratio outside
+     * 3-30 g/U keeps the neutral magnitude, as in production.
+     */
+    static UserSettingsDTO personalSettings(T1dUomDataset.Profile p) {
+        UserSettingsDTO s = new UserSettingsDTO();
+        s.setIsf(p.isfMmolPerU());
+        s.setGramsPerUnitBreakfast(p.carbRatioGPerU());
+        s.setGramsPerUnitLunch(p.carbRatioGPerU());
+        s.setGramsPerUnitDinner(p.carbRatioGPerU());
+        s.setGramsPerUnitNight(p.carbRatioGPerU());
+        return s;
     }
 
     private static String render(List<Row> rows) {
@@ -201,9 +221,10 @@ class T1dUomCalibrationValidationTest {
             if (s.cgm().size() < MIN_CGM) continue;
             HovorkaParameters base = personalParams(s.profile());
             int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
+            UserSettingsDTO settings = personalSettings(s.profile());
             subs.add(new AbsorptionSpeedGate.SubjectReplay(s.id(),
-                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(0, boundary), s.events(), cfg),
-                    new PredictionReplayEngine(predictor, base, rapidIob, null, USER, s.cgm().subList(boundary, s.cgm().size()), s.events(), cfg)));
+                    new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, s.cgm().subList(0, boundary), s.events(), cfg),
+                    new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, s.cgm().subList(boundary, s.cgm().size()), s.events(), cfg)));
         }
         AbsorptionSpeedGate.run("T1D-UOM", subs);
     }

@@ -5,6 +5,7 @@ import che.glucosemonitorbe.domain.FoodFactor;
 import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.DallaManGutModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
@@ -137,6 +138,7 @@ class T1dUomFoodResponseGateTest {
                                                         RapidInsulinIobParameters rapidIob,
                                                         FoodCatalog catalog, boolean speed) {
         HovorkaParameters base = T1dUomCalibrationValidationTest.personalParams(s.profile());
+        UserSettingsDTO settings = T1dUomCalibrationValidationTest.personalSettings(s.profile());
         int boundary = (int) Math.floor(s.cgm().size() * TRAIN_FRACTION);
         List<Reading> trainCgm = s.cgm().subList(0, boundary);
         List<Reading> valCgm = s.cgm().subList(boundary, s.cgm().size());
@@ -144,9 +146,9 @@ class T1dUomFoodResponseGateTest {
         // 1) Twin, as T1dUomCalibrationValidationTest.learnsSettingsAndScoresTwinOutOfSample.
         PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
         cfg.maxAnchors = MAX_ANCHORS;
-        PredictionReplayEngine train = new PredictionReplayEngine(predictor, base, rapidIob, null, USER,
+        PredictionReplayEngine train = new PredictionReplayEngine(predictor, base, rapidIob, settings, USER,
                 trainCgm, s.events(), cfg);
-        PredictionReplayEngine val = new PredictionReplayEngine(predictor, base, rapidIob, null, USER,
+        PredictionReplayEngine val = new PredictionReplayEngine(predictor, base, rapidIob, settings, USER,
                 valCgm, s.events(), cfg);
         DigitalTwinCalibrator.Config twinCfg = new DigitalTwinCalibrator.Config();
         twinCfg.fitAbsorptionSpeed = speed;
@@ -170,7 +172,7 @@ class T1dUomFoodResponseGateTest {
         List<CleanMealFilter.Meal> meals = meals(s.events(), trainStart, trainEnd);
         Map<String, List<Long>> clean = CleanMealFilter.teachingMeals(meals, context(s.events(), trainCgm));
 
-        PredictionReplayEngine foodEngine = foodEngine(predictor, base, rapidIob, trainCgm, s.events());
+        PredictionReplayEngine foodEngine = foodEngine(predictor, base, settings, rapidIob, trainCgm, s.events());
         FoodResponseLearner.MealReplay replay = (meal, factors) -> finite(foodEngine.replayAt(meal, used, factors));
         Map<String, FoodFit> fits = clean.isEmpty() ? Map.of() : new FoodResponseLearner(replay)
                 .learn(new FoodResponseLearner.Input(clean, Map.of(), carbsByDish, totalCarbs));
@@ -194,12 +196,12 @@ class T1dUomFoodResponseGateTest {
             PredictionReplayEngine.Config withCfg = new PredictionReplayEngine.Config();
             withCfg.maxAnchors = MAX_ANCHORS;
             withCfg.foodFactors = applied;
-            with = new PredictionReplayEngine(predictor, base, rapidIob, null, USER, valCgm, s.events(), withCfg)
+            with = new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, valCgm, s.events(), withCfg)
                     .replay(used);
         }
         // 4) Gate line 1 out of selection: clean VAL meals of the APPLIED matched dishes.
         List<FoodGateReport.ValDish> line1 = applied.isEmpty() ? List.of()
-                : valMeals(s.events(), valCgm, applied, foodEngine(predictor, base, rapidIob, valCgm, s.events()), used);
+                : valMeals(s.events(), valCgm, applied, foodEngine(predictor, base, settings, rapidIob, valCgm, s.events()), used);
         int cleanMeals = clean.values().stream().mapToInt(List::size).sum();
         return new FoodGateReport.SubjectResult(s.id(), s.cgm().size(), twin, meals.size(), cleanMeals,
                 dishes, without, with, line1);
@@ -263,12 +265,13 @@ class T1dUomFoodResponseGateTest {
 
     /** The food fit's engine on one CGM window: anchored at a meal, every 5 min over 0-180 min. */
     private static PredictionReplayEngine foodEngine(HovorkaGlucosePredictionService predictor, HovorkaParameters base,
-                                                     RapidInsulinIobParameters rapidIob, List<Reading> cgm,
+                                                     UserSettingsDTO settings, RapidInsulinIobParameters rapidIob,
+                                                     List<Reading> cgm,
                                                      List<Event> events) {
         PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
         cfg.horizonMin = FOOD_HORIZON_MIN;
         cfg.sampleHorizons = FOOD_SAMPLE_HORIZONS;
-        return new PredictionReplayEngine(predictor, base, rapidIob, null, USER, cgm, events, cfg);
+        return new PredictionReplayEngine(predictor, base, rapidIob, settings, USER, cgm, events, cfg);
     }
 
     private static List<AnchorSample> finite(List<AnchorSample> samples) {
