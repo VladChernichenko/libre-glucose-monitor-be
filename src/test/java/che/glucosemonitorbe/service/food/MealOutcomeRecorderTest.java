@@ -108,6 +108,48 @@ class MealOutcomeRecorderTest {
         return c.getValue();
     }
 
+    /**
+     * Food 7's row, APPLIED, last refitted at {@code userWall} on the user's clock (UTC here); the row's
+     * {@code updated_at} is stored on the server clock, as the nightly refit writes it.
+     */
+    private void appliedRowRefitAt(LocalDateTime userWall) {
+        LocalDateTime serverWall = LocalDateTime.ofInstant(userWall.toInstant(ZoneOffset.UTC), ZoneId.systemDefault());
+        when(foodRows.findById(new UserFoodResponse.Key(USER, 7L))).thenReturn(Optional.of(UserFoodResponse.builder()
+                .userId(USER).foodId(7L).status(FoodStatus.APPLIED).updatedAt(serverWall).build()));
+    }
+
+    /** A manual meal of food 7 with a bolus 10 min before it. */
+    private Note food7Meal() {
+        Note meal = meal(MEAL_AT, 40);
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any()))
+                .thenReturn(List.of(bolus(MEAL_AT.minusMinutes(10), 4), meal));
+        when(shares.sharesOf(meal)).thenReturn(List.of(new FoodShare("7", 40)));
+        return meal;
+    }
+
+    @Test
+    void foodStatusIsStoredForAMealEatenAfterTheRowsLastRefit() {
+        food7Meal();
+        appliedRowRefitAt(MEAL_AT.minusMinutes(1));
+
+        recorder.recordDue(USER, NOW);
+
+        assertThat(savedRow().getFoodStatus()).isEqualTo(FoodStatus.APPLIED);
+        assertThat(savedRow().getMainFoodId()).isEqualTo(7L);
+    }
+
+    @Test
+    void foodStatusIsUnknownForAMealEatenBeforeTheRowsLastRefit() {
+        // R26: the row was refitted after this meal, so its status may not be the one the meal was eaten under.
+        food7Meal();
+        appliedRowRefitAt(MEAL_AT.plusMinutes(1));
+
+        recorder.recordDue(USER, NOW);
+
+        assertThat(savedRow().getFoodStatus()).isNull();
+        assertThat(savedRow().getMainFoodId()).isEqualTo(7L);
+    }
+
     @Test
     void recordsChatMealWithSuggestedAndObservedWait() {
         Note meal = meal(MEAL_AT, 40);
@@ -121,8 +163,7 @@ class MealOutcomeRecorderTest {
         when(chat.findById(msgId)).thenReturn(Optional.of(msg));
         when(chatHistory.readPayload(msg)).thenReturn(payload);
         when(shares.sharesOf(meal)).thenReturn(List.of(new FoodShare("7", 40)));
-        when(foodRows.findById(new UserFoodResponse.Key(USER, 7L))).thenReturn(Optional.of(
-                UserFoodResponse.builder().userId(USER).foodId(7L).status(FoodStatus.APPLIED).build()));
+        appliedRowRefitAt(MEAL_AT.minusHours(14));
 
         assertThat(recorder.recordDue(USER, NOW)).isEqualTo(1);
 

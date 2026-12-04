@@ -42,8 +42,9 @@ import java.util.UUID;
 /**
  * Switch C, nightly: stores what really happened in the 4 h after each meal (peak, minutes tight / in
  * range / under, CGM coverage) with the wait that was suggested and the wait that was observed, so the
- * owner can compare a food before and after it became APPLIED on followed waits. Reporting only: nothing
- * reads these rows back into the model. Each row is one save; a meal with no usable CGM is retried later.
+ * owner can compare a food before and after it became APPLIED on followed waits. Runs before tonight's food
+ * refit, and stores the food's status only for a meal eaten after the row's last refit (R26). Reporting only:
+ * nothing reads these rows back into the model. Each row is one save; a meal with no usable CGM is retried later.
  */
 @Slf4j
 @Service
@@ -130,7 +131,8 @@ public class MealOutcomeRecorder {
         Optional<FoodShare> main = FoodShares.main(foodResponseService.sharesOf(meal), MAIN_FOOD_SHARE);
         Long foodId = main.map(FoodShare::foodKey).map(MealOutcomeRecorder::parseLong).orElse(null);
         FoodStatus status = foodId == null ? null : foodResponseRepository
-                .findById(new UserFoodResponse.Key(userId, foodId)).map(UserFoodResponse::getStatus).orElse(null);
+                .findById(new UserFoodResponse.Key(userId, foodId))
+                .filter(row -> refitBefore(row, mealMs)).map(UserFoodResponse::getStatus).orElse(null);
         Waits w = waits(meal, notes);
         Boolean followed = w.suggested() == null || w.observed() == null ? null
                 : Math.abs(w.observed() - w.suggested()) <= FOLLOWED_TOLERANCE_MIN;
@@ -146,6 +148,17 @@ public class MealOutcomeRecorder {
             log.info("Meal outcome for note {} already recorded concurrently", meal.getId(), e);
             return false;
         }
+    }
+
+    /**
+     * R26: a food row's status is the one a meal was eaten under only when the row's last refit came before
+     * the meal. {@code updated_at} is written with {@code LocalDateTime.now()} on the server clock, so it is
+     * read in the server zone; the meal is on the user's clock (already converted to {@code mealMs}). A meal
+     * eaten before the last refit (the ~4 h before the previous nightly run) gets no status: unknown.
+     */
+    private static boolean refitBefore(UserFoodResponse row, long mealMs) {
+        LocalDateTime refit = row.getUpdatedAt();
+        return refit != null && mealMs > refit.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
     }
 
     private Waits waits(Note meal, List<Note> notes) {

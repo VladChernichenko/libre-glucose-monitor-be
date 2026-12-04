@@ -14,10 +14,11 @@ import java.time.Instant;
  * Nightly re-calibration of every real user's digital twin. Runs off-peak (03:15 local) since a full
  * per-user fit replays the ODE many times; the {@link DigitalTwinCalibrationService} itself is a
  * no-op when the {@code digital-twin-enabled} feature flag is off. Seed (AZT1D dataset) users are
- * excluded by {@link DigitalTwinCalibrationService#calibrateAllRealUsers()}. Right after the twin,
- * the per-food factors are refitted on its newly applied scales ({@link FoodResponseCalibrationService},
- * a no-op unless switch C is on), then each meal's real outcome is recorded ({@link MealOutcomeRecorder},
- * also switch C); each step runs even when the other fails.
+ * excluded by {@link DigitalTwinCalibrationService#calibrateAllRealUsers()}. After the twin, each meal's
+ * real outcome is recorded ({@link MealOutcomeRecorder}, a no-op unless switch C is on) BEFORE tonight's
+ * food refit, so a meal is stored with the food status it was eaten under (R26); then the per-food factors
+ * are refitted on the twin's newly applied scales ({@link FoodResponseCalibrationService}, also switch C).
+ * Each step runs even when another fails.
  */
 @Slf4j
 @Component
@@ -37,14 +38,14 @@ public class DigitalTwinCalibrationScheduler {
             log.error("DigitalTwinCalibrationScheduler failed: {}", e.getMessage(), e);
         }
         try {
-            foodCalibration.calibrateAllRealUsers();
-        } catch (Exception e) {
-            log.error("DigitalTwinCalibrationScheduler food calibration failed: {}", e.getMessage(), e);
-        }
-        try {
             outcomes.recordAllRealUsers(Instant.now());
         } catch (Exception e) {
             log.error("DigitalTwinCalibrationScheduler meal outcome recording failed: {}", e.getMessage(), e);
+        }
+        try {
+            foodCalibration.calibrateAllRealUsers();
+        } catch (Exception e) {
+            log.error("DigitalTwinCalibrationScheduler food calibration failed: {}", e.getMessage(), e);
         }
     }
 }
