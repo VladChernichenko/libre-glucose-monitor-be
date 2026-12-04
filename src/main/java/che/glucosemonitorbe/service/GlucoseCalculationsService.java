@@ -98,6 +98,10 @@ public class GlucoseCalculationsService {
     @Autowired(required = false)
     private HovorkaGlucosePredictionService hovorkaService;
 
+    /** Optional, field-injected like {@link #hovorkaService}: keeps the constructor unchanged. */
+    @Autowired(required = false)
+    private che.glucosemonitorbe.service.food.FoodResponseService foodResponseService;
+
     /** Lazy: CarbAdviceService re-runs {@link #calculateGlucoseData} for its gram search. */
     @Lazy
     @Autowired(required = false)
@@ -312,7 +316,8 @@ public class GlucoseCalculationsService {
                         avgBolusToMealMinutes,
                         rapidIob,
                         request.getCurrentTrendMmolPerMin(),
-                        request.getPredictionPathMinutes()
+                        request.getPredictionPathMinutes(),
+                        !Boolean.FALSE.equals(request.getPersonalFoodFactors())
                 );
 
         // Determine trend from the same predictionPath the chart renders, not a separate
@@ -521,7 +526,8 @@ public class GlucoseCalculationsService {
             Double avgBolusToMealMinutes,
             RapidInsulinIobParameters rapidIob,
             Double currentTrendMmolPerMin,
-            Integer pathMinutesOverride
+            Integer pathMinutesOverride,
+            boolean personalFoods
     ) {
         // -- Hovorka 2-compartment ODE model (feature-flagged) -----------------
         if (hovorkaActive()) {
@@ -536,10 +542,15 @@ public class GlucoseCalculationsService {
                     featureToggleConfig.isActivityLoggingEnabled()
                             ? che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes)
                             : che.glucosemonitorbe.hovorka.ActivityProvider.NONE;
+            // Learned per-food factors (switch C): set before the predictor sees the entries.
+            List<CarbsEntry> modelEntries = modelMealEntries(carbsEntries, recentNotes);
+            if (personalFoods && foodResponseService != null) {
+                foodResponseService.applyTo(userUUID, modelEntries);
+            }
             return hovorkaService.buildPredictionPath(
                     currentGlucose, currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID),
                     currentTime,
-                    modelMealEntries(carbsEntries, recentNotes), insulinEntries,
+                    modelEntries, insulinEntries,
                     longActingNotes, userUUID, pathMinutes, activity);
         }
 
@@ -946,6 +957,7 @@ public class GlucoseCalculationsService {
                 entry.setPatternName(snapshot.getPatternName());
                 entry.setFattyMeal(snapshot.getFattyMeal());
                 entry.setFruit(snapshot.getFruit());
+                entry.setFoodShares(che.glucosemonitorbe.service.food.FoodShares.of(snapshot));
             } catch (Exception e) {
                 log.warn("Failed to parse nutritionProfileJson for prospective note: {}", e.getMessage());
             }

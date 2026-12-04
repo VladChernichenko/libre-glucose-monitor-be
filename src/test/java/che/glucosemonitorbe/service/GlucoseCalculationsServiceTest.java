@@ -9,6 +9,7 @@ import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.hovorka.ActivityProvider;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import che.glucosemonitorbe.service.nutrition.NoteToCarbsEntryMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +51,7 @@ class GlucoseCalculationsServiceTest {
     @Mock private UserSettingsService userSettingsService;
     @Mock private NoteToCarbsEntryMapper noteToCarbsEntryMapper;
     @Mock private HovorkaGlucosePredictionService hovorkaService;
+    @Mock private FoodResponseService foodResponseService;
 
     private GlucoseCalculationsService service;
 
@@ -168,6 +170,30 @@ class GlucoseCalculationsServiceTest {
         service.calculateGlucoseData(requestWithZone("alice", "America/New_York", -300));
 
         verify(userSettingsService).recordClientZone(userId, "America/New_York", -300);
+    }
+
+    @Test
+    void prospectiveMealGetsFoodShares() throws Exception {
+        UUID userId = UUID.randomUUID();
+        stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+        when(featureToggleConfig.isNutritionAwarePredictionEnabled()).thenReturn(true);
+        che.glucosemonitorbe.service.nutrition.NutritionSnapshot snapshot =
+                new che.glucosemonitorbe.service.nutrition.NutritionSnapshot();
+        snapshot.setFoodMassBreakdown(List.of(che.glucosemonitorbe.service.nutrition.NutritionSnapshot
+                .FoodMassBreakdown.builder().foodId(7L).massG(100.0).carbs(30.0).build()));
+        when(objectMapper.readValue(eq("{\"p\":1}"),
+                eq(che.glucosemonitorbe.service.nutrition.NutritionSnapshot.class))).thenReturn(snapshot);
+        ArgumentCaptor<List<CarbsEntry>> carbs = ArgumentCaptor.forClass(List.class);
+        when(cobService.calculateTotalCarbsOnBoard(carbs.capture(), any(), any(UserSettingsDTO.class))).thenReturn(0.0);
+        GlucoseCalculationsRequest req = requestWithOffset("alice", 240);
+        req.setProspectiveNotes(List.of(ProspectiveNoteDTO.builder()
+                .carbs(30.0).meal("Lunch").minutesAgo(0).nutritionProfileJson("{\"p\":1}").build()));
+
+        service.calculateGlucoseData(req);
+
+        assertThat(carbs.getAllValues()).flatExtracting(l -> l)
+                .anySatisfy(e -> assertThat(e.getFoodShares())
+                        .containsExactly(new che.glucosemonitorbe.domain.FoodShare("7", 30.0)));
     }
 
     @Test
@@ -554,6 +580,34 @@ class GlucoseCalculationsServiceTest {
     }
 
     @Test
+    void requestCanSwitchFoodFactorsOff() throws Exception {
+        for (boolean off : new boolean[]{true, false}) {
+            reset(foodResponseService);
+            UUID userId = UUID.randomUUID();
+            stubFullPipeline("food_user", userId);
+            when(featureToggleConfig.isHovorkaModelEnabled()).thenReturn(true);
+            for (String name : new String[]{"hovorkaService", "foodResponseService"}) {
+                Field f = GlucoseCalculationsService.class.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(service, name.equals("hovorkaService") ? hovorkaService : foodResponseService);
+            }
+            when(hovorkaService.buildPredictionPath(
+                    anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
+                    any(UUID.class), anyInt(), any(ActivityProvider.class))).thenReturn(new ArrayList<>());
+
+            service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
+                    .currentGlucose(6.0).userId("food_user")
+                    .personalFoodFactors(off ? Boolean.FALSE : null).build());
+
+            if (off) {
+                verify(foodResponseService, never()).applyTo(any(), anyList());
+            } else {
+                verify(foodResponseService).applyTo(eq(userId), anyList());
+            }
+        }
+    }
+
+    @Test
     void predictionPath_notEmpty_for4hHorizon() {
         String username = "path_user";
         UUID userId = UUID.randomUUID();
@@ -689,14 +743,15 @@ class GlucoseCalculationsServiceTest {
         Method method = GlucoseCalculationsService.class.getDeclaredMethod(
                 "buildPredictionPath",
                 double.class, LocalDateTime.class, List.class, List.class, UUID.class,
-                UserSettingsDTO.class, Double.class, RapidInsulinIobParameters.class, Double.class, Integer.class);
+                UserSettingsDTO.class, Double.class, RapidInsulinIobParameters.class, Double.class, Integer.class,
+                boolean.class);
         method.setAccessible(true);
 
         @SuppressWarnings("unchecked")
         List<che.glucosemonitorbe.dto.PredictionPointDTO> points =
                 (List<che.glucosemonitorbe.dto.PredictionPointDTO>) method.invoke(
                         service, 8.0, currentTime, List.<CarbsEntry>of(), List.<InsulinDose>of(),
-                        userId, userSettings, null, new RapidInsulinIobParameters(4.0, 75.0), null, null);
+                        userId, userSettings, null, new RapidInsulinIobParameters(4.0, 75.0), null, null, true);
 
         // minute=5 -> 10:55, still BREAKFAST: step delta 0.05 U * isfBreakfast(1.0) = -0.05
         assertThat(points.get(0).getInsulinActivityEffect()).isCloseTo(-0.05, within(0.001));

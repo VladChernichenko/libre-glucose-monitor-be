@@ -3,6 +3,7 @@ package che.glucosemonitorbe.assistant.mealplan;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.assistant.common.CgmReadingDTO;
 import che.glucosemonitorbe.assistant.episode.Situation;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.ClientTimeInfo;
 import che.glucosemonitorbe.dto.InsulinCalculationRequest;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
@@ -58,20 +59,24 @@ public class MealPlanService {
     private final UserSettingsService settings;
     private final HistoryDoseService history;
     private final CarbsOnBoardService cob;
+    private final FeatureToggleConfig toggles;
     private final Clock clock;
 
     @Autowired
     public MealPlanService(CgmFreshnessService freshness, GlucoseCalculationsService calculations,
                            InsulinCalculatorService calculator, PreBolusPauseOptimizer optimizer,
                            GlycemicPatternMatchingService patterns, UserSettingsService settings,
-                           HistoryDoseService history, CarbsOnBoardService cob) {
-        this(freshness, calculations, calculator, optimizer, patterns, settings, history, cob, Clock.systemUTC());
+                           HistoryDoseService history, CarbsOnBoardService cob,
+                           FeatureToggleConfig toggles) {
+        this(freshness, calculations, calculator, optimizer, patterns, settings, history, cob, toggles,
+                Clock.systemUTC());
     }
 
     MealPlanService(CgmFreshnessService freshness, GlucoseCalculationsService calculations,
                     InsulinCalculatorService calculator, PreBolusPauseOptimizer optimizer,
                     GlycemicPatternMatchingService patterns, UserSettingsService settings,
-                    HistoryDoseService history, CarbsOnBoardService cob, Clock clock) {
+                    HistoryDoseService history, CarbsOnBoardService cob,
+                    FeatureToggleConfig toggles, Clock clock) {
         this.freshness = freshness;
         this.calculations = calculations;
         this.calculator = calculator;
@@ -80,6 +85,7 @@ public class MealPlanService {
         this.settings = settings;
         this.history = history;
         this.cob = cob;
+        this.toggles = toggles;
         this.clock = clock;
     }
 
@@ -144,13 +150,14 @@ public class MealPlanService {
             return new MealPlan(rc, rf, rp, rfi, n.getEstimatedGi(), label, null, e.getReason().name(), null, false);
         }
 
-        MealMacros macros = new MealMacros(carbs, fat, protein, fiber, n.getEstimatedGi());
+        MealMacros macros = new MealMacros(carbs, fat, protein, fiber, n.getEstimatedGi(),
+                n.getFoodMassBreakdown());
         PauseChoice pause = optimizer.choose(userId, now, glucose, dose, macros);
         Double isfNow = s == null ? null : s.getEffectiveIsf(now);
         if (s != null && isfNow != null && Double.isFinite(isfNow) && isfNow > 0) {
             double cap = raiseCap(dose, inputs, s, now);
             for (int step = 0; step < LANDING_STEPS; step++) {
-                Double landing = landing(pause);
+                Double landing = reAimLanding(userId, now, glucose, dose, macros, pause);
                 if (landing == null) break;
                 double aimed = Math.min(cap,
                         Math.floor(Math.max(0.0, dose + (landing - target) / isfNow) / DOSE_STEP + 1e-9) * DOSE_STEP);
@@ -188,6 +195,23 @@ public class MealPlanService {
         return Math.floor((calculatorDose + onBoard / gpu) / DOSE_STEP + 1e-9) * DOSE_STEP;
     }
 
+    /**
+     * The landing the dose is re-aimed at. With switch C on it always comes from a forecast without
+     * personal food factors, whether or not this meal has a breakdown: the pause curve also applies
+     * factors to stored meals of the last hours, so a food's learned strength (this meal's or an earlier
+     * one's) never moves the dose; the floor and low checks still use the personal curve. With C off,
+     * the pause curve's, as before.
+     */
+    private Double reAimLanding(UUID userId, LocalDateTime now, double glucose, double dose, MealMacros macros,
+                                PauseChoice pause) {
+        if (pause == null || !toggles.isPersonalFoodResponseEnabled()) {
+            return landing(pause);
+        }
+        double g = PreBolusPauseOptimizer.landing(optimizer.forecastDose(userId, now, glucose, dose, macros,
+                pause.pauseMinutes() == null ? 0 : pause.pauseMinutes(), false));
+        return Double.isFinite(g) ? g : null;
+    }
+
     /** Where the card's forecast ends (meal + 4 h); null without a curve. */
     private static Double landing(PauseChoice pause) {
         double g = pause == null ? Double.NaN : PreBolusPauseOptimizer.landing(pause.curve());
@@ -214,7 +238,7 @@ public class MealPlanService {
         Double isfNow = s.getEffectiveIsf(now);
         if (isfNow == null || !Double.isFinite(isfNow) || isfNow <= 0) return null;
         double correction = (glucose - target) / isfNow;
-        Situation situation = new Situation(foodText(n), macros, now.getHour() * 60 + now.getMinute(),
+        Situation situation = new Situation(foodText(n), macros.withoutFoods(), now.getHour() * 60 + now.getMinute(),
                 glucose, iob, 0);
         return history.evaluate(userId, situation, dose, correction, iob, macros.carbs()).orElse(null);
     }

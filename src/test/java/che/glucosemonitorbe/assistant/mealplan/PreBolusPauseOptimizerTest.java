@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
 import che.glucosemonitorbe.domain.User;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -8,6 +9,7 @@ import che.glucosemonitorbe.dto.ProspectiveNoteDTO;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.UserService;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import che.glucosemonitorbe.service.prebolus.PreBolusContext;
 import che.glucosemonitorbe.service.prebolus.PreBolusResolver;
@@ -50,11 +52,14 @@ class PreBolusPauseOptimizerTest {
         private final PreBolusResolver resolver = mock(PreBolusResolver.class);
         private final NoteRepository notes = mock(NoteRepository.class);
         private final UserService users = mock(UserService.class);
+        private final FoodResponseService foods = mock(FoodResponseService.class);
+        private final FeatureToggleConfig toggles = new FeatureToggleConfig();
         private PreBolusPauseOptimizer optimizer;
 
         @BeforeEach
         void setUp() {
-            optimizer = new PreBolusPauseOptimizer(calculations, resolver, notes, users, new ObjectMapper());
+            optimizer = new PreBolusPauseOptimizer(calculations, resolver, notes, users, new ObjectMapper(),
+                    toggles, foods);
             User user = new User();
             user.setUsername("vlad");
             when(users.getUserById(USER)).thenReturn(user);
@@ -64,13 +69,13 @@ class PreBolusPauseOptimizerTest {
 
         /** Curve per pause; the pause is the meal note's -minutesAgo. */
         private void forecastByPause(IntFunction<List<PredictionPointDTO>> curveForPause) {
-            when(calculations.calculateGlucoseData(any())).thenAnswer(inv -> {
+            doAnswer(inv -> {
                 GlucoseCalculationsRequest req = inv.getArgument(0);
                 int pause = req.getProspectiveNotes().stream()
                         .filter(n -> n.getCarbs() != null && n.getCarbs() > 0)
                         .mapToInt(n -> -n.getMinutesAgo()).findFirst().orElseThrow();
                 return GlucoseCalculationsResponse.builder().predictionPath(curveForPause.apply(pause)).build();
-            });
+            }).when(calculations).calculateGlucoseData(any());
         }
 
         /** 5-minute grid +5..+270 min: the dashboard path asked for (240 after the longest pause). */
@@ -92,6 +97,59 @@ class PreBolusPauseOptimizerTest {
         private List<PredictionPointDTO> levelWithDip(int pause, double dip) {
             double level = 8.0 - pause * 0.08;
             return path(m -> m == 60 ? dip : level);
+        }
+
+
+        private Optional<FoodResponseService.AppliedFood> applied(long id, String label, int meals) {
+            return Optional.of(new FoodResponseService.AppliedFood(id, label, meals, null));
+        }
+
+        /** Every 5 min of pause lowers the whole post-meal level by 1 mmol/L (always above 7.8), 20 min best. */
+        private PauseChoice choose(boolean switchA, boolean switchC, Optional<FoodResponseService.AppliedFood> food) {
+            toggles.setTightRangeWaitScoringEnabled(switchA);
+            toggles.setPersonalFoodResponseEnabled(switchC);
+            when(foods.mainAppliedFood(eq(USER), any())).thenReturn(food);
+            forecastByPause(p -> path(m -> 8.0 + (20 - p) * 0.2));
+            return optimizer.choose(USER, NOW, 7.0, 6.0, FAST_CARBS);
+        }
+
+        @Test
+        @DisplayName("20 min is a candidate only with A and C on and an applied main food")
+        void twentyMinutesOnlyWithAAndCAndAppliedMainFood() {
+            assertThat(choose(true, true, applied(7L, "buckwheat", 5)).pauseMinutes()).isEqualTo(20);
+            assertThat(choose(true, false, applied(7L, "buckwheat", 5)).pauseMinutes()).isLessThanOrEqualTo(15);
+            assertThat(choose(false, true, applied(7L, "buckwheat", 5)).pauseMinutes()).isLessThanOrEqualTo(15);
+            assertThat(choose(true, true, Optional.empty()).pauseMinutes()).isLessThanOrEqualTo(15);
+        }
+
+        @Test
+        @DisplayName("the reason names the personal curve and the choice carries its food id")
+        void reasonNamesThePersonalCurve() {
+            PauseChoice c = choose(true, true, applied(7L, "buckwheat", 5));
+            assertThat(c.reason()).endsWith(" Personal curve for buckwheat (5 meals).");
+            assertThat(c.personalFoodId()).isEqualTo(7L);
+        }
+
+        @Test
+        @DisplayName("without a personal curve the reason is exactly today's and no food id is set")
+        void noPersonalCurveLeavesReasonUnchanged() {
+            PauseChoice today = choose(false, false, applied(7L, "buckwheat", 5));
+            PauseChoice none = choose(true, true, Optional.empty());
+            assertThat(none.reason()).doesNotContain("Personal curve");
+            assertThat(none.personalFoodId()).isNull();
+            assertThat(today.reason()).doesNotContain("Personal curve");
+            assertThat(today.personalFoodId()).isNull();
+            assertThat(none.reason()).isEqualTo(today.reason());
+        }
+
+        @Test
+        @DisplayName("a payload saved before personalFoodId existed still deserializes")
+        void oldPauseChoicePayloadDeserializes() throws Exception {
+            PauseChoice c = new ObjectMapper().findAndRegisterModules().readValue(
+                    "{\"pauseMinutes\":10,\"curve\":[],\"peak\":8.1,\"min\":5.2,\"reason\":\"r\",\"inFlight\":false}",
+                    PauseChoice.class);
+            assertThat(c.pauseMinutes()).isEqualTo(10);
+            assertThat(c.personalFoodId()).isNull();
         }
 
         @Test
@@ -242,6 +300,21 @@ class PreBolusPauseOptimizerTest {
             assertThat(p.get(1).getMinutesAgo()).isEqualTo(-15);
             assertThat(curve).hasSize(255 / 5); // +5..+255 = pause 15 + 240
             assertThat(curve.get(curve.size() - 1).getTimestamp()).isEqualTo(NOW.plusMinutes(255));
+        }
+
+        @Test
+        void prospectiveMealCarriesTheBreakdown() {
+            when(calculations.calculateGlucoseData(any())).thenReturn(GlucoseCalculationsResponse.builder()
+                    .predictionPath(path(270, m -> 6.0)).build());
+            MealMacros meal = new MealMacros(60, 0, 0, 0, 75.0, List.of(
+                    NutritionSnapshot.FoodMassBreakdown.builder().label("buckwheat").foodId(7L).carbs(60).build()));
+
+            optimizer.forecastDose(USER, NOW, 7.2, 5.0, meal, 15);
+
+            ArgumentCaptor<GlucoseCalculationsRequest> req = ArgumentCaptor.forClass(GlucoseCalculationsRequest.class);
+            verify(calculations).calculateGlucoseData(req.capture());
+            assertThat(req.getValue().getProspectiveNotes().get(1).getNutritionProfileJson())
+                    .contains("\"foodId\":7");
         }
 
         @Test
@@ -433,7 +506,7 @@ class PreBolusPauseOptimizerTest {
             fixture = new RealDashboardForecast(USER, "vlad");
             PreBolusResolver resolver = new PreBolusResolver();
             optimizer = new PreBolusPauseOptimizer(fixture.service(), resolver, fixture.notes(), fixture.users(),
-                    new ObjectMapper());
+                    new ObjectMapper(), new FeatureToggleConfig(), mock(FoodResponseService.class));
         }
 
         @Test

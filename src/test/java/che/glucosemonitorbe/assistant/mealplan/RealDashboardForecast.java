@@ -72,7 +72,7 @@ final class RealDashboardForecast {
 
         DallaManGutModel gut = new DallaManGutModel();
         HovorkaGlucosePredictionService hovorka = new HovorkaGlucosePredictionService(
-                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class)),
+                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class), new FeatureToggleConfig()),
                 new HovorkaOdeSolver(gut), new BasalInsulinResolver(), prefs, gut,
                 settingsService, PredictionResidualProvider.NONE);
 

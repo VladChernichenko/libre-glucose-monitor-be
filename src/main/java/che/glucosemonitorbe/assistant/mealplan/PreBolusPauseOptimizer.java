@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.ClientTimeInfo;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -8,6 +9,7 @@ import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.UserService;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import che.glucosemonitorbe.service.prebolus.PreBolusContext;
 import che.glucosemonitorbe.service.prebolus.PreBolusResolver;
@@ -35,7 +37,7 @@ import java.util.UUID;
  *       meal now and, when the calculator still asks for a top-up, that top-up now (the logged dose is
  *       already in the notes). The top-up is the calculator's, so it is never floor-rejected here, but
  *       the curve, peak and min include it.</li>
- *   <li>Otherwise every candidate in {@link #CANDIDATES} is scored by {@link #timeWeightedMeanCost};
+ *   <li>Otherwise every candidate in {@link #CANDIDATES} is scored by {@link PauseDecision#timeWeightedMeanCost};
  *       a candidate whose forecast does not reach its meal + {@link #POST_MEAL_MINUTES} (the EMPIRICAL
  *       engine ignores the asked path length) or whose minimum is under {@link #MIN_FLOOR} is rejected;
  *       ties go to the shorter pause, and so does a shorter pause whose meal peak is within
@@ -49,22 +51,18 @@ public class PreBolusPauseOptimizer {
     /** Longest pre-bolus pause ever suggested [min]: 30 min was too long to wait in practice. */
     static final int MAX_PAUSE_MINUTES = 15;
     static final int[] CANDIDATES = {0, 5, 10, MAX_PAUSE_MINUTES};
+    /** With switches A and C on and an applied personal curve for the meal's main food: one more candidate. */
+    static final int PERSONAL_MAX_PAUSE_MINUTES = 20;
+    static final int[] PERSONAL_CANDIDATES = {0, 5, 10, 15, PERSONAL_MAX_PAUSE_MINUTES};
     /** No candidate may forecast below this [mmol/L]. */
     static final double MIN_FLOOR = 4.5;
 
-    static final double TARGET_GLUCOSE = 5.5;
     /**
      * A longer pause must lower the meal peak ({@link #postMealPeak}) by at least this much against a
      * shorter one to be worth the wait [mmol/L]; otherwise the shortest such pause wins, for convenience.
      * 2026-11-27: 15 min was suggested for borsch at 5.4 mmol/L for a 0.2 mmol/L lower peak.
      */
     static final double SIGNIFICANT_PEAK_GAIN = 0.5;
-    /** Predicted glucose below this [mmol/L] is treated as a hypo and penalised hard. */
-    static final double HYPO_THRESHOLD = 3.9;
-    /** Extra quadratic penalty weight applied per (3.9 − G)² below the hypo threshold. */
-    static final double HYPO_PENALTY_WEIGHT = 50.0;
-    /** Mild multiplier for points between the hypo threshold and target (low side of 5.5). */
-    static final double LOW_SIDE_WEIGHT = 2.0;
     /** Every candidate is judged over this many minutes after its own meal (as the old engine did). */
     static final int POST_MEAL_MINUTES = 240;
     /** The card's peak is the highest point in this window after the meal (the meal spike) [min]. */
@@ -80,20 +78,30 @@ public class PreBolusPauseOptimizer {
     static final Duration UNLABELED_BOLUS_WINDOW = Duration.ofMinutes(60);
     /** A bolus the user labelled a correction is plain IOB, never a pre-bolus. */
     static final String CORRECTION_LABEL = "correction";
+    /** Why a wait was kept: its meal peak (switch A off: always), or minutes in the tight range (switch A). */
+    private static final String PEAK_WAIT = "it lowers the meal peak";
+    private static final String TIGHT_RANGE_WAIT = String.format(Locale.ROOT,
+            "it keeps glucose in the tight range (%.1f-%.1f mmol/L) longer",
+            TightRangeWaitScore.HYPO, TightRangeWaitScore.TIGHT_HIGH);
 
     private final GlucoseCalculationsService calculations;
     private final PreBolusResolver preBolusResolver;
     private final NoteRepository notes;
     private final UserService users;
     private final ObjectMapper objectMapper;
+    private final FeatureToggleConfig toggles;
+    private final FoodResponseService foods;
 
     public PreBolusPauseOptimizer(GlucoseCalculationsService calculations, PreBolusResolver preBolusResolver,
-                                  NoteRepository notes, UserService users, ObjectMapper objectMapper) {
+                                  NoteRepository notes, UserService users, ObjectMapper objectMapper,
+                                  FeatureToggleConfig toggles, FoodResponseService foods) {
         this.calculations = calculations;
         this.preBolusResolver = preBolusResolver;
         this.notes = notes;
         this.users = users;
         this.objectMapper = objectMapper;
+        this.toggles = toggles;
+        this.foods = foods;
     }
 
     /**
@@ -111,7 +119,7 @@ public class PreBolusPauseOptimizer {
         if (meal.carbs() <= 0) {
             // The forecast drops a prospective meal without carbs, so every candidate would be
             // "insulin, no meal": there is no pause to choose.
-            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, null, null, 0).curve();
+            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, null, null, 0, true).curve();
             return choice(null, curve, "No carbs, so no pre-bolus pause.", null);
         }
 
@@ -121,7 +129,7 @@ public class PreBolusPauseOptimizer {
         if (inFlight.isPresent()) {
             PreBolusContext ctx = inFlight.get();
             // A calculator top-up is shown in the curve it would produce (meal now, top-up now).
-            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, meal, nutritionJson, 0).curve();
+            List<PredictionPointDTO> curve = forecast(username, now, currentGlucose, dose, meal, nutritionJson, 0, true).curve();
             String topUp = dose == null ? "" : String.format(Locale.ROOT, " and the %.1f U top-up now", dose);
             return new PauseChoice(null, curve, finite(postMealPeak(curve, now)), finite(min(curve)), String.format(Locale.ROOT,
                     "A pre-bolus of %.1f U is already in flight (%d min ago), so no waiting before the meal; the forecast has the meal now%s.",
@@ -129,41 +137,38 @@ public class PreBolusPauseOptimizer {
         }
 
         List<PredictionPointDTO> eatNow = null;
-        Integer bestPause = null;
-        List<PredictionPointDTO> bestCurve = null;
-        double bestCost = Double.MAX_VALUE;
         double lowestMin = Double.MAX_VALUE;
         boolean anyShort = false;
-        List<Integer> validPauses = new ArrayList<>();
-        List<List<PredictionPointDTO>> validCurves = new ArrayList<>();
-        for (int pause : CANDIDATES) {
+        List<PauseDecision.Candidate> candidates = new ArrayList<>();
+        boolean tightRange = toggles.isTightRangeWaitScoringEnabled();
+        // Without a dose only pause 0 is scored, so a personal curve never shapes the choice (C8).
+        Optional<FoodResponseService.AppliedFood> personal = dose != null && tightRange
+                && toggles.isPersonalFoodResponseEnabled() ? foods.mainAppliedFood(userId, meal.foods()) : Optional.empty();
+        int maxPause = personal.isPresent() ? PERSONAL_MAX_PAUSE_MINUTES : MAX_PAUSE_MINUTES;
+        for (int pause : personal.isPresent() ? PERSONAL_CANDIDATES : CANDIDATES) {
             if (dose == null && pause > 0) break;
-            Forecast f = forecast(username, now, currentGlucose, dose, meal, nutritionJson, pause);
+            Forecast f = forecast(username, now, currentGlucose, dose, meal, nutritionJson, pause, true);
             List<PredictionPointDTO> curve = f.curve();
             if (pause == 0) eatNow = curve;
             if (!f.reachesMealPlus240()) { // the floor could not be checked over the whole 240 min
                 if (!curve.isEmpty()) anyShort = true;
-                continue;
+            } else {
+                double min = min(curve);
+                if (!Double.isNaN(min)) lowestMin = Math.min(lowestMin, min);
             }
-            double min = min(curve);
-            if (!Double.isNaN(min)) lowestMin = Math.min(lowestMin, min);
-            if (Double.isNaN(min) || min < MIN_FLOOR) continue; // an empty forecast never wins
-            validPauses.add(pause);
-            validCurves.add(curve);
-            double cost = timeWeightedMeanCost(curve, currentGlucose);
-            if (cost < bestCost) { // strict: a tie keeps the shorter pause
-                bestCost = cost;
-                bestPause = pause;
-                bestCurve = curve;
-            }
+            candidates.add(new PauseDecision.Candidate(pause, curve, f.reachesMealPlus240()));
         }
+        PauseDecision.Decision decision = PauseDecision.decision(candidates, now, currentGlucose, tightRange);
+        Integer bestPause = decision.pause();
+        List<PredictionPointDTO> bestCurve = bestPause == null ? null : candidates.stream()
+                .filter(cd -> cd.pause() == bestPause).findFirst().orElseThrow().curve();
 
         if (bestPause == null && lowestMin == Double.MAX_VALUE && anyShort) {
             String reason = String.format(Locale.ROOT, dose == null
                     ? "The forecast does not reach %d min after the meal, so the %.1f mmol/L floor cannot be checked."
                     : "No forecast reaches %d min after the meal, so the %.1f mmol/L floor cannot be checked: no pre-bolus pause, eat now.",
                     POST_MEAL_MINUTES, MIN_FLOOR);
-            return choice(null, eatNow, reason, now);
+            return personalised(choice(null, eatNow, reason, now), personal);
         }
         if (bestPause == null) {
             String lowest = lowestMin == Double.MAX_VALUE ? ""
@@ -172,28 +177,29 @@ public class PreBolusPauseOptimizer {
                     ? String.format(Locale.ROOT, "Eating now forecasts a low under %.1f mmol/L%s.", MIN_FLOOR, lowest)
                     : String.format(Locale.ROOT,
                             "Every pause from 0 to %d min forecasts a low under %.1f mmol/L%s, so no pre-bolus pause: eat now.",
-                            MAX_PAUSE_MINUTES, MIN_FLOOR, lowest);
-            return choice(null, eatNow, reason, now);
-        }
-        // Convenience: the shortest pause whose meal peak is within SIGNIFICANT_PEAK_GAIN of the best one's.
-        double bestPeak = postMealPeak(bestCurve, now.plusMinutes(bestPause));
-        for (int i = 0; i < validPauses.size() && validPauses.get(i) < bestPause; i++) {
-            double peak = postMealPeak(validCurves.get(i), now.plusMinutes(validPauses.get(i)));
-            if (!Double.isNaN(peak) && peak - bestPeak < SIGNIFICANT_PEAK_GAIN) {
-                bestPause = validPauses.get(i);
-                bestCurve = validCurves.get(i);
-                break;
-            }
+                            maxPause, MIN_FLOOR, lowest);
+            return personalised(choice(null, eatNow, reason, now), personal);
         }
         PauseChoice chosen = choice(bestPause, bestCurve, null, now.plusMinutes(bestPause));
         String reason = dose == null
                 ? "No dose, so no pause."
                 : String.format(Locale.ROOT, (bestPause == 0
                                 ? "Eat now"
-                                : "Wait %1$d min before eating: it lowers the meal peak")
+                                : "Wait %1$d min before eating: %3$s")
                                 + ".%2$s",
-                        bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)));
-        return new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason);
+                        bestPause, forecastSentence(chosen.curve(), now.plusMinutes(bestPause)),
+                        decision.tightRangeDecided() ? TIGHT_RANGE_WAIT : PEAK_WAIT);
+        return personalised(new PauseChoice(chosen.pauseMinutes(), chosen.curve(), chosen.peak(), chosen.min(), reason),
+                personal);
+    }
+
+    /** Names the personal curve in the reason and records its food; unchanged without one. */
+    private static PauseChoice personalised(PauseChoice c, Optional<FoodResponseService.AppliedFood> personal) {
+        if (personal.isEmpty()) return c;
+        FoodResponseService.AppliedFood f = personal.get();
+        return new PauseChoice(c.pauseMinutes(), c.curve(), c.peak(), c.min(), c.reason()
+                + String.format(Locale.ROOT, " Personal curve for %s (%d meals).", f.label(), f.cleanMeals()),
+                false, f.foodId());
     }
 
     /** Below this gap [mmol/L] the +4 h value reads as "still" at the peak, not "back to". */
@@ -271,12 +277,23 @@ public class PreBolusPauseOptimizer {
      */
     public List<PredictionPointDTO> forecastDose(UUID userId, LocalDateTime now, double currentGlucose,
                                                  double doseUnits, MealMacros meal, int pauseMinutes) {
+        return forecastDose(userId, now, currentGlucose, doseUnits, meal, pauseMinutes, true);
+    }
+
+    /**
+     * As above; {@code personalFoodFactors} false leaves the learned per-food factors out of the
+     * forecast, so the dose can be re-aimed at what the carbs alone would do.
+     */
+    public List<PredictionPointDTO> forecastDose(UUID userId, LocalDateTime now, double currentGlucose,
+                                                 double doseUnits, MealMacros meal, int pauseMinutes,
+                                                 boolean personalFoodFactors) {
         String username = users.getUserById(userId).getUsername();
         Double dose = doseUnits > 0 ? doseUnits : null;
         if (meal == null || meal.carbs() <= 0) {
-            return forecast(username, now, currentGlucose, dose, null, null, 0).curve();
+            return forecast(username, now, currentGlucose, dose, null, null, 0, personalFoodFactors).curve();
         }
-        return forecast(username, now, currentGlucose, dose, meal, nutritionJson(meal), pauseMinutes).curve();
+        return forecast(username, now, currentGlucose, dose, meal, nutritionJson(meal), pauseMinutes,
+                personalFoodFactors).curve();
     }
 
     /**
@@ -291,7 +308,8 @@ public class PreBolusPauseOptimizer {
      * so each candidate is scored and floor-checked over the same 240 min after its own meal.
      */
     private Forecast forecast(String username, LocalDateTime now, double currentGlucose,
-                                              Double dose, MealMacros meal, String nutritionJson, int pause) {
+                                              Double dose, MealMacros meal, String nutritionJson, int pause,
+                              boolean personalFoodFactors) {
         List<ProspectiveNoteDTO> prospective = new ArrayList<>();
         if (dose != null) {
             prospective.add(ProspectiveNoteDTO.builder().insulin(dose).minutesAgo(0).build());
@@ -311,6 +329,8 @@ public class PreBolusPauseOptimizer {
                 .clientTimeInfo(ClientTimeInfo.builder().timestamp(now.toString()).build())
                 .prospectiveNotes(prospective)
                 .predictionPathMinutes(PATH_MINUTES)
+                // null (apply) keeps the request literally as it was
+                .personalFoodFactors(personalFoodFactors ? null : Boolean.FALSE)
                 .build()).getPredictionPath();
         if (path == null) return new Forecast(List.of(), false);
         LocalDateTime until = now.plusMinutes(pause + POST_MEAL_MINUTES);
@@ -329,6 +349,7 @@ public class PreBolusPauseOptimizer {
                     .protein(meal.protein())
                     .fiber(meal.fiber())
                     .estimatedGi(meal.gi())
+                    .foodMassBreakdown(meal.foods())
                     .build());
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Cannot serialise meal macros", e);
@@ -379,62 +400,5 @@ public class PreBolusPauseOptimizer {
     static double peak(List<PredictionPointDTO> curve) {
         return curve.stream().map(PredictionPointDTO::getPredictedGlucose).filter(g -> g != null)
                 .mapToDouble(Double::doubleValue).max().orElse(Double.NaN);
-    }
-
-    // -- cost (moved from GlucosePredictService) ----------------------------------------------
-
-    /**
-     * Trapezoidal time-weighted mean of {@link #pointPenalty} over a candidate's curve:
-     * {@code Σ ½(cᵢ + cᵢ₊₁)·Δtᵢ / (t_last − t_first)}. Time-weighted because the ODE grid is not
-     * uniform (5 min below 4 h, 10 min beyond), so a per-sample mean would weigh the sparse tail at
-     * half its duration. Every point from the injection onward counts, including the pre-meal
-     * interval where an over-long pre-bolus does its damage. A window with fewer than two usable
-     * points, or no time span, scores {@link Double#MAX_VALUE}: a degenerate window must never win.
-     */
-    static double timeWeightedMeanCost(List<PredictionPointDTO> sim, double fallbackGlucose) {
-        if (sim == null || sim.size() < 2) {
-            return Double.MAX_VALUE;
-        }
-        List<PredictionPointDTO> pts = sim.stream()
-                .filter(p -> p.getTimestamp() != null)
-                .sorted(Comparator.comparing(PredictionPointDTO::getTimestamp))
-                .toList();
-        if (pts.size() < 2) {
-            return Double.MAX_VALUE;
-        }
-        double spanMin = minutesBetween(pts.get(0).getTimestamp(), pts.get(pts.size() - 1).getTimestamp());
-        if (spanMin <= 0) {
-            return Double.MAX_VALUE;
-        }
-        double integral = 0.0;
-        double prevCost = pointPenalty(pts.get(0), fallbackGlucose);
-        for (int i = 1; i < pts.size(); i++) {
-            double cost = pointPenalty(pts.get(i), fallbackGlucose);
-            double dt = minutesBetween(pts.get(i - 1).getTimestamp(), pts.get(i).getTimestamp());
-            integral += 0.5 * (prevCost + cost) * dt;
-            prevCost = cost;
-        }
-        return integral / spanMin;
-    }
-
-    /**
-     * Squared deviation from {@link #TARGET_GLUCOSE}, asymmetric: ×{@link #LOW_SIDE_WEIGHT} between
-     * the hypo threshold and target, plus {@link #HYPO_PENALTY_WEIGHT}·(3.9 − G)² below 3.9.
-     */
-    static double pointPenalty(PredictionPointDTO pt, double fallbackGlucose) {
-        double g = pt.getPredictedGlucose() != null ? pt.getPredictedGlucose() : fallbackGlucose;
-        double err = g - TARGET_GLUCOSE;
-        double base = err * err;
-        if (g < HYPO_THRESHOLD) {
-            double below = HYPO_THRESHOLD - g;
-            base += HYPO_PENALTY_WEIGHT * below * below;
-        } else if (g < TARGET_GLUCOSE) {
-            base *= LOW_SIDE_WEIGHT;
-        }
-        return base;
-    }
-
-    private static double minutesBetween(LocalDateTime from, LocalDateTime to) {
-        return Duration.between(from, to).toNanos() / 60_000_000_000.0;
     }
 }

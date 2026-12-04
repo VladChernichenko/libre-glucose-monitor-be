@@ -163,7 +163,7 @@ class ForecastSnapshotBacktestTest {
         when(users.getUserByUsername(username)).thenReturn(UserDto.builder().id(userId).username(username).build());
         DallaManGutModel gut = new DallaManGutModel();
         HovorkaGlucosePredictionService hovorka = new HovorkaGlucosePredictionService(
-                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class)),
+                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class), new FeatureToggleConfig()),
                 new HovorkaOdeSolver(gut), new BasalInsulinResolver(), prefs, gut, settingsService,
                 PredictionResidualProvider.NONE);
         // As production: Gamma absorption unless GAMMA_ABSORPTION=false.

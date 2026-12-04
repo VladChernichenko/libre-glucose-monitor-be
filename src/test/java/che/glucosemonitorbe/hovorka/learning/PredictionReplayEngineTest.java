@@ -1,6 +1,8 @@
 package che.glucosemonitorbe.hovorka.learning;
 
 import che.glucosemonitorbe.domain.CarbsEntry;
+import che.glucosemonitorbe.domain.FoodFactor;
+import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
@@ -19,6 +21,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -453,6 +456,95 @@ class PredictionReplayEngineTest {
             cgm.add(new PredictionReplayEngine.Reading(T0 + m * 60_000L, 7.0 + 0.8 * Math.sin(m / 60.0)));
         }
         return cgm;
+    }
+
+    @Test
+    void replayAppliesTwinSpeedThroughTheGammaKernel() {
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        List<PredictionReplayEngine.Reading> cgm = flatTrace(8.0, 300);
+        List<PredictionReplayEngine.Event> meal = List.of(
+                new PredictionReplayEngine.Event(T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0));
+        PredictionReplayEngine engine = new PredictionReplayEngine(
+                predictor, params70kg(), new RapidInsulinIobParameters(4.5, 55.0), null,
+                USER, cgm, meal, new PredictionReplayEngine.Config());
+
+        double neutral = predictedAt(engine.replay(TwinScales.neutral()), 120);
+        double slower  = predictedAt(engine.replay(new TwinScales(1.0, 1.0, 1.5, 1.0)), 120);
+
+        assertThat(slower).isNotEqualTo(neutral);
+    }
+
+    private static PredictionReplayEngine foodEngine(PredictionReplayEngine.Config cfg, boolean withShares) {
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        PredictionReplayEngine.Event meal =
+                new PredictionReplayEngine.Event(T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0);
+        if (withShares) meal = meal.withFoodShares(List.of(new FoodShare("7", 60.0)));
+        return new PredictionReplayEngine(predictor, params70kg(), new RapidInsulinIobParameters(4.5, 55.0),
+                null, USER, flatTrace(8.0, 300), List.of(meal), cfg);
+    }
+
+    private static double maxPredicted(List<AnchorSample> samples) {
+        return samples.stream().mapToDouble(AnchorSample::predicted).max().orElseThrow();
+    }
+
+    @Test
+    void emptyFactorsAreBitIdentical() {
+        PredictionReplayEngine plain = foodEngine(new PredictionReplayEngine.Config(), false);
+        PredictionReplayEngine shared = foodEngine(new PredictionReplayEngine.Config(), true);
+
+        assertThat(plain.replayAt(T0, TwinScales.neutral(), Map.of()))
+                .isNotEmpty()
+                .isEqualTo(plain.replayAt(T0, TwinScales.neutral()));
+        assertThat(shared.replayAt(T0, TwinScales.neutral(), Map.of()))
+                .as("shares alone change nothing")
+                .isEqualTo(plain.replayAt(T0, TwinScales.neutral()));
+    }
+
+    @Test
+    void withoutNutritionDropsFoodShares() {
+        PredictionReplayEngine.Event shared =
+                new PredictionReplayEngine.Event(T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0)
+                        .withFoodShares(List.of(new FoodShare("7", 60.0)));
+        assertThat(shared.withoutNutrition().foodShares()).isEmpty();
+
+        HovorkaGlucosePredictionService predictor = rawPredictor();
+        predictor.setGammaAbsorptionEnabled(true);
+        java.util.function.Function<PredictionReplayEngine.Event, PredictionReplayEngine> engineOf =
+                e -> new PredictionReplayEngine(predictor, params70kg(),
+                        new RapidInsulinIobParameters(4.5, 55.0), null, USER, flatTrace(8.0, 300),
+                        List.of(e), new PredictionReplayEngine.Config());
+        PredictionReplayEngine.Event plain = new PredictionReplayEngine.Event(
+                T0 + 30 * 60_000L, 60.0, 0.0, false, 5.0, 5.0, 5.0).withoutNutrition();
+        assertThat(engineOf.apply(shared.withoutNutrition()).replayAt(T0, TwinScales.neutral(),
+                Map.of("7", new FoodFactor(1.0, 1.4))))
+                .isNotEmpty()
+                .isEqualTo(engineOf.apply(plain).replayAt(T0, TwinScales.neutral(), Map.of()));
+    }
+
+    @Test
+    void strengthFactorRaisesTheReplayedRise() {
+        PredictionReplayEngine engine = foodEngine(new PredictionReplayEngine.Config(), true);
+
+        double plain = maxPredicted(engine.replayAt(T0, TwinScales.neutral(), Map.of()));
+        double stronger = maxPredicted(engine.replayAt(T0, TwinScales.neutral(),
+                Map.of("7", new FoodFactor(1.0, 1.4))));
+
+        assertThat(stronger).isGreaterThan(plain);
+    }
+
+    @Test
+    void configFactorsApplyToEveryAnchor() {
+        PredictionReplayEngine.Config withFactors = new PredictionReplayEngine.Config();
+        withFactors.foodFactors = Map.of("7", new FoodFactor(1.0, 1.4));
+
+        PredictionReplayEngine plain = foodEngine(new PredictionReplayEngine.Config(), true);
+        PredictionReplayEngine factored = foodEngine(withFactors, true);
+
+        assertThat(factored.replay(TwinScales.neutral())).isNotEqualTo(plain.replay(TwinScales.neutral()));
+        assertThat(factored.replayAt(T0, TwinScales.neutral()))
+                .isNotEqualTo(plain.replayAt(T0, TwinScales.neutral()));
     }
 
     private static HovorkaGlucosePredictionService rawPredictor() {

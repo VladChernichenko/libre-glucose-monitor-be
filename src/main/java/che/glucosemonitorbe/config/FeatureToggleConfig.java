@@ -56,4 +56,16 @@ public class FeatureToggleConfig {
     // the catalog curve out-of-sample. Off by default until validated on real data.
     private boolean personalInsulinCurveEnabled = false;
 
+    // Switch A: the pre-bolus wait is chosen by time in the tight range (TightRangeWaitScore) instead
+    // of the squared-deviation cost. Off by default.
+    private boolean tightRangeWaitScoringEnabled = false;
+
+    // Switch B: the twin fits a person-wide meal absorption speed (tMaxGScale) with the meal scale and
+    // applies it to the Gamma kernels. Needs gamma-absorption-enabled too. Off by default.
+    private boolean twinAbsorptionSpeedEnabled = false;
+
+    // Switch C: learned per-food speed/strength factors (APPLIED rows) reshape that food's meals in the
+    // Gamma forecast. Needs gamma-absorption-enabled too. Off by default.
+    private boolean personalFoodResponseEnabled = false;
+
 }

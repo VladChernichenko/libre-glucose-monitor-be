@@ -137,7 +137,7 @@ public class MealEpisodeBuilder {
                 e.setGi(n.getEstimatedGi());
                 boolean hasText = meal.getDetailedInput() != null && !meal.getDetailedInput().isBlank();
                 if (!hasText && n.getFoodMassBreakdown() != null) {
-                    n.getFoodMassBreakdown().forEach(f -> addIfText(food, f.getMassG() > 0
+                    n.getFoodMassBreakdown().forEach(f -> addIfText(food, f.getMassG() != null && f.getMassG() > 0
                             ? f.getLabel() + " " + Math.round(f.getMassG()) + " g" : f.getLabel()));
                 }
             } catch (Exception ex) {

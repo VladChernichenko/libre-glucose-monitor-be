@@ -119,6 +119,7 @@ public class HovorkaParameterService {
 
     private final UserSettingsService        userSettingsService;
     private final DigitalTwinService         digitalTwinService;
+    private final che.glucosemonitorbe.config.FeatureToggleConfig toggles;
 
     /**
      * Builds the user's {@link HovorkaParameters} for <b>predictions</b>, applying the learned
@@ -130,8 +131,10 @@ public class HovorkaParameterService {
     @Transactional(readOnly = true)
     public HovorkaParameters buildForUser(UUID userId) {
         HovorkaParameters base = buildRawForUser(userId);
+        // The stored speed reaches the forecast only with switch B and the Gamma kernel it scales.
+        boolean applySpeed = toggles.isTwinAbsorptionSpeedEnabled() && toggles.isGammaAbsorptionEnabled();
         return digitalTwinService.activeScales(userId)
-                .map(scales -> applyScales(base, scales))
+                .map(scales -> applyScales(base, scales, applySpeed))
                 .orElse(base);
     }
 
@@ -192,17 +195,17 @@ public class HovorkaParameterService {
      * production EGP0) to a base parameter set. {@code isf} stays unscaled - see
      * {@link #buildForUser}. {@code egpScale} reaches the ODE through
      * {@code p.egp0()}: buildWithParams uses that field when a basal dose is active, and still
-     * forces EGP to F01 when the basal log is silent. {@code tMaxGScale} is not wired in: the gut
-     * time constant is adjusted per meal (multiplied by the fiber factor, replaced for a rescue
-     * carb), see {@link TwinScales}.
+     * forces EGP to F01 when the basal log is silent. {@code tMaxGScale} becomes the Gamma kernel's
+     * time scale only when {@code applySpeed}; otherwise it stays 1.0, see {@link TwinScales}.
      */
-    private static HovorkaParameters applyScales(HovorkaParameters p, TwinScales s) {
+    private static HovorkaParameters applyScales(HovorkaParameters p, TwinScales s, boolean applySpeed) {
         TwinScales c = s.clamped();
         return new HovorkaParameters(
                 p.vG(), p.f01(),
                 p.egpNet() * c.egpScale(),
                 p.egp0()   * c.egpScale(),
                 p.k12(), p.k21(),
-                p.tMaxG(), p.aG() * c.agScale(), p.isf(), p.weightKg());
+                p.tMaxG(), p.aG() * c.agScale(), p.isf(), p.weightKg(),
+                applySpeed ? c.tMaxGScale() : 1.0);
     }
 }

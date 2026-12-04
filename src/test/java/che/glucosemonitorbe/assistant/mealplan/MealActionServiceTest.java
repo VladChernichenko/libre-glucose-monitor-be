@@ -168,6 +168,26 @@ class MealActionServiceTest {
     }
 
     @Test
+    void eatingWritesThePlannedBreakdownIntoTheNote() throws Exception {
+        ChatMessage m = planMessage();
+        ObjectNode payload = (ObjectNode) objectMapper.readTree(m.getPayload());
+        ((ObjectNode) payload.get("meal")).putArray("foods").addObject()
+                .put("label", "buckwheat").put("foodId", 7).put("massG", 60.0).put("carbs", 45.0);
+        m.setPayload(payload.toString());
+        stubDoseNote();
+        service.took(user, m.getId(), 4.5, 15, NOW);
+        stubMealNote();
+
+        service.eating(user, m.getId(), new MealMacros(50.0, 10.0, 28.0, 5.0, null), NOW.plusMinutes(22));
+
+        ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
+        verify(notesService).createNote(eq(user), req.capture());
+        JsonNode profile = objectMapper.readTree(req.getValue().getNutritionProfile());
+        assertEquals(7, profile.get("foodMassBreakdown").get(0).get("foodId").asInt());
+        assertEquals(45.0, profile.get("foodMassBreakdown").get(0).get("carbs").asDouble());
+    }
+
+    @Test
     void eatingSavesMealNoteAtTapTime() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();

@@ -226,7 +226,7 @@ class GammaSnapshotBacktestTest {
         when(prefs.getLongActingDurationHours(any())).thenReturn(BasalInsulinResolver.DEFAULT_DURATION_HOURS);
         DallaManGutModel gut = new DallaManGutModel();
         return new HovorkaGlucosePredictionService(
-                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class)),
+                new HovorkaParameterService(settingsService, mock(DigitalTwinService.class), new FeatureToggleConfig()),
                 new HovorkaOdeSolver(gut), new BasalInsulinResolver(), prefs, gut, settingsService,
                 PredictionResidualProvider.NONE);
     }

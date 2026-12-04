@@ -411,6 +411,74 @@ class FoodCompositionServiceTest {
         verify(catalogRepo, never()).recordMiss("felt dizzy");
     }
 
+    // ---- breakdown with catalog ids ----
+
+    @Test
+    void breakdownCarriesCatalogIdForExactMatch() throws Exception {
+        long buckwheatId = TestCatalogs.fromLegacySeed().findExact("buckwheat").foodId();
+        NutritionSnapshot n = service().compose(List.of(new FoodPortion("buckwheat", 150, false, null),
+                new FoodPortion("milk", 200, false, null)));
+        assertEquals(n.getNormalizedFoods(), n.getFoodMassBreakdown().stream()
+                .map(NutritionSnapshot.FoodMassBreakdown::getLabel).toList());
+        assertEquals(buckwheatId, n.getFoodMassBreakdown().get(0).getFoodId());
+        assertEquals(150.0, n.getFoodMassBreakdown().get(0).getMassG(), 0.001);
+        assertEquals(n.getTotalCarbs(), n.getFoodMassBreakdown().stream()
+                .mapToDouble(NutritionSnapshot.FoodMassBreakdown::getCarbs).sum(), 0.11);
+    }
+
+    @Test
+    void guessedMatchHasNoFoodId() throws Exception {
+        NutritionSnapshot n = service().compose(List.of(new FoodPortion("dried apricots", 40, false, null)));
+        assertFalse(n.getInexactMatches().isEmpty());
+        assertNull(n.getFoodMassBreakdown().get(0).getFoodId());
+    }
+
+    @Test
+    void usdaMatchKeepsItsFoodId() throws Exception {
+        CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
+        when(enrichment.enrich(eq("dried apricots"), any()))
+                .thenReturn(Optional.of(usdaFood("apricots, dried, sulfured, uncooked", 62.6)));
+        NutritionSnapshot n = serviceWith(enrichment, null)
+                .compose(List.of(new FoodPortion("dried apricots", 100, false, null)));
+        assertEquals(5000L, n.getFoodMassBreakdown().get(0).getFoodId());
+    }
+
+    @Test
+    void offProductHasNoFoodIdButKeepsItsName() throws Exception {
+        OpenFoodFactsService off = mock(OpenFoodFactsService.class);
+        OFFProductDto product = packagedBar();
+        when(off.searchProducts("Protein Bar XYZ", 5)).thenReturn(List.of(product));
+        when(off.toNutritionSnapshot(eq(product), eq(50.0))).thenReturn(NutritionSnapshot.builder()
+                .source("OPEN_FOOD_FACTS").totalCarbs(20.0).fiber(2.5).protein(10.0).fat(5.0)
+                .normalizedFoods(List.of("Protein Bar XYZ")).build());
+        NutritionSnapshot n = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 50, false, null)));
+        NutritionSnapshot.FoodMassBreakdown b = n.getFoodMassBreakdown().get(0);
+        assertNull(b.getFoodId());
+        assertEquals("Protein Bar XYZ", b.getOffProductName());
+        assertEquals(20.0, b.getCarbs(), 0.001);
+    }
+
+    @Test
+    void unmatchedItemWithoutGramsHasNullMass() throws Exception {
+        NutritionSnapshot n = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 0, false, null)));
+        assertNull(n.getFoodMassBreakdown().get(0).getMassG());
+        NutritionSnapshot g = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 80, false, null)));
+        assertEquals(80.0, g.getFoodMassBreakdown().get(0).getMassG(), 0.001);
+    }
+
+    @Test
+    void offItemWithoutGramsHasNullMass() throws Exception {
+        OpenFoodFactsService off = mock(OpenFoodFactsService.class);
+        OFFProductDto product = packagedBar();
+        when(off.searchProducts("Protein Bar XYZ", 5)).thenReturn(List.of(product));
+        when(off.toNutritionSnapshot(eq(product), eq(50.0))).thenReturn(NutritionSnapshot.builder()
+                .source("OPEN_FOOD_FACTS").totalCarbs(20.0).fiber(2.5).protein(10.0).fat(5.0)
+                .normalizedFoods(List.of("Protein Bar XYZ")).build());
+        NutritionSnapshot n = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 0, false, null)));
+        assertNull(n.getFoodMassBreakdown().get(0).getMassG());
+        assertEquals(20.0, n.getFoodMassBreakdown().get(0).getCarbs(), 0.001);
+    }
+
     // ---- lookup order: exact catalog → USDA → last-word guess (marked) → OFF ----
 
     private FoodCompositionService serviceWith(CatalogEnrichmentService enrichment, OpenFoodFactsService off)

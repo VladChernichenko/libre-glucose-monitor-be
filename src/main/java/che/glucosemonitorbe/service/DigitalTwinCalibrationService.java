@@ -24,8 +24,10 @@ import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import che.glucosemonitorbe.repository.UserRepository;
+import che.glucosemonitorbe.service.food.FoodResponseService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,14 +81,31 @@ public class DigitalTwinCalibrationService {
     private final DigitalTwinService digitalTwinService;
     private final FeatureToggleConfig featureToggleConfig;
 
+    /** Switch C: last night's food factors for the replay. Field-injected so that tests may build
+     *  the service with {@code new}. */
+    @Autowired(required = false)
+    private FoodResponseService foodResponseService;
+
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
-    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = DigitalTwinCalibrator::new;
+    java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = null;
+
+    private DigitalTwinCalibrator newCalibrator(DigitalTwinCalibrator.Config cfg) {
+        return calibratorFactory != null ? calibratorFactory.get() : new DigitalTwinCalibrator(cfg);
+    }
+
+    /** Fits the absorption speed only with switch B and the Gamma kernel it scales both on. */
+    DigitalTwinCalibrator.Config calibratorConfig() {
+        DigitalTwinCalibrator.Config cfg = new DigitalTwinCalibrator.Config();
+        cfg.fitAbsorptionSpeed = featureToggleConfig.isTwinAbsorptionSpeedEnabled()
+                && featureToggleConfig.isGammaAbsorptionEnabled();
+        return cfg;
+    }
 
     /**
      * Seed users are non-loginable AZT1D dataset fixtures ({@code azt1d-subject-N@dataset.local}) -
      * excluded from real-user batches so we never spend the nightly compute budget calibrating them.
      */
-    private static final String SEED_EMAIL_PATTERN = "azt1d-subject-%@dataset.local";
+    public static final String SEED_EMAIL_PATTERN = "azt1d-subject-%@dataset.local";
 
     /** Aggregate outcome of a batch calibration pass. */
     public record BatchSummary(int totalUsers, int attempted, int applied, int skipped, int failed) {}
@@ -180,9 +199,14 @@ public class DigitalTwinCalibrationService {
         List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId, windowStart, nowUserWall);
         List<PredictionReplayEngine.Event> events = new ArrayList<>(notes.size());
         boolean nutritionAware = featureToggleConfig.isNutritionAwarePredictionEnabled();
+        // Switch C: the replay applies last night's APPLIED food factors, as the live forecast does
+        // (which carries food shares only with nutrition-aware prediction on).
+        boolean foodFactors = foodResponseService != null && featureToggleConfig.isPersonalFoodResponseEnabled()
+                && featureToggleConfig.isGammaAbsorptionEnabled() && nutritionAware;
         for (Note n : notes) {
             if (n.getTimestamp() == null) continue;
             PredictionReplayEngine.Event event = toEvent(n, userZone);
+            if (foodFactors) event = event.withFoodShares(foodResponseService.sharesOf(n));
             // The live forecast only reads GI and macros when nutrition-aware prediction is on;
             // the replay must see the same meals it does.
             events.add(nutritionAware ? event : event.withoutNutrition());
@@ -194,6 +218,10 @@ public class DigitalTwinCalibrationService {
         HovorkaGlucosePredictionService rawPredictor = new HovorkaGlucosePredictionService(
                 paramService, odeSolver, basalResolver, insulinPrefsService, gutModel,
                 userSettingsService, PredictionResidualProvider.NONE);
+        // One config per run: the replay runs the Gamma kernel exactly when the fit is asked for the
+        // absorption speed (switch B and Gamma) or food factors apply (switch C), which act only there.
+        DigitalTwinCalibrator.Config calibratorCfg = calibratorConfig();
+        rawPredictor.setGammaAbsorptionEnabled(calibratorCfg.fitAbsorptionSpeed || foodFactors);
 
         // -- Temporal split: fit on the earlier part, score on the later part ----
         int boundary = (int) Math.floor(cgm.size() * TRAIN_FRACTION);
@@ -209,13 +237,14 @@ public class DigitalTwinCalibrationService {
         PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
         cfg.basalDurationHours = insulinPrefsService.getLongActingDurationHours(userId);
         cfg.curveByCode = insulinPrefsService.rapidCurveByCode(userId);
+        if (foodFactors) cfg.foodFactors = foodResponseService.appliedFactors(userId);
         PredictionReplayEngine train = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, trainCgm, events, cfg, activity, userZone);
         PredictionReplayEngine val = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, valCgm, events, cfg, activity, userZone);
 
         // -- Fit -----------------------------------------------------------------
-        DigitalTwinCalibrator.Result result = calibratorFactory.get().calibrate(train, val);
+        DigitalTwinCalibrator.Result result = newCalibrator(calibratorCfg).calibrate(train, val);
 
         // -- Activity gains: fitted against the scales live forecasts will actually use - the
         // twin's when it is applied, neutral when it is not (live then runs the raw model).
@@ -227,7 +256,7 @@ public class DigitalTwinCalibrationService {
                             && PredictionReplayEngine.toEpochMs(n.getTimestamp(), userZone) <= trainEndMs)
                     .count();
             TwinScales fixed = result.improved() ? result.scales() : TwinScales.neutral();
-            activityFit = calibratorFactory.get().fitActivity(train, val, fixed, activityCount);
+            activityFit = newCalibrator(calibratorCfg).fitActivity(train, val, fixed, activityCount);
         }
 
         persist(userId, result, activityFit, now);
@@ -237,9 +266,10 @@ public class DigitalTwinCalibrationService {
             fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
                     events, cfg.basalDurationHours, activity, userZone, now);
         }
-        log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{})",
+        log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{}, tMaxG×{})",
                 userId, result.status(),
-                round(result.scales().isfScale()), round(result.scales().agScale()));
+                round(result.scales().isfScale()), round(result.scales().agScale()),
+                round(result.scales().tMaxGScale()));
         return result;
     }
 
@@ -277,7 +307,7 @@ public class DigitalTwinCalibrationService {
                 .count();
         TwinScales fixed = result.improved() ? result.scales() : TwinScales.neutral();
         DigitalTwinCalibrator.CurveFit fit =
-                calibratorFactory.get().fitInsulinCurve(train, val, fixed, code, doseCount);
+                newCalibrator(new DigitalTwinCalibrator.Config()).fitInsulinCurve(train, val, fixed, code, doseCount);
 
         che.glucosemonitorbe.entity.UserInsulinCurve row = insulinCurveRepository
                 .findByUserIdAndInsulinCode(userId, code)
@@ -301,7 +331,7 @@ public class DigitalTwinCalibrationService {
      * spans a transition twice a year), else the raw offset they last reported, else UTC - which
      * reproduces the behaviour from before the offset was persisted.
      */
-    private java.time.ZoneId resolveUserZone(UserSettingsDTO settings, UUID userId) {
+    public java.time.ZoneId resolveUserZone(UserSettingsDTO settings, UUID userId) {
         if (settings == null) return ZoneOffset.UTC;
         String tz = settings.getTimezone();
         Integer offsetMinutes = settings.getUtcOffsetMinutes();
@@ -431,7 +461,7 @@ public class DigitalTwinCalibrationService {
      *
      * <p>Package-private and static so that survival is directly testable, matching {@link #macro}.
      */
-    static PredictionReplayEngine.Event toEvent(Note n, java.time.ZoneId userZone) {
+    public static PredictionReplayEngine.Event toEvent(Note n, java.time.ZoneId userZone) {
         String profile = n.getNutritionProfile();
         double carbs   = n.getCarbs()   != null ? n.getCarbs()   : 0.0;
         double insulin = n.getInsulin() != null ? n.getInsulin() : 0.0;

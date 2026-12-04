@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -45,4 +46,10 @@ public class CarbsEntry {
     private Boolean fattyMeal;
     /** Empirical twin: absorbs on the faster fruit curve. Null = no. */
     private Boolean fruit;
+    /** Carbs per catalog food, from the note's nutrition snapshot. Null for rescue or unknown. */
+    private List<FoodShare> foodShares;
+    /** Learned per-food Gamma speed scale (above 1 = slower). Null = 1.0. */
+    private Double foodSpeedScale;
+    /** Learned per-food Gamma strength scale. Null = 1.0. */
+    private Double foodStrengthScale;
 }

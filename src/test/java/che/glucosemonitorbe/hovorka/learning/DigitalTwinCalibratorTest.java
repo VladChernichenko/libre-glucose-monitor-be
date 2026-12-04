@@ -145,8 +145,7 @@ class DigitalTwinCalibratorTest {
         assertThat(DigitalTwinCalibrator.pinnedScale(new TwinScales(0.5, 0.9, 1.0, 1.0))).isEqualTo("isfScale");
         assertThat(DigitalTwinCalibrator.pinnedScale(new TwinScales(1.2, 2.0, 1.0, 1.0))).isEqualTo("agScale");
         assertThat(DigitalTwinCalibrator.pinnedScale(new TwinScales(1.2, 0.9, 1.0, 0.5))).isEqualTo("egpScale");
-        // tMaxGScale is never fitted, so its neutral value is not a pinned one even at a bound.
-        assertThat(DigitalTwinCalibrator.pinnedScale(new TwinScales(1.2, 0.9, 0.5, 1.0))).isNull();
+        assertThat(DigitalTwinCalibrator.pinnedScale(new TwinScales(1.2, 0.9, 0.5, 1.0))).isEqualTo("tMaxGScale");
     }
 
     // -- Insulin curve stage: [peakScale, diaScale] on corrections, on top of fixed scales --------
@@ -259,6 +258,62 @@ class DigitalTwinCalibratorTest {
      * jointly identifiable. Predictions equal the clean actual when scales are at their true values;
      * a fraction of anchors are corrupted with a one-sided offset to emulate mis-logged data.
      */
+    @Test
+    void fitsSpeedOnlyWhenAsked() {
+        AnchorSampleSource train = new SpeedSource(240, 1.4, 11L);
+        AnchorSampleSource val   = new SpeedSource(120, 1.4, 12L);
+        DigitalTwinCalibrator.Config on = new DigitalTwinCalibrator.Config();
+        on.fitAbsorptionSpeed = true;
+
+        assertThat(new DigitalTwinCalibrator(on).calibrate(train, val).scales().tMaxGScale())
+                .isCloseTo(1.4, within(0.08));
+        assertThat(new DigitalTwinCalibrator().calibrate(train, val).scales().tMaxGScale())
+                .isEqualTo(1.0);
+    }
+
+    @Test
+    void speedPinnedAtBoundIsNotApplied() {
+        AnchorSampleSource train = new SpeedSource(240, 2.6, 13L);
+        AnchorSampleSource val   = new SpeedSource(120, 2.6, 14L);
+        DigitalTwinCalibrator.Config on = new DigitalTwinCalibrator.Config();
+        on.fitAbsorptionSpeed = true;
+
+        DigitalTwinCalibrator.Result r = new DigitalTwinCalibrator(on).calibrate(train, val);
+
+        assertThat(r.improved()).isFalse();
+        assertThat(r.status()).contains("tMaxGScale pinned");
+    }
+
+    /** Meal anchors only: err = a1 (ag - 1.2) + a2 (tMaxG - trueT), with per-sample mixed weights. */
+    private static final class SpeedSource implements AnchorSampleSource {
+        private final double[] base, noise, aAg, aT;
+        private final double trueT;
+
+        SpeedSource(int n, double trueT, long seed) {
+            this.trueT = trueT;
+            Random rnd = new Random(seed);
+            base = new double[n]; noise = new double[n]; aAg = new double[n]; aT = new double[n];
+            for (int i = 0; i < n; i++) {
+                base[i] = 6.0 + 4.0 * rnd.nextDouble();
+                noise[i] = 0.2 * rnd.nextGaussian();
+                aAg[i] = 1.0 + 2.0 * rnd.nextDouble();
+                aT[i] = 3.0 - aAg[i] + 0.5 * rnd.nextDouble();
+            }
+        }
+
+        @Override public int anchorCount() { return base.length; }
+
+        @Override public List<AnchorSample> replay(TwinScales s) {
+            List<AnchorSample> out = new ArrayList<>(base.length);
+            for (int i = 0; i < base.length; i++) {
+                double predicted = base[i] + aAg[i] * (s.agScale() - 1.2)
+                        + aT[i] * (s.tMaxGScale() - trueT) + noise[i];
+                out.add(new AnchorSample(60, predicted, base[i], base[i], Regime.MEAL, i % 24));
+            }
+            return out;
+        }
+    }
+
     private static final class SyntheticSource implements AnchorSampleSource {
         private final double[] cleanActual;
         private final double[] noise;

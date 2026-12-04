@@ -14,8 +14,11 @@ import che.glucosemonitorbe.hovorka.learning.TwinScales;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
+import che.glucosemonitorbe.hovorka.learning.AnchorSample;
+import che.glucosemonitorbe.hovorka.learning.AnchorSampleSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -25,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -160,5 +164,53 @@ class DigitalTwinActivityStageTest {
         notesAre(activity(firstMs + 10 * STEP_MS));
         calibration.calibrateUser(USER);
         verify(fitter).fitActivity(any(), any(), eq(fitted), anyInt());
+    }
+
+    // -- The replay predictor runs Gamma exactly when the fit is asked for the speed (switch B) --
+
+    /** Replays the training engine the fitter received at neutral and at a slower speed scale. */
+    private boolean speedScaleMovesTheReplay() {
+        // The real replay needs a real solver, gut model and basal resolver (the fitter stays mocked).
+        che.glucosemonitorbe.hovorka.DallaManGutModel gut = new che.glucosemonitorbe.hovorka.DallaManGutModel();
+        UserInsulinPreferencesService prefs = mock(UserInsulinPreferencesService.class);
+        when(prefs.getRapidIobParameters(USER))
+                .thenReturn(new che.glucosemonitorbe.dto.RapidInsulinIobParameters(4.5, 55.0));
+        HovorkaParameterService params = mock(HovorkaParameterService.class);
+        double w = HovorkaParameters.DEFAULT_WEIGHT;
+        when(params.buildRawForUser(USER)).thenReturn(new HovorkaParameters(
+                HovorkaParameters.VG_PER_KG * w, HovorkaParameters.F01_PER_KG * w, HovorkaParameters.F01_PER_KG * w,
+                HovorkaParameters.EGP0_PER_KG * w, HovorkaParameters.K12_POP, HovorkaParameters.K21_POP,
+                45 / HovorkaParameterService.HALF_LIFE_TO_TMAX_G, 1.0, 2.2, w));
+        calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null, twinRepo, null, null,
+                params, new che.glucosemonitorbe.hovorka.HovorkaOdeSolver(gut), gut,
+                new che.glucosemonitorbe.hovorka.BasalInsulinResolver(),
+                prefs, settings, mock(DigitalTwinService.class), toggles);
+        calibration.calibratorFactory = () -> fitter;
+        twinImproved(false, TwinScales.neutral());
+        notesAre(meal(firstMs + 30 * STEP_MS));
+        calibration.calibrateUser(USER);
+        ArgumentCaptor<AnchorSampleSource> train = ArgumentCaptor.forClass(AnchorSampleSource.class);
+        verify(fitter).calibrate(train.capture(), any());
+        List<AnchorSample> neutral = train.getValue().replay(TwinScales.neutral());
+        List<AnchorSample> slower = train.getValue().replay(new TwinScales(1.0, 1.0, 1.5, 1.0));
+        assertThat(neutral).isNotEmpty();
+        for (int i = 0; i < neutral.size(); i++) {
+            if (neutral.get(i).predicted() != slower.get(i).predicted()) return true;
+        }
+        return false;
+    }
+
+    @Test
+    void replayRunsGammaWhenSwitchBAndGammaAreOn() {
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(true);
+        when(toggles.isGammaAbsorptionEnabled()).thenReturn(true);
+        assertThat(speedScaleMovesTheReplay()).isTrue();
+    }
+
+    @Test
+    void replayStaysDallaManWhenSwitchBIsOff() {
+        when(toggles.isTwinAbsorptionSpeedEnabled()).thenReturn(false);
+        when(toggles.isGammaAbsorptionEnabled()).thenReturn(true);
+        assertThat(speedScaleMovesTheReplay()).isFalse();
     }
 }
