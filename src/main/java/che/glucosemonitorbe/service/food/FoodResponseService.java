@@ -27,7 +27,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Switch C: reads a user's APPLIED per-food factors (current absorption model) and reshapes the
- * Gamma meal kernels of the live forecast with them. Inert unless C and Gamma are both on.
+ * Gamma meal kernels of the live forecast with them. Inert unless C, Gamma and nutrition-aware prediction
+ * are all on (R15: without nutrition-aware the live forecast carries no food shares).
  */
 @Slf4j
 @Service
@@ -55,10 +56,11 @@ public class FoodResponseService {
     private final Map<UUID, Cached> cache = new ConcurrentHashMap<>();
 
     private boolean active() {
-        return toggles.isPersonalFoodResponseEnabled() && toggles.isGammaAbsorptionEnabled();
+        return toggles.isPersonalFoodResponseEnabled() && toggles.isGammaAbsorptionEnabled()
+                && toggles.isNutritionAwarePredictionEnabled();
     }
 
-    /** APPLIED factors of the current absorption model keyed by food id; empty unless C and Gamma are on. */
+    /** APPLIED factors of the current absorption model keyed by food id; empty unless {@link #active()}. */
     public Map<String, FoodFactor> appliedFactors(UUID userId) {
         return active() ? load(userId).factors() : Map.of();
     }
@@ -86,20 +88,31 @@ public class FoodResponseService {
         cache.remove(userId);
     }
 
-    /** Sets each entry's food speed and strength from the blend of its foods' APPLIED factors. */
+    /**
+     * Sets each entry's food speed and strength from the blend of its foods' APPLIED factors. Optional for
+     * the live forecast: when reading or blending the factors fails, it is logged and every entry is left
+     * without factors (all blends are computed before any entry is touched).
+     */
     public void applyTo(UUID userId, List<CarbsEntry> entries) {
-        Map<String, FoodFactor> applied = appliedFactors(userId);
-        if (applied.isEmpty()) {
+        List<FoodFactor> blends = new ArrayList<>(entries.size());
+        try {
+            Map<String, FoodFactor> applied = appliedFactors(userId);
+            if (applied.isEmpty()) {
+                return;
+            }
+            for (CarbsEntry e : entries) {
+                blends.add(e.getFoodShares() == null ? FoodFactor.NEUTRAL
+                        : FoodFactorBlend.blend(e.getFoodShares(), applied::get));
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Personal food factors unavailable for user {} - forecasting without them", userId, ex);
             return;
         }
-        for (CarbsEntry e : entries) {
-            if (e.getFoodShares() == null) {
-                continue;
-            }
-            FoodFactor f = FoodFactorBlend.blend(e.getFoodShares(), applied::get);
+        for (int i = 0; i < entries.size(); i++) {
+            FoodFactor f = blends.get(i);
             if (f != FoodFactor.NEUTRAL) {
-                e.setFoodSpeedScale(f.speed());
-                e.setFoodStrengthScale(f.strength());
+                entries.get(i).setFoodSpeedScale(f.speed());
+                entries.get(i).setFoodStrengthScale(f.strength());
             }
         }
     }

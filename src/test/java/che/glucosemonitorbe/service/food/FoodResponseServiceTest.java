@@ -43,6 +43,7 @@ class FoodResponseServiceTest {
         toggles = new FeatureToggleConfig();
         toggles.setPersonalFoodResponseEnabled(true);
         toggles.setGammaAbsorptionEnabled(true);
+        toggles.setNutritionAwarePredictionEnabled(true);
         service = new FoodResponseService(repo, toggles, catalog, new ObjectMapper());
     }
 
@@ -86,6 +87,36 @@ class FoodResponseServiceTest {
         applied(row(7, FoodStatus.APPLIED, 1.2, 1.4));
         assertThat(service.appliedFactors(USER)).isEmpty();
         verify(repo, never()).findByUserIdAndStatusAndAbsorptionModel(any(), any(), anyString());
+    }
+
+    @Test
+    void nutritionAwareOffAppliesNothing() {   // R15: without it the live forecast carries no food shares
+        toggles.setNutritionAwarePredictionEnabled(false);
+        applied(row(7, FoodStatus.APPLIED, 1.2, 1.4));
+        List<CarbsEntry> entries = List.of(entry(new FoodShare("7", 30)));
+
+        service.applyTo(USER, entries);
+
+        assertThat(entries.get(0).getFoodSpeedScale()).isNull();
+        assertThat(entries.get(0).getFoodStrengthScale()).isNull();
+        assertThat(service.appliedFactors(USER)).isEmpty();
+        assertThat(service.mainAppliedFood(USER, List.of(item("Rice", 7L, 40)))).isEmpty();
+        verify(repo, never()).findByUserIdAndStatusAndAbsorptionModel(any(), any(), anyString());
+    }
+
+    @Test
+    void aRepositoryFailureLeavesTheForecastWithoutFactors() {   // C6: never reaches the live forecast
+        when(repo.findByUserIdAndStatusAndAbsorptionModel(USER, FoodStatus.APPLIED, "GAMMA"))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db down"));
+        List<CarbsEntry> entries = List.of(entry(new FoodShare("7", 30)), entry(new FoodShare("8", 30)));
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> service.applyTo(USER, entries))
+                .doesNotThrowAnyException();
+
+        assertThat(entries).allSatisfy(e -> {
+            assertThat(e.getFoodSpeedScale()).isNull();
+            assertThat(e.getFoodStrengthScale()).isNull();
+        });
     }
 
     @Test
