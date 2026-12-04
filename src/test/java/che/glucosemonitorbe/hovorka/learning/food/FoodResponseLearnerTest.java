@@ -190,6 +190,42 @@ class FoodResponseLearnerTest {
         assertThatThrownBy(() -> fits.put("9", null)).isInstanceOf(UnsupportedOperationException.class);
     }
 
+    @Test
+    void aFoodWhoseReplayThrowsOrGivesNaNFailsAloneAndStaysOutOfTheNormalization() {
+        List<Long> meals7 = meals(6, BASE_7);
+        List<Long> meals8 = meals(4, BASE_8);
+        // Food 8 weighs 10 % of the 90-day carbs: had its fit entered the normalization it would move 7's factor.
+        Map<String, Double> carbs90 = Map.of("7", 60.0, "8", 600.0);
+        var good = new SyntheticReplay().food("7", TRUTH, meals7).food("8", new FoodFactor(1.5, 1.5), meals8);
+        FoodFit without8 = new FoodResponseLearner(good)
+                .learn(new Input(Map.of("7", meals7), Map.of(), carbs90, TOTAL_CARBS_90)).get("7");
+        assertThat(without8.status()).isEqualTo(FoodStatus.APPLIED);
+
+        FoodResponseLearner.MealReplay throwing = (meal, factors) -> {
+            if (meals8.contains(meal)) throw new IllegalStateException("LM blew up on food 8");
+            return good.replay(meal, factors);
+        };
+        FoodResponseLearner.MealReplay nan = (meal, factors) -> meals8.contains(meal)
+                ? good.samples(meal, factors).stream().map(s -> new AnchorSample(s.horizonMin(), Double.NaN,
+                        s.actual(), s.baseline(), s.regime(), s.hourOfDay())).toList()
+                : good.replay(meal, factors);
+        for (FoodResponseLearner.MealReplay replay : List.of(throwing, nan)) {
+            Map<String, FoodFit> fits = new FoodResponseLearner(replay)
+                    .learn(new Input(Map.of("7", meals7, "8", meals8), Map.of(), carbs90, TOTAL_CARBS_90));
+
+            FoodFit fit7 = fits.get("7");
+            assertThat(fit7.status()).isEqualTo(FoodStatus.APPLIED);
+            assertThat(fit7.factor()).isEqualTo(without8.factor());
+            assertThat(fit7.maePersonal()).isEqualTo(without8.maePersonal());
+            FoodFit fit8 = fits.get("8");
+            assertThat(fit8.status()).isEqualTo(FoodStatus.NOT_BETTER);
+            assertThat(fit8.factor()).isEqualTo(FoodFactor.NEUTRAL);
+            assertThat(fit8.cleanMeals()).isEqualTo(4);
+            assertThat(fit8.maeCatalog()).isNaN();
+            assertThat(fit8.maePersonal()).isNaN();
+        }
+    }
+
     private static void assertSameErrors(List<AnchorSample> actual, List<AnchorSample> expected) {
         assertThat(actual).hasSameSizeAs(expected);
         for (int i = 0; i < expected.size(); i++) {

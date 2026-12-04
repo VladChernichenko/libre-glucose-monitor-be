@@ -80,22 +80,46 @@ public final class FoodResponseLearner {
         this.replay = Objects.requireNonNull(replay, "replay");
     }
 
-    /** One entry per food with at least one clean meal, sorted by food key; unmodifiable. */
+    /**
+     * One food's work before normalization: its full fit, the leave-one-meal-out refit per meal (index-aligned
+     * with the meals) and each meal's catalog-side (neutral) replay. All finite.
+     */
+    private record Fitted(FoodFactor raw, List<FoodFactor> leaveOneOut, List<List<AnchorSample>> catalog) {}
+
+    /**
+     * One entry per food with at least one clean meal, sorted by food key; unmodifiable. Each food fails
+     * alone: a food whose fit or replay throws, or gives a non-finite factor or error, is NOT_BETTER at
+     * {@link FoodFactor#NEUTRAL} and stays out of the normalization, so it never moves another food's factor.
+     */
     public Map<String, FoodFit> learn(Input in) {
         SortedMap<String, List<Long>> meals = mealsByFood(in.cleanMeals());
-        Map<String, FoodFactor> raw = new TreeMap<>();
+        Map<String, FoodFit> out = new TreeMap<>();
+        Map<String, Fitted> fitted = new TreeMap<>();
         meals.forEach((food, list) -> {
-            if (list.size() >= MIN_CLEAN_MEALS) {
-                raw.put(food, fitRaw(food, list, in.fixedFactors()));
+            if (list.size() < MIN_CLEAN_MEALS) {
+                out.put(food, new FoodFit(food, FoodFactor.NEUTRAL, list.size(), Double.NaN, Double.NaN,
+                        FoodStatus.LEARNING, List.of()));
+                return;
+            }
+            try {
+                Fitted f = fit(food, list, in.fixedFactors());
+                if (f != null) fitted.put(food, f);
+                else out.put(food, failed(food, list.size()));
+            } catch (RuntimeException e) {   // e.g. an LM ConvergenceException on one food's replay
+                out.put(food, failed(food, list.size()));
             }
         });
+        Map<String, FoodFactor> raw = new TreeMap<>();
+        fitted.forEach((food, f) -> raw.put(food, f.raw()));
         Normalization norm = FoodFactorNormalizer.of(raw, in.carbs90ByFood(), in.totalCarbs90());
 
-        Map<String, FoodFit> out = new TreeMap<>();
-        meals.forEach((food, list) -> out.put(food, raw.containsKey(food)
-                ? gate(food, list, raw.get(food), norm, in.fixedFactors())
-                : new FoodFit(food, FoodFactor.NEUTRAL, list.size(), Double.NaN, Double.NaN,
-                        FoodStatus.LEARNING, List.of())));
+        fitted.forEach((food, f) -> {
+            try {
+                out.put(food, gate(food, meals.get(food), f, norm, in.fixedFactors()));
+            } catch (RuntimeException e) {
+                out.put(food, failed(food, meals.get(food).size()));
+            }
+        });
         return Collections.unmodifiableMap(out);
     }
 
@@ -105,35 +129,69 @@ public final class FoodResponseLearner {
         return factorOf(q);
     }
 
-    /** Leave-one-meal-out scoring and the APPLIED gate for one fitted food. */
-    private FoodFit gate(String food, List<Long> meals, FoodFactor raw, Normalization norm,
+    /**
+     * Full fit, then per meal the refit on the other meals and the held-out meal's catalog replay. Null when
+     * any factor or catalog error is non-finite (the food then fails alone).
+     */
+    private Fitted fit(String food, List<Long> meals, Map<String, FoodFactor> fixed) {
+        FoodFactor raw = fitRaw(food, meals, fixed);
+        if (!finite(raw)) return null;
+        Map<String, FoodFactor> catalogFactors = with(fixed, food, FoodFactor.NEUTRAL);
+        List<FoodFactor> loo = new ArrayList<>(meals.size());
+        List<List<AnchorSample>> catalog = new ArrayList<>(meals.size());
+        for (Long meal : meals) {
+            List<Long> others = meals.stream().filter(m -> !m.equals(meal)).toList();
+            FoodFactor refit = fitRaw(food, others, fixed);
+            List<AnchorSample> held = List.copyOf(samples(meal, catalogFactors));
+            if (!finite(refit) || !finiteErrors(held)) return null;
+            loo.add(refit);
+            catalog.add(held);
+        }
+        return new Fitted(raw, List.copyOf(loo), List.copyOf(catalog));
+    }
+
+    /**
+     * Leave-one-meal-out scoring and the APPLIED gate for one fitted food: each held-out meal replayed at its
+     * refit factor rescaled with the full fit's normalization, against its catalog replay.
+     */
+    private FoodFit gate(String food, List<Long> meals, Fitted f, Normalization norm,
                          Map<String, FoodFactor> fixed) {
-        List<HeldOut> heldOut = leaveOneOut(food, meals, norm, fixed);
+        List<HeldOut> heldOut = new ArrayList<>(meals.size());
+        for (int i = 0; i < meals.size(); i++) {
+            long meal = meals.get(i);
+            List<AnchorSample> personal = List.copyOf(samples(meal, with(fixed, food, norm.apply(f.leaveOneOut().get(i)))));
+            if (!finiteErrors(personal)) return failed(food, meals.size());
+            heldOut.add(new HeldOut(meal, f.catalog().get(i), personal));
+        }
+        heldOut = List.copyOf(heldOut);
         double maeCatalog = mae(heldOut, HeldOut::catalog);
         double maePersonal = mae(heldOut, HeldOut::personal);
         if (Double.isNaN(maeCatalog) || Double.isNaN(maePersonal)) {   // nothing to score: never applied
             return new FoodFit(food, FoodFactor.NEUTRAL, meals.size(), maeCatalog, maePersonal,
                     FoodStatus.NOT_BETTER, heldOut);
         }
-        FoodFactor factor = norm.apply(raw);
+        FoodFactor factor = norm.apply(f.raw());
         boolean better = maePersonal <= (1.0 - MIN_GAIN) * maeCatalog;
-        boolean pinned = raw.pinned() || factor.pinned();   // a fit that wanted past a bound is not trusted
+        boolean pinned = f.raw().pinned() || factor.pinned();   // a fit that wanted past a bound is not trusted
         FoodStatus status = better && !pinned ? FoodStatus.APPLIED : FoodStatus.NOT_BETTER;
         return new FoodFit(food, factor, meals.size(), maeCatalog, maePersonal, status, heldOut);
     }
 
-    /** Per meal: refit on the other meals, rescale with the full fit's normalization, replay the held-out meal. */
-    private List<HeldOut> leaveOneOut(String food, List<Long> meals, Normalization norm,
-                                      Map<String, FoodFactor> fixed) {
-        List<HeldOut> out = new ArrayList<>(meals.size());
-        for (Long meal : meals) {
-            List<Long> others = meals.stream().filter(m -> !m.equals(meal)).toList();
-            FoodFactor personal = norm.apply(fitRaw(food, others, fixed));
-            out.add(new HeldOut(meal,
-                    List.copyOf(samples(meal, with(fixed, food, FoodFactor.NEUTRAL))),
-                    List.copyOf(samples(meal, with(fixed, food, personal)))));
+    /** A food that could not be fitted or scored: neutral, never applied, nothing held out. */
+    private static FoodFit failed(String food, int cleanMeals) {
+        return new FoodFit(food, FoodFactor.NEUTRAL, cleanMeals, Double.NaN, Double.NaN, FoodStatus.NOT_BETTER,
+                List.of());
+    }
+
+    private static boolean finite(FoodFactor f) {
+        return Double.isFinite(f.speed()) && Double.isFinite(f.strength());
+    }
+
+    private static boolean finiteErrors(List<AnchorSample> samples) {
+        for (AnchorSample s : samples) {
+            if (!Double.isFinite(s.error())) return false;
         }
-        return List.copyOf(out);
+        return true;
     }
 
     private List<AnchorSample> replayAll(String food, List<Long> meals, Map<String, FoodFactor> fixed,
