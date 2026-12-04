@@ -1,6 +1,8 @@
 package che.glucosemonitorbe.uom;
 
+import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine;
+import che.glucosemonitorbe.service.nutrition.FoodCatalog;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -12,6 +14,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
@@ -63,6 +66,9 @@ public final class T1dUomDataset {
     private static final int MIN_WINDOW_MEALS = 3;
     private static final double WINDOW_RATIO_MIN = 0.6, WINDOW_RATIO_MAX = 1.6;
 
+    static final String FOOD_KEY_PREFIX = "tag:";
+    private static final String NOT_REPORTED = "Not Reported";
+
     private T1dUomDataset() {}
 
     public record Subject(String id,
@@ -82,19 +88,37 @@ public final class T1dUomDataset {
                           boolean plausible) {}
 
     public static List<Subject> loadAll(Path root) throws IOException {
+        return loadAll(root, null);
+    }
+
+    /** As {@link #loadAll(Path)}, with dish-tag food shares and catalog GIs ({@link #load(Path, String, FoodCatalog)}). */
+    public static List<Subject> loadAll(Path root, FoodCatalog catalogOrNull) throws IOException {
         List<Subject> out = new ArrayList<>();
         try (Stream<Path> s = Files.list(root.resolve("Glucose Data"))) {
             for (Path g : s.filter(p -> p.getFileName().toString().matches("UoMGlucose\\d+\\.csv")).sorted().toList()) {
                 String id = g.getFileName().toString().replaceAll("\\D", "");
-                Subject subject = load(root, id);
+                Subject subject = load(root, id, catalogOrNull);
                 if (subject != null) out.add(subject);
             }
         }
         return out;
     }
 
-    /** Null when the subject has no meal or no bolus log (nothing to replay against). */
+    /**
+     * {@link #load(Path, String, FoodCatalog)} without a catalog. Null when the subject has no meal or no bolus
+     * log (nothing to replay against).
+     */
     public static Subject load(Path root, String id) throws IOException {
+        return load(root, id, null);
+    }
+
+    /**
+     * Null when the subject has no meal or no bolus log. Each meal with carbs carries its dish tag
+     * ({@code meal_tag}) as one food share of all its carbs, keyed {@link #foodKey(String)}; a blank or
+     * "Not Reported" tag carries none. With a catalog, a tag whose exact lookup ({@link FoodCatalog#findExact})
+     * has a GI gives the meal that GI; otherwise the meal keeps the default (no GI).
+     */
+    public static Subject load(Path root, String id, FoodCatalog catalogOrNull) throws IOException {
         List<String[]> glucose = read(root.resolve("Glucose Data/UoMGlucose" + id + ".csv"));
         List<String[]> bolus = read(root.resolve("Insulin Data/Bolus Data/UoMBolus" + id + ".csv"));
         List<String[]> basal = read(root.resolve("Insulin Data/Basal Data/UoMBasal" + id + ".csv"));
@@ -140,8 +164,7 @@ public final class T1dUomDataset {
             mealFirst = Math.min(mealFirst, t);
             mealLast = Math.max(mealLast, t);
             mealCount++;
-            events.add(new PredictionReplayEngine.Event(t, Math.max(0, carbs), 0, false,
-                    Math.max(0, prot), Math.max(0, fat), Math.max(0, fibre)));
+            events.add(mealEvent(t, carbs, prot, fat, fibre, r.length > 2 ? r[2] : "", catalogOrNull));
             if (carbs >= MIN_PAIR_CARBS) {
                 double best = 0;
                 for (long[] b : boluses) {
@@ -190,6 +213,31 @@ public final class T1dUomDataset {
                 crAll, cr.size(), win(crB, crAll), win(crL, crAll), win(crD, crAll),
                 isfClin, isfModel, weight, plausible);
         return new Subject(id, cgm, events, p);
+    }
+
+    /** The food key of a dish tag ({@code "tag:"} + lower-cased tag); null for a blank or "Not Reported" tag. */
+    static String foodKey(String tag) {
+        String t = tag == null ? "" : tag.trim();
+        return t.isEmpty() || t.equalsIgnoreCase(NOT_REPORTED) ? null : FOOD_KEY_PREFIX + t.toLowerCase(Locale.ROOT);
+    }
+
+    /** The dish tag of a food key from {@link #foodKey(String)}. */
+    static String dishOf(String foodKey) {
+        return foodKey.substring(FOOD_KEY_PREFIX.length());
+    }
+
+    private static PredictionReplayEngine.Event mealEvent(long t, double carbs, double prot, double fat, double fibre,
+                                                          String tag, FoodCatalog catalog) {
+        String key = foodKey(tag);
+        double gi = 0.0;   // no estimate: the gut model's default
+        if (key != null && catalog != null) {
+            FoodCatalog.Match m = catalog.findExact(dishOf(key));
+            if (m != null && m.gi() != null) gi = m.gi();
+        }
+        PredictionReplayEngine.Event e = new PredictionReplayEngine.Event(t, Math.max(0, carbs), 0, false,
+                Math.max(0, prot), Math.max(0, fat), Math.max(0, fibre), false, gi);
+        // Shares only for carbs > 0, as the live breakdown keeps only items with carbs (FoodShares.of).
+        return key != null && carbs > 0 ? e.withFoodShares(List.of(new FoodShare(key, carbs))) : e;
     }
 
     /** Median per-day long-acting total over days with at least one logged dose. */
