@@ -74,7 +74,8 @@ npm test
 npm run lint
 ```
 
-- ALWAYS run tests after making code changes
+- ALWAYS run tests after making code changes: only the test classes for the changed code and the tests that call it
+- NEVER run the full test suite unless explicitly asked
 - ALWAYS verify build succeeds before committing
 
 ## Security Rules
