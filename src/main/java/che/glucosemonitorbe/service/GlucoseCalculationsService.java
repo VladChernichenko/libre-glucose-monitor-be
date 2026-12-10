@@ -15,6 +15,7 @@ import che.glucosemonitorbe.empirical.EmpiricalTwinEngine;
 import che.glucosemonitorbe.empirical.EmpiricalTwinParams;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
+import che.glucosemonitorbe.hovorka.CgmDeviationModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.ProteinGluconeogenesis;
 import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine;
@@ -516,6 +517,26 @@ public class GlucoseCalculationsService {
         }
     }
 
+    /**
+     * The slope of the user's last few stored CGM readings [mmol/L per minute], which caps the CGM
+     * deviation the forecast carries ({@code CgmDeviationModel.deviationTrend}). NaN (unknown, no
+     * cap) when the trend itself is unknown, the deviation or its cap is off, no source is wired,
+     * there is no fresh pair of readings 3 to 7 minutes apart, or the lookup fails.
+     */
+    private double storedRecentTrend(UUID userId, double trend) {
+        if (cgmFreshnessService == null || !Double.isFinite(trend)
+                || CgmDeviationModel.decayMinutes <= 0 || !CgmDeviationModel.recentSlopeCap) {
+            return Double.NaN;
+        }
+        try {
+            return cgmFreshnessService.freshRecentTrendMmolPerMin(userId, Instant.now()).orElse(Double.NaN);
+        } catch (RuntimeException e) {
+            // The forecast is still valid with the 15-minute trend alone; never fail it over the cap.
+            log.warn("Recent CGM slope unavailable for user={}: {}", userId, e.getMessage(), e);
+            return Double.NaN;
+        }
+    }
+
     private List<PredictionPointDTO> buildPredictionPath(
             double currentGlucose,
             LocalDateTime currentTime,
@@ -547,8 +568,9 @@ public class GlucoseCalculationsService {
             if (personalFoods && foodResponseService != null) {
                 foodResponseService.applyTo(userUUID, modelEntries);
             }
+            double trend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID);
             return hovorkaService.buildPredictionPath(
-                    currentGlucose, currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID),
+                    currentGlucose, trend, storedRecentTrend(userUUID, trend),
                     currentTime,
                     modelEntries, insulinEntries,
                     longActingNotes, userUUID, pathMinutes, activity);

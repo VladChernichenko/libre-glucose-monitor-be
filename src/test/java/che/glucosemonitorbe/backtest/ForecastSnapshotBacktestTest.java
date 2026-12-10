@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.backtest;
 
+import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.ClientTimeInfo;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
@@ -37,8 +38,10 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalDouble;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -49,7 +52,9 @@ import static org.mockito.Mockito.when;
  * Prospective backtest of the live forecast on the frozen forecast snapshots of one user in a
  * local database: each snapshot is recomputed from what was logged by its save moment and the
  * CGM trend at that moment (as {@code CgmFreshnessService} measures it), with today's model and
- * today's settings, for several CGM-deviation fade-outs, and scored against the CGM.
+ * today's settings, for several CGM-deviation fade-outs, each with the deviation measured from the
+ * 15-minute trend alone and from the smaller of it and the recent slope
+ * ({@code CgmDeviationModel.recentSlopeCap}), and scored against the CGM.
  *
  * <p>Off by default. Run with
  * {@code FORECAST_SNAPSHOT_BACKTEST=1 BACKTEST_USER=<username> ./gradlew test --tests '*ForecastSnapshotBacktestTest*' -i}
@@ -62,6 +67,7 @@ class ForecastSnapshotBacktestTest {
     private static final int[] DECAYS = {0, 30, 60, 90, 120, 180, 240};
     private static final double MGDL_PER_MMOL = 18.0;
     private static final long TREND_WINDOW_MS = 15 * 60_000L, TREND_TOL_MS = 5 * 60_000L, FRESH_MS = 15 * 60_000L;
+    private static final long RECENT_WINDOW_MS = 5 * 60_000L, RECENT_TOL_MS = 2 * 60_000L;
 
     record Snap(LocalDateTime t0, long t0Ms, double start, String kind) {}
     record Cgm(long ms, double mmol) {}
@@ -87,9 +93,18 @@ class ForecastSnapshotBacktestTest {
             List<Cgm> cgm = cgm(c, userId);
             List<Snap> snaps = snaps(c, userId, tz);
             GlucoseCalculationsService svc = service(userId, username, settings, notes, rapidIob(c, userId));
+            // The recent slope at the snapshot being replayed, as CgmFreshnessService reads it live.
+            AtomicLong anchorMs = new AtomicLong();
+            CgmFreshnessService recentSource = mock(CgmFreshnessService.class);
+            when(recentSource.freshRecentTrendMmolPerMin(any(), any())).thenAnswer(inv -> {
+                Double r = slope(cgm, anchorMs.get(), RECENT_WINDOW_MS, RECENT_TOL_MS);
+                return r == null ? OptionalDouble.empty() : OptionalDouble.of(r);
+            });
+            ReflectionTestUtils.setField(svc, "cgmFreshnessService", recentSource);
 
             int original = CgmDeviationModel.decayMinutes;
             boolean originalRises = CgmDeviationModel.risesOnly;
+            boolean originalCap = CgmDeviationModel.recentSlopeCap;
             try {
               for (boolean risesOnly : new boolean[]{true, false}) {
                 CgmDeviationModel.risesOnly = risesOnly;
@@ -97,11 +112,14 @@ class ForecastSnapshotBacktestTest {
                 for (String kindFilter : new String[]{"all", "meal", "prebolus", "correction", "hypo"}) {
                     System.out.printf("%n== %s ==%n", kindFilter);
                     for (int decay : DECAYS) {
+                      for (boolean cap : new boolean[]{false, true}) {
                         CgmDeviationModel.decayMinutes = decay;
+                        CgmDeviationModel.recentSlopeCap = cap;
                         TreeMap<Integer, double[]> acc = new TreeMap<>(); // h -> {n, sumAbs, sumErr}
                         for (Snap s : snaps) {
                             if (!kindFilter.equals("all") && !kindFilter.equals(s.kind())) continue;
                             Double trend = trend(cgm, s.t0Ms());
+                            anchorMs.set(s.t0Ms());
                             List<PredictionPointDTO> path = svc.calculateGlucoseData(GlucoseCalculationsRequest.builder()
                                     .userId(username).currentGlucose(s.start()).predictionHorizonMinutes(240)
                                     .currentTrendMmolPerMin(trend != null ? trend : Double.NaN)
@@ -119,16 +137,19 @@ class ForecastSnapshotBacktestTest {
                                 a[2] += actual - pred;
                             }
                         }
-                        StringBuilder row = new StringBuilder(String.format("decay %3d:", decay));
+                        StringBuilder row = new StringBuilder(String.format("decay %3d %-6s:", decay,
+                                cap ? "recent" : "15min"));
                         acc.forEach((h, a) -> row.append(String.format("  +%3d n=%3d MAE %.2f bias %+.2f",
                                 h, (int) a[0], a[1] / a[0], a[2] / a[0])));
                         System.out.println(row);
+                      }
                     }
                 }
               }
             } finally {
                 CgmDeviationModel.decayMinutes = original;
                 CgmDeviationModel.risesOnly = originalRises;
+                CgmDeviationModel.recentSlopeCap = originalCap;
             }
         }
     }
@@ -256,13 +277,18 @@ class ForecastSnapshotBacktestTest {
 
     /** As {@code CgmFreshnessService.freshTrendMmolPerMin}, at {@code nowMs}. */
     static Double trend(List<Cgm> cgm, long nowMs) {
+        return slope(cgm, nowMs, TREND_WINDOW_MS, TREND_TOL_MS);
+    }
+
+    /** As {@code CgmFreshnessService}'s slopes: newest fresh reading back to the one nearest {@code windowMs} before it. */
+    static Double slope(List<Cgm> cgm, long nowMs, long windowMs, long tolMs) {
         Cgm newest = null;
         for (Cgm r : cgm) if (r.ms() <= nowMs) newest = r;
         if (newest == null || nowMs - newest.ms() > FRESH_MS) return null;
-        long target = newest.ms() - TREND_WINDOW_MS;
+        long target = newest.ms() - windowMs;
         Cgm earlier = null;
         for (Cgm r : cgm) {
-            if (Math.abs(r.ms() - target) > TREND_TOL_MS) continue;
+            if (Math.abs(r.ms() - target) > tolMs) continue;
             if (earlier == null || Math.abs(r.ms() - target) < Math.abs(earlier.ms() - target)) earlier = r;
         }
         if (earlier == null) return null;

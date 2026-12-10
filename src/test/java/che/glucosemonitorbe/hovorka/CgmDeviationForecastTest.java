@@ -125,6 +125,62 @@ class CgmDeviationForecastTest {
     }
 
     @Test
+    @DisplayName("a rise that has levelled off is carried at its recent slope, not its 15-minute rate")
+    void aRiseThatHasLevelledOffIsNotCarriedAtItsEarlierRate() {
+        // 4 U correction at "now", no carbs; CGM 9.8 -> 11.0 -> 11.1 over the last 16 minutes.
+        List<InsulinDose> correction = List.of(InsulinDose.builder().timestamp(NOW).units(4.0).build());
+        List<PredictionPointDTO> fifteenMinOnly = forecast(correction, 0.08, Double.NaN, DECAY);
+        List<PredictionPointDTO> levelledOff = forecast(correction, 0.08, 0.017, DECAY);
+        List<PredictionPointDTO> recentOnly = forecast(correction, 0.017, Double.NaN, DECAY);
+
+        assertThat(at(levelledOff, 60)).isLessThan(at(fifteenMinOnly, 60) - 1.0);
+        assertThat(at(levelledOff, 120)).isLessThan(at(fifteenMinOnly, 120) - 1.0);
+        // Only the deviation is capped: the lag correction still starts from the 15-minute trend.
+        assertThat(at(levelledOff, 60)).isGreaterThan(at(recentOnly, 60));
+    }
+
+    @Test
+    @DisplayName("the recent slope only lowers the deviation; steeper or unknown leaves the 15-minute one")
+    void aSteeperOrUnknownRecentSlopeChangesNothing() {
+        List<PredictionPointDTO> fifteenMinOnly = forecast(List.of(), 0.05, Double.NaN, DECAY);
+        List<PredictionPointDTO> steeper = forecast(List.of(), 0.05, 0.14, DECAY);
+
+        for (int i = 0; i < fifteenMinOnly.size(); i++) {
+            assertThat(steeper.get(i).getPredictedGlucose())
+                    .isCloseTo(fifteenMinOnly.get(i).getPredictedGlucose(), within(1e-9));
+        }
+    }
+
+    @Test
+    @DisplayName("the recent slope does not touch the forecast without the deviation (lag correction only)")
+    void theRecentSlopeLeavesTheLagCorrectionAlone() {
+        List<PredictionPointDTO> legacy = forecast(List.of(), 0.08, Double.NaN, 0);
+        List<PredictionPointDTO> withRecent = forecast(List.of(), 0.08, 0.0, 0);
+
+        for (int i = 0; i < legacy.size(); i++) {
+            assertThat(withRecent.get(i).getPredictedGlucose())
+                    .isCloseTo(legacy.get(i).getPredictedGlucose(), within(1e-9));
+        }
+    }
+
+    @Test
+    void deviationTrendIsTheSmallerKnownSlope() {
+        assertThat(CgmDeviationModel.deviationTrend(0.08, 0.017)).isEqualTo(0.017);
+        assertThat(CgmDeviationModel.deviationTrend(0.05, 0.14)).isEqualTo(0.05);
+        assertThat(CgmDeviationModel.deviationTrend(0.08, -0.02)).as("now falling").isEqualTo(-0.02);
+        assertThat(CgmDeviationModel.deviationTrend(0.08, Double.NaN)).isEqualTo(0.08);
+        assertThat(CgmDeviationModel.deviationTrend(Double.NaN, 0.02)).as("unknown stays unknown").isNaN();
+
+        boolean original = CgmDeviationModel.recentSlopeCap;
+        try {
+            CgmDeviationModel.recentSlopeCap = false;
+            assertThat(CgmDeviationModel.deviationTrend(0.08, 0.017)).isEqualTo(0.08);
+        } finally {
+            CgmDeviationModel.recentSlopeCap = original;
+        }
+    }
+
+    @Test
     void deviationIsTheUnexplainedPartAndIsClamped() {
         assertThat(CgmDeviationModel.deviation(0.10, 0.02)).isCloseTo(0.08, within(1e-12));
         assertThat(CgmDeviationModel.deviation(Double.NaN, 0.02)).isZero();
@@ -137,6 +193,7 @@ class CgmDeviationForecastTest {
     void theDefaultsAreTheBacktestedOnes() {
         assertThat(CgmDeviationModel.decayMinutes).isEqualTo(120);
         assertThat(CgmDeviationModel.risesOnly).isTrue();
+        assertThat(CgmDeviationModel.recentSlopeCap).isTrue();
     }
 
     @Test
@@ -148,9 +205,13 @@ class CgmDeviationForecastTest {
     }
 
     private List<PredictionPointDTO> forecast(List<InsulinDose> doses, double trend, int decayMin) {
+        return forecast(doses, trend, Double.NaN, decayMin);
+    }
+
+    private List<PredictionPointDTO> forecast(List<InsulinDose> doses, double trend, double recent, int decayMin) {
         return service.buildPredictionPath(params, FIASP, null, G0, NOW, List.of(), doses, List.of(), USER,
                 240, ActivityProvider.NONE, BasalInsulinResolver.DEFAULT_DURATION_HOURS, ActivityGains.NEUTRAL,
-                1.0, trend, decayMin);
+                1.0, trend, recent, decayMin);
     }
 
     private static double at(List<PredictionPointDTO> curve, int minute) {

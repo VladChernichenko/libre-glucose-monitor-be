@@ -172,11 +172,13 @@ public class HovorkaGlucosePredictionService {
      * <b>and its current trend</b> (mmol/L per minute, NaN when unknown - not 0, which would read as
      * "flat" to the CGM deviation term). The trend is what lets the
      * forecast start from where plasma glucose is rather than from where the sensor still reads -
-     * see {@link InterstitialLagModel}.
+     * see {@link InterstitialLagModel}. {@code recentTrendMmolPerMin} is the slope of the last few
+     * minutes (NaN when unknown); it only lowers the CGM deviation ({@link CgmDeviationModel#deviationTrend}).
      */
     public List<PredictionPointDTO> buildPredictionPath(
             double currentGlucose,
             double currentTrendMmolPerMin,
+            double recentTrendMmolPerMin,
             LocalDateTime currentTime,
             List<CarbsEntry> pastCarbsEntries,
             List<InsulinDose> pastInsulinDoses,
@@ -193,7 +195,7 @@ public class HovorkaGlucosePredictionService {
                 activityProvider,
                 insulinPrefsService.getLongActingDurationHours(userId),
                 Objects.requireNonNullElse(residualProvider.activityGains(userId), ActivityGains.NEUTRAL),
-                1.0, currentTrendMmolPerMin, CgmDeviationModel.decayMinutes);
+                1.0, currentTrendMmolPerMin, recentTrendMmolPerMin, CgmDeviationModel.decayMinutes);
     }
 
     /**
@@ -375,13 +377,14 @@ public class HovorkaGlucosePredictionService {
 
         return integrate(customParams, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
-                activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin, 0);
+                activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin, Double.NaN, 0);
     }
 
     /**
      * As the overload above, also carrying the {@link CgmDeviationModel CGM deviation} forward over
      * {@code deviationDecayMin} minutes (0 = off, the overload above). For backtests of the live
-     * forecast, which runs with {@link CgmDeviationModel#decayMinutes}.
+     * forecast, which runs with {@link CgmDeviationModel#decayMinutes}. {@code recentTrendMmolPerMin}
+     * is the slope of the last few minutes, NaN when unknown ({@link CgmDeviationModel#deviationTrend}).
      */
     public List<PredictionPointDTO> buildPredictionPath(
             HovorkaParameters customParams,
@@ -399,12 +402,13 @@ public class HovorkaGlucosePredictionService {
             ActivityGains gains,
             double isfScale,
             double anchorTrendMmolPerMin,
+            double recentTrendMmolPerMin,
             int deviationDecayMin) {
 
         return integrate(customParams, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
                 activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin,
-                deviationDecayMin);
+                recentTrendMmolPerMin, deviationDecayMin);
     }
 
     /** Core ODE integration with population-default activity gains. */
@@ -447,7 +451,7 @@ public class HovorkaGlucosePredictionService {
             ActivityGains gains) {
         return integrate(p, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
-                activityProvider, basalDurationHours, gains, 1.0, 0.0, 0);
+                activityProvider, basalDurationHours, gains, 1.0, 0.0, Double.NaN, 0);
     }
 
     /** Core ODE integration - shared by every overload. */
@@ -467,6 +471,7 @@ public class HovorkaGlucosePredictionService {
             ActivityGains gains,
             double callerIsfScale,
             double anchorTrendMmolPerMin,
+            double recentTrendMmolPerMin,
             int deviationDecayMin) {
 
         // -- State warm-up -----------------------------------------------------
@@ -510,9 +515,12 @@ public class HovorkaGlucosePredictionService {
         // -- CGM deviation: the part of the measured trend the logged events do not explain,
         //    carried forward as an extra appearance [mmol/min] that fades out. Spread over VG, not
         //    2·VG: an input to Q1 first raises G by rate/VG, so the forecast leaves "now" at the
-        //    measured trend (2·VG left it at twice the trend and overshot the first hour). --
+        //    measured trend (2·VG left it at twice the trend and overshot the first hour). The
+        //    trend is the smaller of the anchor trend and the recent slope, so a rise that has
+        //    levelled off is not carried at its earlier rate; the lag above keeps the anchor trend. --
         double deviationRate = deviationDecayMin > 0 && Double.isFinite(anchorTrendMmolPerMin)
-                ? CgmDeviationModel.deviation(anchorTrendMmolPerMin,
+                ? CgmDeviationModel.deviation(
+                        CgmDeviationModel.deviationTrend(anchorTrendMmolPerMin, recentTrendMmolPerMin),
                         modelSlopeAtNow(doseActivities, appearance, pAdj, pathMinutes))
                   * pAdj.vG()
                 : 0.0;

@@ -11,6 +11,7 @@ import che.glucosemonitorbe.dto.UserDto;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.hovorka.ActivityProvider;
+import che.glucosemonitorbe.hovorka.CgmDeviationModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.ProteinGluconeogenesis;
 import che.glucosemonitorbe.repository.NoteRepository;
@@ -88,7 +89,7 @@ class DashboardMealMacrosWiringTest {
         when(userInsulinPreferencesService.getRapidIobParameters(userId))
                 .thenReturn(new RapidInsulinIobParameters(4.5, 55.0));
         when(featureToggleConfig.isHovorkaModelEnabled()).thenReturn(true);
-        when(hovorkaService.buildPredictionPath(anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(),
+        when(hovorkaService.buildPredictionPath(anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(),
                 anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class)))
                 .thenReturn(List.of(PredictionPointDTO.builder()
                         .timestamp(now.plusMinutes(5)).predictedGlucose(7.0).build()));
@@ -107,7 +108,7 @@ class DashboardMealMacrosWiringTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<CarbsEntry>> toModel = ArgumentCaptor.forClass(List.class);
-        verify(hovorkaService).buildPredictionPath(anyDouble(), anyDouble(), any(LocalDateTime.class), toModel.capture(),
+        verify(hovorkaService).buildPredictionPath(anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), toModel.capture(),
                 anyList(), anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class));
         List<CarbsEntry> modelled = toModel.getValue();
 
@@ -146,7 +147,7 @@ class DashboardMealMacrosWiringTest {
         service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
                 .currentGlucose(8.0).userId("u").predictionPathMinutes(override).build());
         ArgumentCaptor<Integer> minutes = ArgumentCaptor.forClass(Integer.class);
-        verify(hovorkaService).buildPredictionPath(anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(),
+        verify(hovorkaService).buildPredictionPath(anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(),
                 anyList(), anyList(), any(UUID.class), minutes.capture(), any(ActivityProvider.class));
         return minutes.getValue();
     }
@@ -179,7 +180,7 @@ class DashboardMealMacrosWiringTest {
         service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
                 .currentGlucose(8.0).userId("u").currentTrendMmolPerMin(requestTrend).build());
         ArgumentCaptor<Double> trend = ArgumentCaptor.forClass(Double.class);
-        verify(hovorkaService).buildPredictionPath(anyDouble(), trend.capture(), any(LocalDateTime.class), anyList(),
+        verify(hovorkaService).buildPredictionPath(anyDouble(), trend.capture(), anyDouble(), any(LocalDateTime.class), anyList(),
                 anyList(), anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class));
         return trend.getValue();
     }
@@ -199,7 +200,7 @@ class DashboardMealMacrosWiringTest {
         service.calculateDashboard(GlucoseCalculationsRequest.builder().currentGlucose(8.0).userId("u").build());
 
         ArgumentCaptor<Double> toForecast = ArgumentCaptor.forClass(Double.class);
-        verify(hovorkaService).buildPredictionPath(anyDouble(), toForecast.capture(), any(LocalDateTime.class),
+        verify(hovorkaService).buildPredictionPath(anyDouble(), toForecast.capture(), anyDouble(), any(LocalDateTime.class),
                 anyList(), anyList(), anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class));
         ArgumentCaptor<Double> toAdvice = ArgumentCaptor.forClass(Double.class);
         verify(carbAdviceService).evaluate(eq(userId), any(), eq(8.0), toAdvice.capture(), anyList());
@@ -223,11 +224,50 @@ class DashboardMealMacrosWiringTest {
                 .currentGlucose(8.0).userId("u").currentTrendMmolPerMin(-0.05).build());
 
         ArgumentCaptor<Double> toForecast = ArgumentCaptor.forClass(Double.class);
-        verify(hovorkaService).buildPredictionPath(anyDouble(), toForecast.capture(), any(LocalDateTime.class),
+        verify(hovorkaService).buildPredictionPath(anyDouble(), toForecast.capture(), anyDouble(), any(LocalDateTime.class),
                 anyList(), anyList(), anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class));
         verify(carbAdviceService).evaluate(eq(userId), any(), eq(8.0), eq(-0.05), anyList());
         assertThat(toForecast.getValue()).isEqualTo(-0.05);
         verify(cgmFreshnessService, never()).freshTrendMmolPerMin(any(), any());
+    }
+
+    @Test
+    @DisplayName("the recent CGM slope reaches the forecast beside the trend; unknown is NaN")
+    void recentSlopeReachesTheForecast() throws Exception {
+        when(noteRepository.findByUserIdAndTimestampBetween(any(UUID.class), any(), any())).thenReturn(List.of());
+        assertThat(recentSlopePassedFor(0.08)).as("no stored-reading source wired").isNaN();
+
+        inject("cgmFreshnessService", cgmFreshnessService);
+        when(cgmFreshnessService.freshRecentTrendMmolPerMin(eq(userId), any(Instant.class)))
+                .thenReturn(OptionalDouble.of(0.017));
+        assertThat(recentSlopePassedFor(0.08)).isEqualTo(0.017);
+        assertThat(recentSlopePassedFor(-0.05)).as("read whatever the request trend").isEqualTo(0.017);
+
+        when(cgmFreshnessService.freshTrendMmolPerMin(eq(userId), any(Instant.class)))
+                .thenReturn(OptionalDouble.empty());
+        assertThat(recentSlopePassedFor(null)).as("unknown trend: nothing to cap, not read").isNaN();
+
+        boolean original = CgmDeviationModel.recentSlopeCap;
+        try {
+            CgmDeviationModel.recentSlopeCap = false;
+            assertThat(recentSlopePassedFor(0.08)).as("cap switched off").isNaN();
+        } finally {
+            CgmDeviationModel.recentSlopeCap = original;
+        }
+
+        when(cgmFreshnessService.freshRecentTrendMmolPerMin(eq(userId), any(Instant.class)))
+                .thenThrow(new IllegalStateException("db down"));
+        assertThat(recentSlopePassedFor(0.08)).as("a failed lookup never fails the forecast").isNaN();
+    }
+
+    private double recentSlopePassedFor(Double requestTrend) {
+        clearInvocations(hovorkaService);
+        service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
+                .currentGlucose(8.0).userId("u").currentTrendMmolPerMin(requestTrend).build());
+        ArgumentCaptor<Double> recent = ArgumentCaptor.forClass(Double.class);
+        verify(hovorkaService).buildPredictionPath(anyDouble(), anyDouble(), recent.capture(), any(LocalDateTime.class),
+                anyList(), anyList(), anyList(), any(UUID.class), anyInt(), any(ActivityProvider.class));
+        return recent.getValue();
     }
 
     /** Sets one of the service's field-injected optional collaborators. */

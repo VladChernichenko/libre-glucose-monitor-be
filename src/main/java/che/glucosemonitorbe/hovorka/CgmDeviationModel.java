@@ -17,9 +17,15 @@ package che.glucosemonitorbe.hovorka;
  * <p>Live forecasts only. Calibration replays keep it off so the digital twin fits physiology, not
  * the correction.</p>
  *
+ * <p>The observed trend is the smaller of the 15-minute CGM trend and the slope of the last few
+ * minutes ({@link #deviationTrend}). A rise that has already levelled off (11.0 to 11.1 over the
+ * last 6 minutes after 9.8 to 11.0 before) is otherwise carried at its earlier 15-minute rate for
+ * the whole fade-out; oref0 likewise lets a slowing rise shrink its unannounced-meal term.</p>
+ *
  * <h3>Configuration</h3>
  * <p>{@code -Dhovorka.deviationDecayMin=...}; {@code 0} disables it.
- * {@code -Dhovorka.deviationRisesOnly=false} also carries falls.</p>
+ * {@code -Dhovorka.deviationRisesOnly=false} also carries falls.
+ * {@code -Dhovorka.deviationRecentSlope=false} measures it from the 15-minute trend alone.</p>
  */
 public final class CgmDeviationModel {
 
@@ -53,7 +59,28 @@ public final class CgmDeviationModel {
     public static volatile boolean risesOnly = Boolean.parseBoolean(
             System.getProperty("hovorka.deviationRisesOnly", "true"));
 
+    /**
+     * Measure the deviation from the smaller of the 15-minute trend and the recent slope
+     * ({@link #deviationTrend}); false uses the 15-minute trend alone. Global model configuration.
+     */
+    public static volatile boolean recentSlopeCap = Boolean.parseBoolean(
+            System.getProperty("hovorka.deviationRecentSlope", "true"));
+
     private CgmDeviationModel() {}
+
+    /**
+     * The observed trend the deviation is measured from [mmol/L per min]: the smaller of the anchor
+     * trend (about 15 minutes) and the recent slope (about 5 minutes), so a rise that is slowing is
+     * carried at its current rate, while a single high reading, which steepens the recent slope,
+     * never raises it. Returns the anchor trend unchanged when the recent slope is unknown (not finite) or
+     * {@link #recentSlopeCap} is off; not finite when the anchor trend is not.
+     */
+    public static double deviationTrend(double anchorTrendMmolPerMin, double recentTrendMmolPerMin) {
+        if (!recentSlopeCap || !Double.isFinite(anchorTrendMmolPerMin) || !Double.isFinite(recentTrendMmolPerMin)) {
+            return anchorTrendMmolPerMin;
+        }
+        return Math.min(anchorTrendMmolPerMin, recentTrendMmolPerMin);
+    }
 
     /**
      * The unexplained rate [mmol/L per min]: the observed trend (clamped as the lag model clamps
