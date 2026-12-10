@@ -25,6 +25,7 @@ import che.glucosemonitorbe.service.UserInsulinPreferencesService;
 import che.glucosemonitorbe.service.UserService;
 import che.glucosemonitorbe.service.UserSettingsService;
 import che.glucosemonitorbe.service.nutrition.NoteToCarbsEntryMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -38,6 +39,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -69,38 +71,107 @@ class ForecastSnapshotBacktestTest {
     private static final long TREND_WINDOW_MS = 15 * 60_000L, TREND_TOL_MS = 5 * 60_000L, FRESH_MS = 15 * 60_000L;
     private static final long RECENT_WINDOW_MS = 5 * 60_000L, RECENT_TOL_MS = 2 * 60_000L;
 
-    record Snap(LocalDateTime t0, long t0Ms, double start, String kind) {}
+    record Snap(LocalDateTime t0, long t0Ms, double start, String kind, String points) {}
     record Cgm(long ms, double mmol) {}
+
+    /** One user's logs, CGM and snapshots, and the live forecast service set up over them. */
+    record Replay(String username, List<Cgm> cgm, List<Snap> snaps, GlucoseCalculationsService svc,
+                  AtomicLong anchorMs) {
+
+        /** The forecast recomputed at {@code s}, with the CGM trend and recent slope of that moment. */
+        List<PredictionPointDTO> forecast(Snap s) {
+            Double trend = trend(cgm, s.t0Ms());
+            anchorMs.set(s.t0Ms());
+            return svc.calculateGlucoseData(GlucoseCalculationsRequest.builder()
+                    .userId(username).currentGlucose(s.start()).predictionHorizonMinutes(240)
+                    .currentTrendMmolPerMin(trend != null ? trend : Double.NaN)
+                    .clientTimeInfo(ClientTimeInfo.builder().timestamp(s.t0().toString()).build())
+                    .build()).getPredictionPath();
+        }
+    }
+
+    private static Connection connect() throws Exception {
+        return DriverManager.getConnection(env("DATABASE_URL", "jdbc:postgresql://localhost:5432/glucose_monitor"),
+                env("DB_USERNAME", "glucose_monitor_user"), env("DB_PASSWORD", "glucose"));
+    }
+
+    static Replay load(Connection c) throws Exception {
+        String username = env("BACKTEST_USER", "sergusson");
+        UUID userId;
+        String tz;
+        try (PreparedStatement ps = c.prepareStatement(
+                "select u.id, coalesce(s.timezone,'UTC') from users u join user_settings s on s.user_id=u.id where u.username=?")) {
+            ps.setString(1, username);
+            ResultSet rs = ps.executeQuery();
+            rs.next();
+            userId = (UUID) rs.getObject(1);
+            tz = rs.getString(2);
+        }
+        UserSettingsDTO settings = settings(c, userId);
+        List<Note> notes = notes(c, userId, tz);
+        List<Cgm> cgm = cgm(c, userId);
+        GlucoseCalculationsService svc = service(userId, username, settings, notes, rapidIob(c, userId));
+        // The recent slope at the snapshot being replayed, as CgmFreshnessService reads it live.
+        AtomicLong anchorMs = new AtomicLong();
+        CgmFreshnessService recentSource = mock(CgmFreshnessService.class);
+        when(recentSource.freshRecentTrendMmolPerMin(any(), any())).thenAnswer(inv -> {
+            Double r = slope(cgm, anchorMs.get(), RECENT_WINDOW_MS, RECENT_TOL_MS);
+            return r == null ? OptionalDouble.empty() : OptionalDouble.of(r);
+        });
+        ReflectionTestUtils.setField(svc, "cgmFreshnessService", recentSource);
+        return new Replay(username, cgm, snaps(c, userId, tz), svc, anchorMs);
+    }
+
+    /**
+     * The newest snapshot recomputed with the deviation from the 15-minute trend alone and with the
+     * recent-slope cap, beside the frozen forecast and the CGM. Run with
+     * {@code FORECAST_SNAPSHOT_BACKTEST=1 BACKTEST_USER=<username> ./gradlew test --tests '*ForecastSnapshotBacktestTest.replayLastSnapshot' -i}.
+     */
+    @Test
+    void replayLastSnapshot() throws Exception {
+        try (Connection c = connect()) {
+            Replay r = load(c);
+            Snap last = r.snaps().get(r.snaps().size() - 1);
+            Map<Integer, Double> frozen = new TreeMap<>();
+            for (JsonNode p : new ObjectMapper().readTree(last.points())) {
+                frozen.put(p.get("minute").asInt(), p.get("mmol").asDouble());
+            }
+            boolean originalCap = CgmDeviationModel.recentSlopeCap;
+            List<PredictionPointDTO> fifteenMin, recent;
+            try {
+                CgmDeviationModel.recentSlopeCap = false;
+                fifteenMin = r.forecast(last);
+                CgmDeviationModel.recentSlopeCap = true;
+                recent = r.forecast(last);
+            } finally {
+                CgmDeviationModel.recentSlopeCap = originalCap;
+            }
+            System.out.printf("%nLast snapshot %s (%s), start %.1f, trend 15 min %s, recent %s mmol/L/min%n",
+                    last.t0(), last.kind(), last.start(), fmt(trend(r.cgm(), last.t0Ms())),
+                    fmt(slope(r.cgm(), last.t0Ms(), RECENT_WINDOW_MS, RECENT_TOL_MS)));
+            System.out.println("  min  frozen  15min  recent    CGM");
+            for (int m : new int[]{15, 30, 45, 60, 90, 120, 180, 240}) {
+                System.out.printf("  %3d  %6s %6s %7s %6s%n", m, fmt(frozen.get(m)), fmt(at(fifteenMin, last, m)),
+                        fmt(at(recent, last, m)), fmt(nearest(r.cgm(), last.t0Ms() + m * 60_000L, 5 * 60_000L)));
+            }
+        }
+    }
+
+    private static Double at(List<PredictionPointDTO> path, Snap s, int minute) {
+        return path.stream().filter(p -> Duration.between(s.t0(), p.getTimestamp()).toMinutes() == minute)
+                .map(PredictionPointDTO::getPredictedGlucose).findFirst().orElse(null);
+    }
+
+    private static String fmt(Double v) {
+        return v == null ? "-" : String.format("%.2f", v).replaceAll("0$", "");
+    }
 
     @Test
     void replaySnapshots() throws Exception {
-        String url = env("DATABASE_URL", "jdbc:postgresql://localhost:5432/glucose_monitor");
-        String username = env("BACKTEST_USER", "sergusson");
-        try (Connection c = DriverManager.getConnection(url, env("DB_USERNAME", "glucose_monitor_user"),
-                env("DB_PASSWORD", "glucose"))) {
-            UUID userId;
-            String tz;
-            try (PreparedStatement ps = c.prepareStatement(
-                    "select u.id, coalesce(s.timezone,'UTC') from users u join user_settings s on s.user_id=u.id where u.username=?")) {
-                ps.setString(1, username);
-                ResultSet rs = ps.executeQuery();
-                rs.next();
-                userId = (UUID) rs.getObject(1);
-                tz = rs.getString(2);
-            }
-            UserSettingsDTO settings = settings(c, userId);
-            List<Note> notes = notes(c, userId, tz);
-            List<Cgm> cgm = cgm(c, userId);
-            List<Snap> snaps = snaps(c, userId, tz);
-            GlucoseCalculationsService svc = service(userId, username, settings, notes, rapidIob(c, userId));
-            // The recent slope at the snapshot being replayed, as CgmFreshnessService reads it live.
-            AtomicLong anchorMs = new AtomicLong();
-            CgmFreshnessService recentSource = mock(CgmFreshnessService.class);
-            when(recentSource.freshRecentTrendMmolPerMin(any(), any())).thenAnswer(inv -> {
-                Double r = slope(cgm, anchorMs.get(), RECENT_WINDOW_MS, RECENT_TOL_MS);
-                return r == null ? OptionalDouble.empty() : OptionalDouble.of(r);
-            });
-            ReflectionTestUtils.setField(svc, "cgmFreshnessService", recentSource);
+        try (Connection c = connect()) {
+            Replay r = load(c);
+            List<Cgm> cgm = r.cgm();
+            List<Snap> snaps = r.snaps();
 
             int original = CgmDeviationModel.decayMinutes;
             boolean originalRises = CgmDeviationModel.risesOnly;
@@ -118,13 +189,7 @@ class ForecastSnapshotBacktestTest {
                         TreeMap<Integer, double[]> acc = new TreeMap<>(); // h -> {n, sumAbs, sumErr}
                         for (Snap s : snaps) {
                             if (!kindFilter.equals("all") && !kindFilter.equals(s.kind())) continue;
-                            Double trend = trend(cgm, s.t0Ms());
-                            anchorMs.set(s.t0Ms());
-                            List<PredictionPointDTO> path = svc.calculateGlucoseData(GlucoseCalculationsRequest.builder()
-                                    .userId(username).currentGlucose(s.start()).predictionHorizonMinutes(240)
-                                    .currentTrendMmolPerMin(trend != null ? trend : Double.NaN)
-                                    .clientTimeInfo(ClientTimeInfo.builder().timestamp(s.t0().toString()).build())
-                                    .build()).getPredictionPath();
+                            List<PredictionPointDTO> path = r.forecast(s);
                             for (int h : HORIZONS) {
                                 Double actual = nearest(cgm, s.t0Ms() + h * 60_000L, 5 * 60_000L);
                                 Double pred = path.stream()
@@ -256,7 +321,8 @@ class ForecastSnapshotBacktestTest {
     private static List<Snap> snaps(Connection c, UUID userId, String tz) throws Exception {
         List<Snap> out = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement("select s.made_at at time zone ? t0,"
-                + " (extract(epoch from s.made_at)*1000)::bigint ms, s.start_glucose, n.meal, n.type, n.carbs"
+                + " (extract(epoch from s.made_at)*1000)::bigint ms, s.start_glucose, n.meal, n.type, n.carbs,"
+                + " s.points::text points"
                 + " from forecast_snapshot s join notes n on n.id=s.note_id"
                 + " where s.user_id=? and not s.excluded and s.start_glucose is not null order by s.made_at")) {
             ps.setString(1, tz);
@@ -269,7 +335,7 @@ class ForecastSnapshotBacktestTest {
                         : carbs != null && carbs >= 10 ? "meal"
                         : meal.startsWith("pre") ? "prebolus" : "correction";
                 out.add(new Snap(rs.getTimestamp("t0").toLocalDateTime(), rs.getLong("ms"),
-                        rs.getDouble("start_glucose"), kind));
+                        rs.getDouble("start_glucose"), kind, rs.getString("points")));
             }
         }
         return out;
