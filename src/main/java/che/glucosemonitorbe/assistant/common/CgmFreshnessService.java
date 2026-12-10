@@ -29,6 +29,13 @@ public class CgmFreshnessService {
     static final Duration TREND_WINDOW = Duration.ofMinutes(15);
     /** How far from the {@link #TREND_WINDOW} mark that other reading may be. */
     static final Duration TREND_TOLERANCE = Duration.ofMinutes(5);
+    /** How far back from the newest reading the recent slope's other reading is looked for. */
+    static final Duration RECENT_TREND_WINDOW = Duration.ofMinutes(5);
+    /**
+     * How far from the {@link #RECENT_TREND_WINDOW} mark that other reading may be: the two readings
+     * are 3 to 7 minutes apart. Closer readings make the slope mostly sensor noise.
+     */
+    static final Duration RECENT_TREND_TOLERANCE = Duration.ofMinutes(2);
     private static final double MGDL_PER_MMOL = 18.0;
 
     private final CgmReadingRepository readingRepository;
@@ -54,13 +61,29 @@ public class CgmFreshnessService {
      * {@code InterstitialLagModel.plasmaFromSensor} limits the trend it uses.</p>
      */
     public OptionalDouble freshTrendMmolPerMin(UUID userId, Instant now) {
+        return freshSlope(userId, now, TREND_WINDOW, TREND_TOLERANCE);
+    }
+
+    /**
+     * The rate of change over the last few minutes [mmol/L per minute]: as
+     * {@link #freshTrendMmolPerMin}, with the other reading nearest to {@link #RECENT_TREND_WINDOW}
+     * before the newest one, no further than {@link #RECENT_TREND_TOLERANCE} from that mark. It shows
+     * a rise that has already levelled off, which the 15-minute trend still reports at its earlier
+     * rate. Empty when either reading is missing.
+     */
+    public OptionalDouble freshRecentTrendMmolPerMin(UUID userId, Instant now) {
+        return freshSlope(userId, now, RECENT_TREND_WINDOW, RECENT_TREND_TOLERANCE);
+    }
+
+    /** Slope from the fresh newest reading back to the stored reading nearest {@code window} before it. */
+    private OptionalDouble freshSlope(UUID userId, Instant now, Duration window, Duration tolerance) {
         Optional<CgmReading> fresh = freshNewest(userId, now);
         if (fresh.isEmpty()) {
             return OptionalDouble.empty();
         }
         CgmReading newest = fresh.get();
-        long targetMs = newest.getDateTimestamp() - TREND_WINDOW.toMillis();
-        long toleranceMs = TREND_TOLERANCE.toMillis();
+        long targetMs = newest.getDateTimestamp() - window.toMillis();
+        long toleranceMs = tolerance.toMillis();
         CgmReading earlier = null;
         for (CgmReading r : readingRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
                 userId, targetMs - toleranceMs, targetMs + toleranceMs)) {
@@ -75,7 +98,7 @@ public class CgmFreshnessService {
         if (earlier == null) {
             return OptionalDouble.empty();
         }
-        // The window keeps the two readings 10 to 20 minutes apart, so the divisor is never 0.
+        // The tolerance is below the window, so the two readings are never at the same time.
         double minutes = (newest.getDateTimestamp() - earlier.getDateTimestamp()) / 60_000.0;
         return OptionalDouble.of((newest.getSgv() - earlier.getSgv()) / MGDL_PER_MMOL / minutes);
     }

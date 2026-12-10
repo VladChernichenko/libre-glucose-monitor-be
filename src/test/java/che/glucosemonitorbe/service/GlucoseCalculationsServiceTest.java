@@ -569,7 +569,7 @@ class GlucoseCalculationsServiceTest {
                     .build());
         }
         when(hovorkaService.buildPredictionPath(
-                anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
+                anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
                 any(UUID.class), anyInt(), any(ActivityProvider.class)))
                 .thenReturn(path);
 
@@ -592,7 +592,7 @@ class GlucoseCalculationsServiceTest {
                 f.set(service, name.equals("hovorkaService") ? hovorkaService : foodResponseService);
             }
             when(hovorkaService.buildPredictionPath(
-                    anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
+                    anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
                     any(UUID.class), anyInt(), any(ActivityProvider.class))).thenReturn(new ArrayList<>());
 
             service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
@@ -687,7 +687,7 @@ class GlucoseCalculationsServiceTest {
                     .build());
         }
         when(hovorkaService.buildPredictionPath(
-                anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
+                anyDouble(), anyDouble(), anyDouble(), any(LocalDateTime.class), anyList(), anyList(), anyList(),
                 any(UUID.class), anyInt(), any(ActivityProvider.class)))
                 .thenReturn(fallingPath);
 

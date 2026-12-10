@@ -145,6 +145,36 @@ class CgmFreshnessServiceTest {
         assertThat(service.freshTrendMmolPerMin(userId, NOW)).isEmpty();
     }
 
+    @Test
+    @DisplayName("the recent slope is from the reading about 5 minutes before the newest one")
+    void recentSlopeFromTheReadingFiveMinutesEarlier() {
+        long newest = NOW.minus(Duration.ofMinutes(1)).toEpochMilli();
+        when(readings.findFirstByUserIdOrderByDateTimestampDesc(userId)).thenReturn(Optional.of(
+                CgmReading.builder().userId(userId).sgv(200).dateTimestamp(newest).build()));
+        long target = newest - Duration.ofMinutes(5).toMillis();
+        when(readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
+                userId, target - 120_000L, target + 120_000L))
+                .thenReturn(List.of(
+                        CgmReading.builder().userId(userId).sgv(170).dateTimestamp(target - 110_000L).build(),
+                        CgmReading.builder().userId(userId).sgv(198)
+                                .dateTimestamp(newest - Duration.ofMinutes(6).toMillis()).build()));
+
+        // 200 - 198 = 2 mg/dL over 6 min: the rise has levelled off, whatever the 15-minute trend says
+        assertThat(service.freshRecentTrendMmolPerMin(userId, NOW).getAsDouble())
+                .isCloseTo(2.0 / 18.0 / 6.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("no recent slope without a reading 3 to 7 minutes before the newest, or from a stale one")
+    void noRecentSlopeWithoutAPartnerOrFromAStaleReading() {
+        newestReadingAgeMinutes(2);
+        assertThat(service.freshRecentTrendMmolPerMin(userId, NOW)).isEmpty();
+
+        newestReadingAgeMinutes(16);
+        earlierReadingExists();
+        assertThat(service.freshRecentTrendMmolPerMin(userId, NOW)).isEmpty();
+    }
+
     // -- newest reading age, regardless of upstream (drives the app's stale banner) ----------
 
     @Test
