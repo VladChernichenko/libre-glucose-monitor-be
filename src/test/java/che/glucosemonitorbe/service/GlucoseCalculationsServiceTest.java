@@ -951,9 +951,10 @@ class GlucoseCalculationsServiceTest {
     }
 
     @Test
-    void openApsCarbStep_tenGramsAtIcrTenAndIsfTwo_risesTwoMmol() {
-        assertThat(GlucoseCalculationsService.carbRiseMmol(10.0, 10.0, 2.0)).isEqualTo(2.0);
-        assertThat(GlucoseCalculationsService.carbRiseMmol(10.0, null, 2.0)).isEqualTo(0.0);
-        assertThat(GlucoseCalculationsService.carbRiseMmol(10.0, 30.1, 2.0)).isEqualTo(0.0);
+    void carbRiseUsesCoefficientOnly() {
+        assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, 2.0)).isEqualTo(6.0);
+        assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, null)).isEqualTo(0.0);
+        assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, 12.0)).isEqualTo(0.0);
+        assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, 0.1)).isEqualTo(0.0);
     }
 }

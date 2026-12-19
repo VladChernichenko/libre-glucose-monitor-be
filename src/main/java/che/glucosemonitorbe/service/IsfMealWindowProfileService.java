@@ -33,12 +33,12 @@ import java.util.*;
  * <ol>
  *   <li>Define the analysis window {@code [t_B, t_B + DIA]} (user's rapid-acting DIA, typ. 4.5 h).</li>
  *   <li>Read CGM at t_B (baseline) and at t_B + DIA (post). Skip if either is missing.</li>
- *   <li>Estimate ISF from the observed change and the insulin-to-carb ratio (grams per unit) of the
- *       bolus's meal window ({@link UserSettingsDTO#getWindowGramsPerUnit}):
- *       {@code ISF = observedDelta / (absorbedGrams / ICR - units)}, where {@code units} includes the
+ *   <li>Estimate ISF from the observed change and the carb coefficient (CSF, mmol/L rise per 10 g
+ *       without insulin) of the bolus's meal window ({@link UserSettingsDTO#getWindowCsf}):
+ *       {@code ISF = (absorbedGrams * CSF / 10 - observedDelta) / units}, where {@code units} includes the
  *       insulin still on board from earlier boluses and {@code absorbedGrams} the carbs still on
- *       board from earlier meals. No estimate when the denominator is under
- *       {@link #MIN_NET_UNITS} or the ICR is missing.</li>
+ *       board from earlier meals. It does not depend on the ISF currently set. No estimate when
+ *       {@code |units|} is under {@link #MIN_NET_UNITS} or the CSF is missing or outside 0.2-10.</li>
  *   <li>Learn from corrections only: a bolus whose carbs in the envelope plus carbs still on board
  *       reach {@link #CARB_THRESHOLD_GRAMS} gives no estimate (the ratio is learned from meals
  *       separately); every surviving estimate weighs {@link #WEIGHT_CORRECTION}.</li>
@@ -96,9 +96,9 @@ public class IsfMealWindowProfileService {
      */
     public static final int STACK_REJECT_MINUTES = 90;
 
-    /** Same envelope as {@link InsulinCalculatorService}: an ICR outside it is not an estimate. */
-    private static final double MIN_GRAMS_PER_UNIT = 3.0;
-    private static final double MAX_GRAMS_PER_UNIT = 30.0;
+    /** Valid carb coefficient range (mmol/L per 10 g); the DB CHECK uses the same one. Outside it is not an estimate. */
+    private static final double MIN_CSF = 0.2;
+    private static final double MAX_CSF = 10.0;
 
     private final NoteRepository noteRepository;
     private final CgmReadingRepository cgmReadingRepository;
@@ -366,19 +366,18 @@ public class IsfMealWindowProfileService {
         if (userSettings == null) {
             return null;
         }
-        Double gramsPerUnit = userSettings.getWindowGramsPerUnit(t0);
-        if (gramsPerUnit == null || !Double.isFinite(gramsPerUnit)
-                || gramsPerUnit < MIN_GRAMS_PER_UNIT || gramsPerUnit > MAX_GRAMS_PER_UNIT) {
+        Double csf = userSettings.getWindowCsf(t0);
+        if (csf == null || !Double.isFinite(csf) || csf < MIN_CSF || csf > MAX_CSF) {
             return null;
         }
 
         double units = bolus.getInsulin() + priorIob;
         double observedDelta = postCgm - preCgm; // mmol/L change from t0 to tEnd
-        double denominator = absorbedGrams / gramsPerUnit - units;
-        if (Math.abs(denominator) < MIN_NET_UNITS) {
+        if (Math.abs(units) < MIN_NET_UNITS) {
             return null;
         }
-        double isf = observedDelta / denominator;
+        // observedDelta = absorbedGrams * csf / 10 - units * isf, solved for isf: independent of the current ISF.
+        double isf = (absorbedGrams * csf / 10.0 - observedDelta) / units;
 
         if (Double.isNaN(isf) || Double.isInfinite(isf)) return null;
         if (isf < MIN_PLAUSIBLE_ISF || isf > MAX_PLAUSIBLE_ISF) return null;

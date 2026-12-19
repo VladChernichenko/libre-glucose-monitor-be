@@ -247,25 +247,29 @@ class IsfMealWindowProfileServiceTest {
     }
 
     @Test
-    @DisplayName("Small carbs in a correction are deconvolved with the window's ratio, not the single one")
-    void correctionCarbsAreDeconvolvedWithTheWindowRatio() {
-        // 2 U + 5 g at 07:30, glucose 9.0 -> 4.0. Breakfast ratio 5 g/U: 5/5 - 2 = -1 U net -> ISF 5.0.
-        // With the other windows' ratio 12.5 it would be 5 / (0.4 - 2) = 3.1.
-        UserSettingsDTO settings = userSettings(2.5, 45, 240);
-        settings.setCsfFromRatio(MealWindow.BREAKFAST, 5.0);
-        when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
-        LocalDateTime t = today(7, 30);
-        Note bolus = bolusWithCarbs(t, 2.0, 5.0);
-        List<CgmReading> cgm = List.of(
-                cgmReading(t, 9.0),
-                cgmReading(t.plusMinutes((long)(RAPID.diaHours() * 60)), 4.0));
-        stub(List.of(bolus), cgm);
+    @DisplayName("Small carbs in a correction use the window's coefficient, independent of the current ISF")
+    void correctionWithSmallSnackUsesCoefficient() {
+        // 2 U + 5 g at 07:30, glucose 9.0 -> 6.0 (delta -3.0). CSF 2.0: carbs add 5 * 2.0 / 10 = 1.0,
+        // so ISF = (1.0 + 3.0) / 2 = 2.0 whatever ISF is currently set.
+        for (double currentIsf : new double[] {1.0, 3.0}) {
+            UserSettingsDTO settings = userSettings(2.5, 45, 240);
+            settings.setIsfBreakfast(currentIsf);
+            settings.setCsfBreakfast(2.0);
+            when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
+            LocalDateTime t = today(7, 30);
+            Note bolus = bolusWithCarbs(t, 2.0, 5.0);
+            List<CgmReading> cgm = List.of(
+                    cgmReading(t, 9.0),
+                    cgmReading(t.plusMinutes((long)(RAPID.diaHours() * 60)), 6.0));
+            stub(List.of(bolus), cgm);
 
-        service.recomputeForUser(userId);
+            service.recomputeForUser(userId);
 
-        IsfMealWindowSnapshot saved = captureSavedSnapshot(MealWindow.BREAKFAST);
-        assertThat(saved.getRawSampleCount()).isEqualTo(1);
-        assertThat(saved.getIsfMmolPerU()).isCloseTo(5.0, offset(0.05));
+            IsfMealWindowSnapshot saved = captureSavedSnapshot(MealWindow.BREAKFAST);
+            assertThat(saved.getRawSampleCount()).as("currentIsf=%s", currentIsf).isEqualTo(1);
+            assertThat(saved.getIsfMmolPerU()).as("currentIsf=%s", currentIsf).isCloseTo(2.0, offset(0.05));
+            org.mockito.Mockito.clearInvocations(snapshotRepository);
+        }
     }
 
     // -- Night exclusion -------------------------------------------------------

@@ -57,17 +57,15 @@ public class GlucoseCalculationsService {
 
     // Default constants for glucose calculations
     /**
-     * Glucose rise (mmol/L) from {@code grams} absorbed at this step's ISF.
-     * {@code grams / ICR * ISF}. A missing or out-of-range ICR contributes nothing;
-     * the legacy mmol/L-per-10 g ratio is not a fallback.
+     * Glucose rise (mmol/L) from {@code grams} absorbed: {@code grams * CSF / 10}, where the carb
+     * coefficient CSF is the rise per 10 g with no insulin. It does not depend on ISF. A missing or
+     * out-of-range CSF (outside 0.2-10) contributes nothing.
      */
-    static double carbRiseMmol(double grams, Double gramsPerUnit, double isf) {
-        if (gramsPerUnit == null || !Double.isFinite(gramsPerUnit)
-                || gramsPerUnit < 3.0 || gramsPerUnit > 30.0
-                || !Double.isFinite(isf) || !Double.isFinite(grams)) {
+    static double carbRiseMmol(double grams, Double csf) {
+        if (csf == null || !Double.isFinite(csf) || csf < 0.2 || csf > 10.0 || !Double.isFinite(grams)) {
             return 0.0;
         }
-        return (grams / gramsPerUnit) * isf;
+        return grams * csf / 10.0;
     }
     private static final double DEFAULT_ISF = 1.0; // mmol/L per unit insulin
     private static final double DEFAULT_GLUCOSE_TREND = 0.0; // mmol/L per minute (stable)
@@ -586,7 +584,7 @@ public class GlucoseCalculationsService {
 
             double stepIsf = resolveIsf(userSettings, t);
             double carbsDeliveredEffect = carbRiseMmol(
-                    activeCobNow - cobAtT, userSettings.getEffectiveGramsPerUnit(t), stepIsf);
+                    activeCobNow - cobAtT, userSettings.getWindowCsf(t));
             cumulativeInsulinEffect += -((previousIob - iobAtT) * stepIsf);
             previousIob = iobAtT;
             double insulinDeliveredEffect = cumulativeInsulinEffect;
@@ -636,7 +634,7 @@ public class GlucoseCalculationsService {
         // Use delivered effect over horizon (delta now -> horizon), same model as prediction path.
         // This prevents overestimating both carb rise and insulin drop when part of effect is outside horizon.
         double carbContribution = carbRiseMmol(
-                currentCOB - futureCOB, userSettings.getEffectiveGramsPerUnit(predictionTime), userISF);
+                currentCOB - futureCOB, userSettings.getWindowCsf(predictionTime));
         double insulinContribution = -((currentIOB - futureIOB) * userISF);
         
         // Baseline contribution: assume minimal baseline drift
