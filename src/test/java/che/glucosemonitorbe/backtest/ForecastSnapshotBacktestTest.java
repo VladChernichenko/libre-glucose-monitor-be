@@ -188,10 +188,10 @@ class ForecastSnapshotBacktestTest {
             s.setIsfLunch(dbl(rs, "isf_lunch"));
             s.setIsfDinner(dbl(rs, "isf_dinner"));
             s.setIsfNight(dbl(rs, "isf_night"));
-            s.setCsfFromRatio(MealWindow.BREAKFAST, dbl(rs, "grams_per_unit_breakfast"));
-            s.setCsfFromRatio(MealWindow.LUNCH, dbl(rs, "grams_per_unit_lunch"));
-            s.setCsfFromRatio(MealWindow.DINNER, dbl(rs, "grams_per_unit_dinner"));
-            s.setCsfFromRatio(MealWindow.NIGHT, dbl(rs, "grams_per_unit_night"));
+            s.setCsfBreakfast(dbl(rs, "csf_breakfast"));
+            s.setCsfLunch(dbl(rs, "csf_lunch"));
+            s.setCsfDinner(dbl(rs, "csf_dinner"));
+            s.setCsfNight(dbl(rs, "csf_night"));
             s.setBodyWeightKg(dbl(rs, "body_weight_kg"));
             Double half = dbl(rs, "carb_half_life");
             s.setCarbHalfLife(half != null ? half.intValue() : 45);

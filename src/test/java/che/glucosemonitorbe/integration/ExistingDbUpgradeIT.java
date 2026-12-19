@@ -63,6 +63,11 @@ class ExistingDbUpgradeIT {
             st.execute("INSERT INTO notes (id, user_id, timestamp, carbs, insulin, meal) VALUES "
                     + "(gen_random_uuid(), '11111111-1111-1111-1111-111111111111', now(), 40, 3, 'Lunch')");
             assertThat(count(st, "SELECT count(*) FROM clinical_knowledge_chunk")).isEqualTo(9);
+            // Main's chain had comment-only V5/V6 stubs (experiments, verification_events); this build
+            // removed them and renumbered V7-V12 to V5-V10. Renumber the fixture's history the same way,
+            // or Flyway would take today's V12 (assistant chat) for already applied.
+            st.execute("DELETE FROM flyway_schema_history WHERE version IN ('5', '6')");
+            st.execute("UPDATE flyway_schema_history SET version = (version::int - 2)::text WHERE version::int >= 7");
         }
         Flyway current = Flyway.configure()
                 .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
@@ -96,24 +101,27 @@ class ExistingDbUpgradeIT {
     @DisplayName("main's V12 database + script + repair: the app boots (Flyway V26, Hibernate validate) and keeps the data")
     void legacyDatabaseUpgradesAndBoots() {
         assertThat(jdbc.queryForObject(
-                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(27);
+                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(28);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM insulin_catalog", Integer.class)).isEqualTo(10);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'FIASP'", Double.class)).isEqualTo(5.0);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'APIDRA'", Double.class)).isEqualTo(4.5);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM notes", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT target_glucose_mmol FROM user_settings", Double.class)).isEqualTo(5.55);
         assertThat(jdbc.queryForObject("SELECT rescue_carbs_g FROM user_settings", Integer.class)).isEqualTo(15);
-        // main has no ratio in grams per unit: each window is derived once, 10 * isf 1.0 / carb_ratio 2.0
-        assertThat(jdbc.queryForMap("SELECT grams_per_unit_breakfast b, grams_per_unit_lunch l, "
-                + "grams_per_unit_dinner d, grams_per_unit_night n FROM user_settings"))
-                .containsEntry("b", 5.0).containsEntry("l", 5.0).containsEntry("d", 5.0).containsEntry("n", 5.0);
+        // main has no ratio in grams per unit: each window is derived once as 10 * isf 1.0 / carb_ratio 2.0 = 5 g/U,
+        // then converted to the coefficient 10 * isf 1.0 / 5 = 2.0 mmol/L per 10 g
+        assertThat(jdbc.queryForMap("SELECT csf_breakfast b, csf_lunch l, csf_dinner d, csf_night n FROM user_settings"))
+                .containsEntry("b", 2.0).containsEntry("l", 2.0).containsEntry("d", 2.0).containsEntry("n", 2.0);
+        assertThat(column(jdbc, "grams_per_unit_breakfast")).as("the window ratios are gone").isZero();
         assertThat(column(jdbc, "grams_per_unit")).as("the single ratio is gone").isZero();
         assertThat(constraint(jdbc, "chk_user_settings_grams_per_unit")).isZero();
         assertThat(column(jdbc, "carb_ratio")).as("the legacy mmol/L per 10 g is gone").isZero();
         assertThat(constraint(jdbc, "chk_user_settings_carb_ratio_positive")).isZero();
         for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
-            assertThat(column(jdbc, "grams_per_unit_" + w)).isEqualTo(1);
-            assertThat(constraint(jdbc, "chk_user_settings_gpu_" + w)).isEqualTo(1);
+            assertThat(column(jdbc, "csf_" + w)).isEqualTo(1);
+            assertThat(constraint(jdbc, "chk_user_settings_csf_" + w)).isEqualTo(1);
+            assertThat(column(jdbc, "grams_per_unit_" + w)).isZero();
+            assertThat(constraint(jdbc, "chk_user_settings_gpu_" + w)).isZero();
         }
         assertThat(jdbc.queryForList("SELECT title FROM clinical_knowledge_chunk", String.class))
                 .containsExactly("General safety disclaimer");
@@ -132,7 +140,7 @@ class ExistingDbUpgradeIT {
     void mainV20DatabaseMovesTheSingleRatioIntoTheWindows() throws Exception {
         JdbcTemplate db = upgradedV20Database("deployedmain", false);
 
-        assertThat(windows(db, USER_A)).as("every window takes the single ratio").containsExactly(12.0, 12.0, 12.0, 12.0);
+        assertThat(windows(db, USER_A)).as("every window takes the single ratio").containsExactly(1.67, 1.67, 1.67, 1.67);
         assertThat(windows(db, USER_C)).as("no single ratio stays no ratio, also on the second run")
                 .containsExactly(null, null, null, null);
         assertThat(column(db, "grams_per_unit")).isZero();
@@ -146,13 +154,66 @@ class ExistingDbUpgradeIT {
     void devV20DatabaseKeepsSetWindowsAndFillsTheRest() throws Exception {
         JdbcTemplate db = upgradedV20Database("deployeddev", true);
 
-        assertThat(windows(db, USER_A)).containsExactly(12.0, 12.0, 12.0, 12.0);
-        assertThat(windows(db, USER_B)).as("the breakfast override is kept").containsExactly(6.0, 8.0, 8.0, 8.0);
+        assertThat(windows(db, USER_A)).containsExactly(1.67, 1.67, 1.67, 1.67);
+        assertThat(windows(db, USER_B)).as("the breakfast override is kept").containsExactly(3.33, 2.5, 2.5, 2.5);
         assertThat(windows(db, USER_C)).containsExactly(null, null, null, null);
         assertThat(column(db, "grams_per_unit")).isZero();
         assertThat(constraint(db, "chk_user_settings_grams_per_unit")).isZero();
         assertThat(column(db, "carb_ratio")).isZero();
         assertThat(constraint(db, "chk_user_settings_carb_ratio_positive")).isZero();
+    }
+
+    @Test
+    @DisplayName("main at V28 (window grams_per_unit_*): ratios become coefficients, out-of-range ones NULL, re-run is a no-op")
+    void mainV28DatabaseConvertsRatiosToCoefficients() throws Exception {
+        String name = "deployedv28";
+        try (Connection c = connection(); Statement st = c.createStatement()) {
+            st.execute("CREATE DATABASE " + name);
+        }
+        String url = postgres.getJdbcUrl().replace("/legacydb", "/" + name);
+        Flyway.configure().dataSource(url, postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration").load().migrate();
+        try (Connection c = DriverManager.getConnection(url, postgres.getUsername(), postgres.getPassword());
+             Statement st = c.createStatement()) {
+            // put user_settings back to what main had: the four ratio columns with their CHECKs, no coefficients
+            st.execute("ALTER TABLE user_settings DROP COLUMN csf_breakfast, DROP COLUMN csf_lunch, "
+                    + "DROP COLUMN csf_dinner, DROP COLUMN csf_night");
+            for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
+                st.execute("ALTER TABLE user_settings ADD COLUMN grams_per_unit_" + w + " DOUBLE PRECISION");
+                st.execute("ALTER TABLE user_settings ADD CONSTRAINT chk_user_settings_gpu_" + w
+                        + " CHECK (grams_per_unit_" + w + " IS NULL OR (grams_per_unit_" + w + " >= 3 AND grams_per_unit_"
+                        + w + " <= 30))");
+            }
+            for (String id : new String[] {USER_A, USER_B}) {
+                st.execute("INSERT INTO users (id, username, email, password) VALUES ('" + id + "', '" + id
+                        + "', '" + id + "@example.com', 'x')");
+            }
+            st.execute("INSERT INTO user_settings (user_id, isf, isf_dinner, grams_per_unit_breakfast, "
+                    + "grams_per_unit_dinner, grams_per_unit_lunch) VALUES ('" + USER_A + "', 1.0, 0.79, 5, 7, NULL)");
+            // breakfast 10 * 0.5 / 30 = 0.17 is below the 0.2 floor, dinner and night 10 * 4 / 3 = 13.33 above the 10 ceiling
+            st.execute("INSERT INTO user_settings (user_id, isf, isf_breakfast, grams_per_unit_breakfast, "
+                    + "grams_per_unit_dinner, grams_per_unit_night) VALUES ('" + USER_B + "', 4.0, 0.5, 30, 3, 3)");
+
+            String script = Files.readString(Path.of("scripts/upgrade-existing-db.sql"));
+            st.execute(script);
+            st.execute(script);
+        }
+        Flyway current = Flyway.configure().dataSource(url, postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration").load();
+        current.repair();
+        current.migrate();
+        current.validate();
+        JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                url, postgres.getUsername(), postgres.getPassword()));
+
+        assertThat(windows(db, USER_A)).as("10 * isf / ratio, window ISF first, rounded to 2").containsExactly(2.0, null, 1.13, null);
+        assertThat(windows(db, USER_B)).as("0.17 and 13.33 are out of range: NULL").containsExactly(null, null, null, null);
+        for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
+            assertThat(column(db, "grams_per_unit_" + w)).isZero();
+            assertThat(constraint(db, "chk_user_settings_gpu_" + w)).isZero();
+            assertThat(column(db, "csf_" + w)).isEqualTo(1);
+            assertThat(constraint(db, "chk_user_settings_csf_" + w)).isEqualTo(1);
+        }
     }
 
     // ---- a database deployed at V20 ------------------------------------------------------------
@@ -183,10 +244,15 @@ class ExistingDbUpgradeIT {
             st.execute("ALTER TABLE user_settings ADD COLUMN grams_per_unit DOUBLE PRECISION "
                     + "CONSTRAINT chk_user_settings_grams_per_unit "
                     + "CHECK (grams_per_unit IS NULL OR (grams_per_unit >= 3 AND grams_per_unit <= 30))");
-            if (!withWindowColumns) {
-                st.execute("ALTER TABLE user_settings DROP COLUMN grams_per_unit_breakfast, "
-                        + "DROP COLUMN grams_per_unit_lunch, DROP COLUMN grams_per_unit_dinner, "
-                        + "DROP COLUMN grams_per_unit_night");
+            // today's V1 has the coefficients; put the window ratio columns back as main had them
+            st.execute("ALTER TABLE user_settings DROP COLUMN csf_breakfast, DROP COLUMN csf_lunch, "
+                    + "DROP COLUMN csf_dinner, DROP COLUMN csf_night");
+            if (withWindowColumns) {
+                for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
+                    st.execute("ALTER TABLE user_settings ADD COLUMN grams_per_unit_" + w + " DOUBLE PRECISION "
+                            + "CONSTRAINT chk_user_settings_gpu_" + w + " CHECK (grams_per_unit_" + w
+                            + " IS NULL OR (grams_per_unit_" + w + " >= 3 AND grams_per_unit_" + w + " <= 30))");
+                }
             }
             for (String id : new String[] {USER_A, USER_B, USER_C}) {
                 st.execute("INSERT INTO users (id, username, email, password) VALUES ('" + id + "', '" + id
@@ -212,13 +278,13 @@ class ExistingDbUpgradeIT {
         JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 url, postgres.getUsername(), postgres.getPassword()));
         assertThat(db.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success",
-                Integer.class)).isEqualTo(27);
+                Integer.class)).isEqualTo(28);
         return db;
     }
 
     private static java.util.List<Double> windows(JdbcTemplate db, String userId) {
-        return db.queryForObject("SELECT grams_per_unit_breakfast, grams_per_unit_lunch, grams_per_unit_dinner, "
-                        + "grams_per_unit_night FROM user_settings WHERE user_id = '" + userId + "'",
+        return db.queryForObject("SELECT csf_breakfast, csf_lunch, csf_dinner, csf_night "
+                        + "FROM user_settings WHERE user_id = '" + userId + "'",
                 (rs, i) -> java.util.Arrays.asList(
                         (Double) rs.getObject(1), (Double) rs.getObject(2),
                         (Double) rs.getObject(3), (Double) rs.getObject(4)));
