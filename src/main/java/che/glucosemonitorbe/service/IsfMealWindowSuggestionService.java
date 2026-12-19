@@ -202,6 +202,18 @@ public class IsfMealWindowSuggestionService {
                     proposedRatio = null;
                 }
             }
+            Double currentCsf = settings.getCsf(mw);
+            if (proposedCsf == null && proposedIsf != null && currentCsf != null && currentCsf > 0
+                    && !isUsableRatio(10.0 * proposedIsf / currentCsf)) {
+                // The ratio follows the ISF: a proposal that would push it outside 3-30 g/U (dosing off) is dropped.
+                proposedIsf = null;
+                hasData = false;
+            }
+            Double impliedRatio = null;
+            double csfAfter = proposedCsf != null ? proposedCsf : (currentCsf != null ? currentCsf : 0.0);
+            if (csfAfter > 0) {
+                impliedRatio = Math.round(10.0 * (proposedIsf != null ? proposedIsf : round2(current)) / csfAfter * 10.0) / 10.0;
+            }
             out.add(IsfMealWindowSuggestionDTO.WindowProposal.builder()
                     .mealWindow(w.getMealWindow())
                     .proposedIsf(proposedIsf)
@@ -209,7 +221,8 @@ public class IsfMealWindowSuggestionService {
                     .hasData(hasData)
                     .weightedSamples(w.getWeightedSamples())
                     .currentGramsPerUnit(currentRatio)
-                    .currentCsf(settings.getCsf(mw))
+                    .currentCsf(currentCsf)
+                    .impliedGramsPerUnit(impliedRatio)
                     .proposedCsf(proposedCsf)
                     .proposedGramsPerUnit(proposedRatio)
                     .ratioHasData(learned != null && proposedRatio != null)

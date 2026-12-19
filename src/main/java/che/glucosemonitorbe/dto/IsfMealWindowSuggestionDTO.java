@@ -51,6 +51,8 @@ public class IsfMealWindowSuggestionDTO {
         private Double currentCsf;
         /** The coefficient that gives {@link #proposedGramsPerUnit} against the proposed (else current) ISF; null when no ratio proposal or out of the 0.2-10 range. */
         private Double proposedCsf;
+        /** The g/U this window will have after accept: 10 x (proposed ISF, else current) / (proposed CSF, else current); null without a coefficient. */
+        private Double impliedGramsPerUnit;
         private boolean ratioHasData;
         private Integer ratioSamples;
     }

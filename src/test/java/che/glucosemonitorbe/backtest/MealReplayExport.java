@@ -1,6 +1,5 @@
 package che.glucosemonitorbe.backtest;
 
-import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.backtest.MealReplayHarness.Data;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
@@ -42,10 +41,10 @@ final class MealReplayExport {
         s.setIsfLunch(dbl(p, "isfLunch"));
         s.setIsfDinner(dbl(p, "isfDinner"));
         s.setIsfNight(dbl(p, "isfNight"));
-        s.setCsfFromRatio(MealWindow.BREAKFAST, dbl(p, "gramsPerUnitBreakfast"));
-        s.setCsfFromRatio(MealWindow.LUNCH, dbl(p, "gramsPerUnitLunch"));
-        s.setCsfFromRatio(MealWindow.DINNER, dbl(p, "gramsPerUnitDinner"));
-        s.setCsfFromRatio(MealWindow.NIGHT, dbl(p, "gramsPerUnitNight"));
+        s.setCsfBreakfast(dbl(p, "csfBreakfast"));
+        s.setCsfLunch(dbl(p, "csfLunch"));
+        s.setCsfDinner(dbl(p, "csfDinner"));
+        s.setCsfNight(dbl(p, "csfNight"));
         s.setBodyWeightKg(dbl(p, "bodyWeightKg"));
         Double half = dbl(p, "carbHalfLife");
         s.setCarbHalfLife(half != null ? half.intValue() : 45);

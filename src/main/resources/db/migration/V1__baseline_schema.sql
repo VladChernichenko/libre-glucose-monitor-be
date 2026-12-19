@@ -46,10 +46,10 @@ CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE TABLE IF NOT EXISTS user_settings (
     id                  UUID             PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id             UUID             NOT NULL UNIQUE,
-    csf_breakfast DOUBLE PRECISION,           -- mmol/L rise per 10 g carbs without insulin, 05:00-11:00; NULL = no ratio, dosing refused
-    csf_lunch DOUBLE PRECISION,               -- mmol/L rise per 10 g carbs without insulin, 11:00-16:00; NULL = no ratio, dosing refused
-    csf_dinner DOUBLE PRECISION,              -- mmol/L rise per 10 g carbs without insulin, 16:00-22:00; NULL = no ratio, dosing refused
-    csf_night DOUBLE PRECISION,               -- mmol/L rise per 10 g carbs without insulin, 22:00-05:00; NULL = no ratio, dosing refused
+    csf_breakfast DOUBLE PRECISION DEFAULT 2.0,           -- mmol/L rise per 10 g carbs without insulin, 05:00-11:00; NULL = no ratio, dosing refused
+    csf_lunch DOUBLE PRECISION DEFAULT 2.0,               -- mmol/L rise per 10 g carbs without insulin, 11:00-16:00; NULL = no ratio, dosing refused
+    csf_dinner DOUBLE PRECISION DEFAULT 2.0,              -- mmol/L rise per 10 g carbs without insulin, 16:00-22:00; NULL = no ratio, dosing refused
+    csf_night DOUBLE PRECISION DEFAULT 2.0,               -- mmol/L rise per 10 g carbs without insulin, 22:00-05:00; NULL = no ratio, dosing refused
     isf                 DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     carb_half_life      INTEGER          NOT NULL DEFAULT 45,
     max_cob_duration    INTEGER          NOT NULL DEFAULT 240,

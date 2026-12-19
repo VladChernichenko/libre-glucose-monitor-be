@@ -1,7 +1,8 @@
 -- Seed: 25 AZT1D subjects as dev users with data-derived personal settings.
 -- Generated from Azt1dCalibrationValidationTest profile output (model-scaled ISF).
 -- Persisted: isf, body_weight_kg, isf_breakfast/lunch/dinner (window ISF = daily × windowCR/overallCR).
--- No carb ratio is seeded: the grams_per_unit_* meal windows of a new row stay NULL (no ratio) until set.
+-- No carb coefficient is seeded: the csf_* columns of a new row take their V1 default 2.0 (ratio = 5 x ISF);
+-- set csf_* = 10 * isf / ratio for a real ratio.
 -- Idempotent. Remove with:  DELETE FROM users WHERE email LIKE 'azt1d-subject-%@dataset.local';
 BEGIN;
 INSERT INTO users (id, email, username, password, full_name, role, enabled) VALUES ('a271d000-0000-4000-8000-000000000001', 'azt1d-subject-1@dataset.local', 'azt1d-subject-1', 'SEEDED_NO_LOGIN', 'AZT1D Subject 1 (settings fallback: corrupt insulin data)', 'USER', TRUE) ON CONFLICT (id) DO NOTHING;

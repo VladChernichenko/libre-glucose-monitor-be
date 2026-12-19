@@ -29,8 +29,8 @@ import java.util.UUID;
  *   A_G          = 1.0, the neutral meal magnitude      (see {@link #mealMagnitude})
  * </pre>
  *
- * <p>The insulin-to-carb ratio is per meal window ({@code user_settings.grams_per_unit_breakfast}
- * ... {@code _night}), so it cannot shape one {@code A_G} for every meal. The forecast sizes each
+ * <p>The insulin-to-carb ratio is per meal window (calculated: 10 × the window ISF ÷ the window carb coefficient
+ * {@code user_settings.csf_breakfast} ... {@code csf_night}), so it cannot shape one {@code A_G} for every meal. The forecast sizes each
  * meal from its own window's ratio instead ({@code HovorkaGlucosePredictionService.mealWindowFactor}),
  * on top of the neutral {@code A_G} that carries the twin's meal scale.</p>
  *

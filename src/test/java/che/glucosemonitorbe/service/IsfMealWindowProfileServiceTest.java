@@ -255,6 +255,10 @@ class IsfMealWindowProfileServiceTest {
             UserSettingsDTO settings = userSettings(2.5, 45, 240);
             settings.setIsfBreakfast(currentIsf);
             settings.setCsfBreakfast(2.0);
+            // other windows carry different coefficients: only the bolus's own window may be used
+            settings.setCsfLunch(8.0);
+            settings.setCsfDinner(0.5);
+            settings.setCsfNight(5.0);
             when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
             LocalDateTime t = today(7, 30);
             Note bolus = bolusWithCarbs(t, 2.0, 5.0);
@@ -270,6 +274,40 @@ class IsfMealWindowProfileServiceTest {
             assertThat(saved.getIsfMmolPerU()).as("currentIsf=%s", currentIsf).isCloseTo(2.0, offset(0.05));
             org.mockito.Mockito.clearInvocations(snapshotRepository);
         }
+    }
+
+    @Test
+    @DisplayName("A window without a carb coefficient yields no sample")
+    void learnerSkipsWhenWindowHasNoCoefficient() {
+        UserSettingsDTO settings = userSettings(2.5, 45, 240);
+        settings.setCsfBreakfast(null);
+        settings.setCsfLunch(2.0);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
+        LocalDateTime t = today(7, 30);
+        stub(List.of(bolusWithCarbs(t, 2.0, 5.0)), List.of(
+                cgmReading(t, 9.0),
+                cgmReading(t.plusMinutes((long)(RAPID.diaHours() * 60)), 6.0)));
+
+        service.recomputeForUser(userId);
+
+        assertThat(captureSavedSnapshot(MealWindow.BREAKFAST).getRawSampleCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("Net insulin under MIN_NET_UNITS yields no sample")
+    void learnerSkipsWhenNetUnitsTooSmall() {
+        UserSettingsDTO settings = userSettings(2.5, 45, 240);
+        settings.setCsfBreakfast(2.0);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
+        LocalDateTime t = today(7, 30);
+        // 0.3 U < 0.5 U net, no carbs
+        stub(List.of(bolus(t, 0.3)), List.of(
+                cgmReading(t, 9.0),
+                cgmReading(t.plusMinutes((long)(RAPID.diaHours() * 60)), 8.0)));
+
+        service.recomputeForUser(userId);
+
+        assertThat(captureSavedSnapshot(MealWindow.BREAKFAST).getRawSampleCount()).isZero();
     }
 
     // -- Night exclusion -------------------------------------------------------

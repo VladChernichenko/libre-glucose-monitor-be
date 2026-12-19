@@ -105,6 +105,27 @@ class CarbRatioWindowE2ETest {
         assertEquals(7.5, body.path("gramsPerUnitLunch").asDouble(), 1e-9, "an unsent window keeps the new row's default coefficient 2.0 (10 * 1.5 / 2.0 = 7.5 g/U)");
     }
 
+    @Test
+    @DisplayName("An older app's PUT with gramsPerUnitLunch is accepted and leaves csfLunch unchanged")
+    void anOlderAppsPutOfGramsPerUnitLeavesTheCoefficientUnchanged() throws Exception {
+        HttpHeaders auth = registerAndLogin();
+        Map<String, Object> first = commonSettings();
+        first.put("csfLunch", 3.0);
+        assertEquals(HttpStatus.OK, rest.exchange("/api/user-settings", HttpMethod.POST,
+                entity(first, auth), String.class).getStatusCode());
+
+        Map<String, Object> old = commonSettings();
+        old.put("csfLunch", 3.0);
+        old.put("gramsPerUnitLunch", 20.0);   // calculated now: ignored on input
+        ResponseEntity<String> put = rest.exchange("/api/user-settings", HttpMethod.PUT,
+                entity(old, auth), String.class);
+
+        assertTrue(put.getStatusCode().is2xxSuccessful(), "PUT failed: " + put.getBody());
+        JsonNode body = mapper.readTree(put.getBody());
+        assertEquals(3.0, body.path("csfLunch").asDouble(), 1e-9, "csfLunch unchanged: " + body);
+        assertEquals(5.0, body.path("gramsPerUnitLunch").asDouble(), 1e-9, "10 * 1.5 / 3.0, not the sent 20");
+    }
+
     private static Map<String, Object> commonSettings() {
         Map<String, Object> settings = new LinkedHashMap<>();
         settings.put("timezone", "UTC");

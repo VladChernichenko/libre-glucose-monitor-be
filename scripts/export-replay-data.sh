@@ -14,7 +14,7 @@
 #   cgm.csv              date_timestamp,sgv                      (epoch ms, mg/dL)
 #   notes.csv            timestamp,carbs,insulin,type,meal,insulin_code,nutrition_profile
 #                        (timestamp ISO-8601 with offset)
-#   settings.properties  isf, isfBreakfast..isfNight, gramsPerUnitBreakfast..Night, carbHalfLife,
+#   settings.properties  isf, isfBreakfast..isfNight, csfBreakfast..Night, carbHalfLife,
 #                        maxCOBDuration, bodyWeightKg, timezone, rescueCarbsG,
 #                        curve.<CODE>=<diaHours>/<peakMinutes> for every rapid insulin,
 #                        curve.default (the user's rapid insulin), basalDurationHours
@@ -69,10 +69,10 @@ select k, v from (
   union all select 3, 'isfLunch', s.isf_lunch::text from user_settings s where s.user_id = '$user_id'
   union all select 4, 'isfDinner', s.isf_dinner::text from user_settings s where s.user_id = '$user_id'
   union all select 5, 'isfNight', s.isf_night::text from user_settings s where s.user_id = '$user_id'
-  union all select 6, 'gramsPerUnitBreakfast', s.grams_per_unit_breakfast::text from user_settings s where s.user_id = '$user_id'
-  union all select 7, 'gramsPerUnitLunch', s.grams_per_unit_lunch::text from user_settings s where s.user_id = '$user_id'
-  union all select 8, 'gramsPerUnitDinner', s.grams_per_unit_dinner::text from user_settings s where s.user_id = '$user_id'
-  union all select 9, 'gramsPerUnitNight', s.grams_per_unit_night::text from user_settings s where s.user_id = '$user_id'
+  union all select 6, 'csfBreakfast', s.csf_breakfast::text from user_settings s where s.user_id = '$user_id'
+  union all select 7, 'csfLunch', s.csf_lunch::text from user_settings s where s.user_id = '$user_id'
+  union all select 8, 'csfDinner', s.csf_dinner::text from user_settings s where s.user_id = '$user_id'
+  union all select 9, 'csfNight', s.csf_night::text from user_settings s where s.user_id = '$user_id'
   union all select 10, 'carbHalfLife', s.carb_half_life::text from user_settings s where s.user_id = '$user_id'
   union all select 11, 'maxCOBDuration', s.max_cob_duration::text from user_settings s where s.user_id = '$user_id'
   union all select 12, 'bodyWeightKg', s.body_weight_kg::text from user_settings s where s.user_id = '$user_id'

@@ -140,7 +140,7 @@ class ExistingDbUpgradeIT {
     void mainV20DatabaseMovesTheSingleRatioIntoTheWindows() throws Exception {
         JdbcTemplate db = upgradedV20Database("deployedmain", false);
 
-        assertThat(windows(db, USER_A)).as("every window takes the single ratio").containsExactly(1.67, 1.67, 1.67, 1.67);
+        assertThat(windows(db, USER_A)).as("every window takes the single ratio").containsExactly(1.6667, 1.6667, 1.6667, 1.6667);
         assertThat(windows(db, USER_C)).as("no single ratio stays no ratio, also on the second run")
                 .containsExactly(null, null, null, null);
         assertThat(column(db, "grams_per_unit")).isZero();
@@ -154,8 +154,8 @@ class ExistingDbUpgradeIT {
     void devV20DatabaseKeepsSetWindowsAndFillsTheRest() throws Exception {
         JdbcTemplate db = upgradedV20Database("deployeddev", true);
 
-        assertThat(windows(db, USER_A)).containsExactly(1.67, 1.67, 1.67, 1.67);
-        assertThat(windows(db, USER_B)).as("the breakfast override is kept").containsExactly(3.33, 2.5, 2.5, 2.5);
+        assertThat(windows(db, USER_A)).containsExactly(1.6667, 1.6667, 1.6667, 1.6667);
+        assertThat(windows(db, USER_B)).as("the breakfast override is kept").containsExactly(3.3333, 2.5, 2.5, 2.5);
         assertThat(windows(db, USER_C)).containsExactly(null, null, null, null);
         assertThat(column(db, "grams_per_unit")).isZero();
         assertThat(constraint(db, "chk_user_settings_grams_per_unit")).isZero();
@@ -206,7 +206,12 @@ class ExistingDbUpgradeIT {
         JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 url, postgres.getUsername(), postgres.getPassword()));
 
-        assertThat(windows(db, USER_A)).as("10 * isf / ratio, window ISF first, rounded to 2").containsExactly(2.0, null, 1.13, null);
+        java.util.List<Double> a = windows(db, USER_A);
+        assertThat(a.get(0)).as("10 * isf / ratio, window ISF first").isEqualTo(2.0);
+        assertThat(a.get(1)).isNull();
+        assertThat(a.get(2)).as("10 * 0.79 / 7 rounded to 4 decimals").isEqualTo(1.1286);
+        assertThat(a.get(3)).isNull();
+        assertThat(jdbc2Default(db)).as("the default applies to later inserts only").isEqualTo(4);
         assertThat(windows(db, USER_B)).as("0.17 and 13.33 are out of range: NULL").containsExactly(null, null, null, null);
         for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
             assertThat(column(db, "grams_per_unit_" + w)).isZero();
@@ -288,6 +293,11 @@ class ExistingDbUpgradeIT {
                 (rs, i) -> java.util.Arrays.asList(
                         (Double) rs.getObject(1), (Double) rs.getObject(2),
                         (Double) rs.getObject(3), (Double) rs.getObject(4)));
+    }
+
+    private static int jdbc2Default(JdbcTemplate db) {
+        return db.queryForObject("SELECT count(*) FROM information_schema.columns WHERE table_name = 'user_settings' "
+                + "AND column_name LIKE 'csf\\_%' AND column_default LIKE '2.0%'", Integer.class);
     }
 
     private static int column(JdbcTemplate db, String name) {

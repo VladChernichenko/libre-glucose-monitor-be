@@ -34,8 +34,9 @@
 --      (the server must have the pgvector extension available; the role must be
 --      allowed to CREATE EXTENSION).
 --   4. flyway repair          (accepts the new checksums of the edited V1, V4, V5, V6).
---   5. Deploy or start this build. Flyway applies any pending migration (V13-V27
---      from V12, V23-V27 from V22, V24-V27 from V23), then Hibernate validates.
+--   5. Deploy or start this build. Flyway applies any pending migration (V13-V28
+--      from V12, V23-V28 from V22, V24-V28 from V23; nothing pending from V28), then Hibernate
+--      validates.
 --   6. Resume auto-deploy.
 --
 -- ROLLBACK: restore the step-2 backup and redeploy the previous build. The
@@ -196,9 +197,11 @@ END $$;
 -- user_settings: the carb coefficient per meal window (V1 on this branch), mmol/L rise per 10 g of
 -- carbohydrate without insulin. It replaces the per-window ratio grams_per_unit_*, which is now
 -- calculated: 10 * window ISF / coefficient. Converted once as csf = 10 * coalesce(isf_w, isf) /
--- grams_per_unit_w, rounded to 2 decimals; an unset ratio (or no usable ISF) stays NULL (no
+-- grams_per_unit_w, rounded to 4 decimals (so a ratio of 3 or 30 round-trips inside 3-30); an unset ratio (or no usable ISF) stays NULL (no
 -- coefficient, dosing refused). A result outside 0.2-10 is set to NULL, not kept, so the CHECKs
--- below can be added; the window then has to be typed in again. A second run finds no
+-- below can be added (a NOTICE names the user and window); the window then has to be typed in
+-- again. Only after the conversion do the csf_* columns get DEFAULT 2.0 (for later inserts), so
+-- the default never fills an existing row. A second run finds no
 -- grams_per_unit_* column and changes nothing.
 DO $$
 BEGIN
@@ -212,15 +215,31 @@ BEGIN
                WHERE table_schema = current_schema() AND table_name = 'user_settings'
                  AND column_name = 'grams_per_unit_breakfast') THEN
         UPDATE user_settings SET
-            csf_breakfast = round((10 * coalesce(isf_breakfast, isf) / NULLIF(grams_per_unit_breakfast, 0))::numeric, 2),
-            csf_lunch     = round((10 * coalesce(isf_lunch,     isf) / NULLIF(grams_per_unit_lunch, 0))::numeric, 2),
-            csf_dinner    = round((10 * coalesce(isf_dinner,    isf) / NULLIF(grams_per_unit_dinner, 0))::numeric, 2),
-            csf_night     = round((10 * coalesce(isf_night,     isf) / NULLIF(grams_per_unit_night, 0))::numeric, 2);
+            csf_breakfast = round((10 * coalesce(isf_breakfast, isf) / NULLIF(grams_per_unit_breakfast, 0))::numeric, 4),
+            csf_lunch     = round((10 * coalesce(isf_lunch,     isf) / NULLIF(grams_per_unit_lunch, 0))::numeric, 4),
+            csf_dinner    = round((10 * coalesce(isf_dinner,    isf) / NULLIF(grams_per_unit_dinner, 0))::numeric, 4),
+            csf_night     = round((10 * coalesce(isf_night,     isf) / NULLIF(grams_per_unit_night, 0))::numeric, 4);
         -- the window ratios' CHECKs (chk_user_settings_gpu_*) go with their columns
         ALTER TABLE user_settings
             DROP COLUMN grams_per_unit_breakfast, DROP COLUMN grams_per_unit_lunch,
             DROP COLUMN grams_per_unit_dinner,    DROP COLUMN grams_per_unit_night;
     END IF;
+
+    DECLARE r RECORD;
+    BEGIN
+        FOR r IN SELECT user_id, csf_breakfast, csf_lunch, csf_dinner, csf_night FROM user_settings
+                 WHERE csf_breakfast NOT BETWEEN 0.2 AND 10 OR csf_lunch NOT BETWEEN 0.2 AND 10
+                    OR csf_dinner NOT BETWEEN 0.2 AND 10 OR csf_night NOT BETWEEN 0.2 AND 10 LOOP
+            IF r.csf_breakfast NOT BETWEEN 0.2 AND 10 THEN
+                RAISE NOTICE 'csf out of range, set to NULL: user_id=% window=BREAKFAST value=%', r.user_id, r.csf_breakfast; END IF;
+            IF r.csf_lunch NOT BETWEEN 0.2 AND 10 THEN
+                RAISE NOTICE 'csf out of range, set to NULL: user_id=% window=LUNCH value=%', r.user_id, r.csf_lunch; END IF;
+            IF r.csf_dinner NOT BETWEEN 0.2 AND 10 THEN
+                RAISE NOTICE 'csf out of range, set to NULL: user_id=% window=DINNER value=%', r.user_id, r.csf_dinner; END IF;
+            IF r.csf_night NOT BETWEEN 0.2 AND 10 THEN
+                RAISE NOTICE 'csf out of range, set to NULL: user_id=% window=NIGHT value=%', r.user_id, r.csf_night; END IF;
+        END LOOP;
+    END;
 
     UPDATE user_settings SET
         csf_breakfast = CASE WHEN csf_breakfast BETWEEN 0.2 AND 10 THEN csf_breakfast END,
@@ -229,6 +248,12 @@ BEGIN
         csf_night     = CASE WHEN csf_night     BETWEEN 0.2 AND 10 THEN csf_night     END
     WHERE csf_breakfast NOT BETWEEN 0.2 AND 10 OR csf_lunch NOT BETWEEN 0.2 AND 10
        OR csf_dinner NOT BETWEEN 0.2 AND 10 OR csf_night NOT BETWEEN 0.2 AND 10;
+
+    ALTER TABLE user_settings
+        ALTER COLUMN csf_breakfast SET DEFAULT 2.0,
+        ALTER COLUMN csf_lunch     SET DEFAULT 2.0,
+        ALTER COLUMN csf_dinner    SET DEFAULT 2.0,
+        ALTER COLUMN csf_night     SET DEFAULT 2.0;
 END $$;
 
 DO $$

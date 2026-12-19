@@ -260,7 +260,7 @@ public class InsulinCalculatorService {
      * <p>The envelope is a refusal boundary, not a clamp. A missing ratio, or one outside
      * 3-30, is typed in rather than invented. The ratio is the one set for the meal window that
      * {@code at} falls in; an unset window has no ratio, and no other window stands in. The check
-     * is on that stored window value; the value returned is scaled by the illness multiplier at
+     * is on that calculated window ratio (10 × window ISF ÷ coefficient); the value returned is scaled by the illness multiplier at
      * {@code at}, so it may fall below 3.
      */
     private double resolveGramsPerUnit(UserSettingsDTO settings, LocalDateTime at) {

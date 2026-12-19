@@ -379,6 +379,39 @@ class IsfMealWindowSuggestionServiceTest {
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
+    @Test
+    void isfOnlyProposalReportsImpliedRatio() {
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 1.2, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(1.0, 5.0));
+        stubRatios(null, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isEqualTo(1.2);
+        assertThat(b.getImpliedGramsPerUnit()).isEqualTo(6.0);
+    }
+
+    @Test
+    void isfProposalLeavingRatioEnvelopeIsDropped() {
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 7.0, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(1.0, 5.0));
+        stubRatios(null, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isNull();
+        assertThat(b.isHasData()).isFalse();
+        assertThat(b.getImpliedGramsPerUnit()).isEqualTo(5.0);
+        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+    }
+
     private UserSettingsDTO settingsWith(Double gramsPerUnit) {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setIsf(2.5);
