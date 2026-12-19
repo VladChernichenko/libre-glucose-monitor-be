@@ -64,11 +64,13 @@ public class HovorkaParameterService {
     /** Same envelope as the dose calculator: a ratio outside it is not a ratio. */
     private static final double MIN_GRAMS_PER_UNIT = 3.0;
     private static final double MAX_GRAMS_PER_UNIT = 30.0;
+    /** The ratio is calculated (10 * ISF / CSF): a value meant to be exactly 3 or 30 can land a ulp outside. */
+    private static final double RATIO_EPS = 1e-9;
 
     /** True when {@code gramsPerUnit} is a ratio {@link #mealMagnitude} sizes meals from. */
     public static boolean usableGramsPerUnit(Double gramsPerUnit) {
         return gramsPerUnit != null && Double.isFinite(gramsPerUnit)
-                && gramsPerUnit >= MIN_GRAMS_PER_UNIT && gramsPerUnit <= MAX_GRAMS_PER_UNIT;
+                && gramsPerUnit >= MIN_GRAMS_PER_UNIT - RATIO_EPS && gramsPerUnit <= MAX_GRAMS_PER_UNIT + RATIO_EPS;
     }
 
     /** Molar mass of glucose [g/mmol], as in the prediction service's grams-to-mmol conversion. */

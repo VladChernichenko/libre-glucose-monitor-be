@@ -79,6 +79,14 @@ class InsulinCalculatorServiceRatioWindowTest {
     }
 
     @Test
+    void ratioAtThirtyFromCoefficientIsAccepted() {
+        settings.setIsfBreakfast(2.2);
+        settings.setCsfFromRatio(MealWindow.BREAKFAST, 30.0);
+        assertThat(settings.getWindowGramsPerUnit(MealWindow.BREAKFAST)).isNotEqualTo(30.0);   // 30.000000000000004
+        assertThat(dose("2026-08-21T08:00:00")).isCloseTo(80.0 / 30.0, within(0.01));
+    }
+
+    @Test
     void anUnsetWindowIsRefused() {
         // No window falls back to another ratio: an unset lunch has no ratio, as an unset single had.
         settings.setCsfFromRatio(MealWindow.LUNCH, null);

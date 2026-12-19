@@ -47,6 +47,10 @@ public class IsfMealWindowSuggestionDTO {
         private Double currentGramsPerUnit;
         /** Learned g/U proposal, step-capped against the current value; null when there is no data. */
         private Double proposedGramsPerUnit;
+        /** The window's current carb coefficient [mmol/L per 10 g]; null when unset. */
+        private Double currentCsf;
+        /** The coefficient that gives {@link #proposedGramsPerUnit} against the proposed (else current) ISF; null when no ratio proposal or out of the 0.2-10 range. */
+        private Double proposedCsf;
         private boolean ratioHasData;
         private Integer ratioSamples;
     }

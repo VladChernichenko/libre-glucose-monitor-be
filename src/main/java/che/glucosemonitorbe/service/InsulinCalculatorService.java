@@ -22,6 +22,8 @@ public class InsulinCalculatorService {
     /** Physiological envelope for the derived insulin:carb ratio, grams per unit. */
     private static final double MIN_GRAMS_PER_UNIT = 3.0;
     private static final double MAX_GRAMS_PER_UNIT = 30.0;
+    /** The ratio is calculated (10 * ISF / CSF): a value meant to be exactly 3 or 30 can land a ulp outside. */
+    private static final double RATIO_EPS = 1e-9;
 
     /** ADA/ATTD Level 1 hypoglycemia. Below this the clinical action is to treat, not to bolus. */
     private static final double HYPO_REFUSAL_THRESHOLD_MMOL = 3.9;
@@ -264,7 +266,7 @@ public class InsulinCalculatorService {
     private double resolveGramsPerUnit(UserSettingsDTO settings, LocalDateTime at) {
         Double explicit = settings.getWindowGramsPerUnit(at);
         if (explicit == null || !Double.isFinite(explicit)
-                || explicit < MIN_GRAMS_PER_UNIT || explicit > MAX_GRAMS_PER_UNIT) {
+                || explicit < MIN_GRAMS_PER_UNIT - RATIO_EPS || explicit > MAX_GRAMS_PER_UNIT + RATIO_EPS) {
             throw new DosingRefusedException(DosingRefusalReason.INSULIN_PARAMS_INCONSISTENT,
                     "gramsPerUnit=" + explicit + " at=" + at);
         }

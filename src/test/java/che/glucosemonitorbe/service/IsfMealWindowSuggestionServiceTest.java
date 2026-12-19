@@ -252,7 +252,8 @@ class IsfMealWindowSuggestionServiceTest {
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
         assertThat(cap.getValue().getIsfBreakfast()).isEqualTo(2.8);
-        assertThat(cap.getValue().getGramsPerUnitBreakfast()).isNull();
+        // The coefficient is kept, so the calculated ratio moves with the ISF: 10 * 2.8 / 2.5.
+        assertThat(cap.getValue().getGramsPerUnitBreakfast()).isCloseTo(11.2, org.assertj.core.api.Assertions.within(1e-9));
     }
 
     @Test
@@ -285,6 +286,96 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+    }
+
+    private UserSettingsDTO settingsIsfCsf(double isf, double ratio) {
+        UserSettingsDTO s = new UserSettingsDTO();
+        s.setIsf(isf);
+        che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, ratio);
+        s.setCarbHalfLife(45);
+        s.setMaxCOBDuration(240);
+        return s;
+    }
+
+    @Test
+    void proposalCarriesCoefficient() {
+        stubTwinFitted();
+        stubNoIsfData();
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(1.0, 5.0));
+        stubRatios(5.5, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(5.5);
+        assertThat(b.getProposedCsf()).isEqualTo(1.82);
+        assertThat(b.getCurrentCsf()).isEqualTo(2.0);
+    }
+
+    @Test
+    void acceptWithRatiosWritesCoefficientAgainstProposedIsf() {
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 1.2, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(1.0, 5.0));
+        stubRatios(6.0, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+        when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.accept(userId, true);
+
+        ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
+        verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
+        assertThat(cap.getValue().getIsfBreakfast()).isEqualTo(1.2);
+        assertThat(cap.getValue().getCsfBreakfast()).isCloseTo(2.0, org.assertj.core.api.Assertions.within(1e-9));
+        assertThat(cap.getValue().getWindowGramsPerUnit(MealWindow.BREAKFAST))
+                .isCloseTo(6.0, org.assertj.core.api.Assertions.within(1e-9));
+    }
+
+    @Test
+    void acceptWithoutRatiosKeepsCoefficient() {
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 1.2, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(1.0, 5.0));
+        stubRatios(6.0, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+        when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.accept(userId, false);
+
+        ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
+        verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
+        assertThat(cap.getValue().getIsfBreakfast()).isEqualTo(1.2);
+        assertThat(cap.getValue().getCsfBreakfast()).isEqualTo(2.0);
+        assertThat(cap.getValue().getCsfLunch()).isEqualTo(2.0);
+    }
+
+    @Test
+    void ratioProposalWithOutOfRangeCoefficientIsDropped() {
+        stubTwinFitted();
+        stubNoIsfData();
+        stubSettings(0.5, null);   // no current ratio: the learned 30 g/U is uncapped -> CSF 0.17
+        stubRatios(30.0, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedCsf()).isNull();
+        assertThat(b.getProposedGramsPerUnit()).isNull();
+        assertThat(b.isRatioHasData()).isFalse();
+    }
+
+    @Test
+    void outOfRangeCoefficientIsNotWrittenOnAccept() {
+        stubTwinFitted();
+        stubNoIsfData();
+        stubSettings(0.5, null);
+        stubRatios(30.0, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.accept(userId, true)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 

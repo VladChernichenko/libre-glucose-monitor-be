@@ -90,7 +90,8 @@ class CarbRatioWindowE2ETest {
         Map<String, Object> settings = commonSettings();
         settings.put("gramsPerUnit", 12.0);
         settings.put("carbRatio", 7.0);
-        settings.put("gramsPerUnitBreakfast", 6.0);
+        settings.put("gramsPerUnitBreakfast", 20.0);   // calculated now: ignored on input
+        settings.put("csfBreakfast", 2.5);             // 10 * 1.5 ISF / 6 g/U
         HttpHeaders auth = registerAndLogin();
 
         ResponseEntity<String> saved = rest.exchange("/api/user-settings", HttpMethod.POST,
@@ -100,8 +101,8 @@ class CarbRatioWindowE2ETest {
         JsonNode body = mapper.readTree(saved.getBody());
         assertTrue(body.path("gramsPerUnit").isMissingNode(), "the removed single ratio is not reported: " + body);
         assertTrue(body.path("carbRatio").isMissingNode(), "the removed carbRatio is not reported: " + body);
-        assertEquals(6.0, body.path("gramsPerUnitBreakfast").asDouble());
-        assertEquals(5.0, body.path("gramsPerUnitLunch").asDouble(), "an unsent window keeps the new row's 5 g/U");
+        assertEquals(6.0, body.path("gramsPerUnitBreakfast").asDouble(), 1e-9);
+        assertEquals(7.5, body.path("gramsPerUnitLunch").asDouble(), 1e-9, "an unsent window keeps the new row's default coefficient 2.0 (10 * 1.5 / 2.0 = 7.5 g/U)");
     }
 
     private static Map<String, Object> commonSettings() {
@@ -117,10 +118,11 @@ class CarbRatioWindowE2ETest {
     /** The common settings with these four window ratios [g/U]. */
     private static Map<String, Object> ratios(double breakfast, double lunch, double dinner, double night) {
         Map<String, Object> settings = commonSettings();
-        settings.put("gramsPerUnitBreakfast", breakfast);
-        settings.put("gramsPerUnitLunch", lunch);
-        settings.put("gramsPerUnitDinner", dinner);
-        settings.put("gramsPerUnitNight", night);
+        // Sent as coefficients: CSF = 10 * ISF / ratio (ISF 1.5 in every window).
+        settings.put("csfBreakfast", 10.0 * 1.5 / breakfast);
+        settings.put("csfLunch", 10.0 * 1.5 / lunch);
+        settings.put("csfDinner", 10.0 * 1.5 / dinner);
+        settings.put("csfNight", 10.0 * 1.5 / night);
         return settings;
     }
 

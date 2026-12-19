@@ -246,6 +246,9 @@ class MealEpisodeE2ETest {
         report.append(String.format("          carb ratio g/U: breakfast %s  lunch %s  dinner %s  night %s%n",
                 num(s.path("gramsPerUnitBreakfast")), num(s.path("gramsPerUnitLunch")),
                 num(s.path("gramsPerUnitDinner")), num(s.path("gramsPerUnitNight"))));
+        report.append(String.format("          carb coefficient mmol/L per 10 g: breakfast %s  lunch %s  dinner %s  night %s%n",
+                num(s.path("csfBreakfast")), num(s.path("csfLunch")),
+                num(s.path("csfDinner")), num(s.path("csfNight"))));
         report.append(String.format("          weight %s kg  carbHalfLife %s min  maxCOB %s min%n",
                 num(s.path("bodyWeightKg")), num(s.path("carbHalfLife")),
                 num(s.path("maxCOBDuration"))));

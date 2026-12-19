@@ -48,6 +48,8 @@ public class IsfMealWindowSuggestionService {
     public static final double MIN_RATIO_CHANGE = 0.10;
     private static final double MIN_USABLE_RATIO = 3.0;
     private static final double MAX_USABLE_RATIO = 30.0;
+    private static final double MIN_CSF = 0.2;
+    private static final double MAX_CSF = 10.0;
 
     private final IsfMealWindowProfileService profileService;
     private final UserSettingsService userSettingsService;
@@ -123,8 +125,14 @@ public class IsfMealWindowSuggestionService {
         patch.setIsfLunch(settings.getIsfLunch());
         patch.setIsfDinner(settings.getIsfDinner());
         patch.setIsfNight(settings.getIsfNight());
+        // Keep the coefficients; the ratio moves with the ISF unless a ratio proposal rewrites its CSF.
+        patch.setCsfBreakfast(settings.getCsfBreakfast());
+        patch.setCsfLunch(settings.getCsfLunch());
+        patch.setCsfDinner(settings.getCsfDinner());
+        patch.setCsfNight(settings.getCsfNight());
 
         boolean applied = false;
+        List<IsfMealWindowSuggestionDTO.WindowProposal> ratioProposals = new ArrayList<>();
         for (IsfMealWindowSuggestionDTO.WindowProposal w : suggestion.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
             // proposedIsf is already null when the twin is not ready.
@@ -137,10 +145,15 @@ public class IsfMealWindowSuggestionService {
                 }
                 applied = true;
             }
-            if (includeRatios && w.isRatioHasData() && w.getProposedGramsPerUnit() != null) {
-                patch.setCsfFromRatio(mw, w.getProposedGramsPerUnit());
+            if (includeRatios && w.isRatioHasData() && w.getProposedGramsPerUnit() != null
+                    && w.getProposedCsf() != null) {
+                ratioProposals.add(w);
                 applied = true;
             }
+        }
+        // After every proposed ISF is in the patch, so the coefficient is priced against the new ISF.
+        for (IsfMealWindowSuggestionDTO.WindowProposal w : ratioProposals) {
+            patch.setCsfFromRatio(MealWindow.valueOf(w.getMealWindow()), w.getProposedGramsPerUnit());
         }
         if (!applied) {
             throw new IllegalStateException("Nothing to apply");
@@ -176,15 +189,30 @@ public class IsfMealWindowSuggestionService {
             CarbRatioWindowEstimate est = ratios.stream().filter(r -> r.window() == mw).findFirst().orElse(null);
             Double currentRatio = settings.getWindowGramsPerUnit(mw);
             Double learned = est == null ? null : est.gramsPerUnit();
+            Double proposedRatio = proposeRatio(currentRatio, learned);
+            Double proposedIsf = hasData ? round2(w.getIsfMmolPerU()) : null;
+            double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);
+            Double proposedCsf = null;
+            if (proposedRatio != null) {
+                double rawCsf = 10.0 * isfForCsf / proposedRatio;
+                if (rawCsf >= MIN_CSF && rawCsf <= MAX_CSF) {
+                    proposedCsf = round2(rawCsf);
+                } else {
+                    // saveUserSettings skips bean validation and the DB CHECK would reject it: no proposal.
+                    proposedRatio = null;
+                }
+            }
             out.add(IsfMealWindowSuggestionDTO.WindowProposal.builder()
                     .mealWindow(w.getMealWindow())
-                    .proposedIsf(hasData ? round2(w.getIsfMmolPerU()) : null)
+                    .proposedIsf(proposedIsf)
                     .currentIsf(round2(current))
                     .hasData(hasData)
                     .weightedSamples(w.getWeightedSamples())
                     .currentGramsPerUnit(currentRatio)
-                    .proposedGramsPerUnit(proposeRatio(currentRatio, learned))
-                    .ratioHasData(learned != null)
+                    .currentCsf(settings.getCsf(mw))
+                    .proposedCsf(proposedCsf)
+                    .proposedGramsPerUnit(proposedRatio)
+                    .ratioHasData(learned != null && proposedRatio != null)
                     .ratioSamples(est == null ? 0 : est.sampleCount())
                     .build());
         }
@@ -192,7 +220,7 @@ public class IsfMealWindowSuggestionService {
     }
 
     private static boolean isUsableRatio(Double v) {
-        return v != null && v >= MIN_USABLE_RATIO && v <= MAX_USABLE_RATIO;
+        return v != null && v >= MIN_USABLE_RATIO - 1e-9 && v <= MAX_USABLE_RATIO + 1e-9;
     }
 
     /** Learned ratio, step-capped around a usable current value, rounded to 0.1; null without data. */
