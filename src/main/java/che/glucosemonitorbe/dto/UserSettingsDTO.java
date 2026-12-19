@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import che.glucosemonitorbe.sick.SickProfile;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -25,17 +26,22 @@ public class UserSettingsDTO {
     // Getters and Setters
     private UUID id;
     private UUID userId;
-    /**
-     * Insulin-to-carb ratio for 05:00-11:00, grams per unit. NULL = no ratio for this window: dosing
-     * there is refused, as is a value outside 3-30. NULL on input = leave unchanged.
-     */
-    private Double gramsPerUnitBreakfast;
-    /** Insulin-to-carb ratio for 11:00-16:00 [g/U]. NULL = no ratio for this window. */
-    private Double gramsPerUnitLunch;
-    /** Insulin-to-carb ratio for 16:00-22:00 [g/U]. NULL = no ratio for this window. */
-    private Double gramsPerUnitDinner;
-    /** Insulin-to-carb ratio for 22:00-05:00 [g/U]. NULL = no ratio for this window. */
-    private Double gramsPerUnitNight;
+    /** Carb coefficient for 05:00-11:00 [mmol/L per 10 g carbs, no insulin]; 0.2-10. NULL on input = leave unchanged. */
+    @DecimalMin(value = "0.2", message = "csfBreakfast must be between 0.2 and 10.0")
+    @DecimalMax(value = "10.0", message = "csfBreakfast must be between 0.2 and 10.0")
+    private Double csfBreakfast;
+    /** Carb coefficient for 11:00-16:00 [mmol/L per 10 g carbs, no insulin]; 0.2-10. NULL on input = leave unchanged. */
+    @DecimalMin(value = "0.2", message = "csfLunch must be between 0.2 and 10.0")
+    @DecimalMax(value = "10.0", message = "csfLunch must be between 0.2 and 10.0")
+    private Double csfLunch;
+    /** Carb coefficient for 16:00-22:00 [mmol/L per 10 g carbs, no insulin]; 0.2-10. NULL on input = leave unchanged. */
+    @DecimalMin(value = "0.2", message = "csfDinner must be between 0.2 and 10.0")
+    @DecimalMax(value = "10.0", message = "csfDinner must be between 0.2 and 10.0")
+    private Double csfDinner;
+    /** Carb coefficient for 22:00-05:00 [mmol/L per 10 g carbs, no insulin]; 0.2-10. NULL on input = leave unchanged. */
+    @DecimalMin(value = "0.2", message = "csfNight must be between 0.2 and 10.0")
+    @DecimalMax(value = "10.0", message = "csfNight must be between 0.2 and 10.0")
+    private Double csfNight;
     /** IANA zone id (e.g. "Europe/Berlin"); authoritative over utcOffsetMinutes, DST-aware. */
     private String timezone;
     /** Minutes EAST of UTC (UTC+4 = 240); fallback when timezone is absent or unparseable. */
@@ -132,35 +138,51 @@ public class UserSettingsDTO {
      * autotuned {@link #isf}), without the illness multiplier. Null when no base value is set.
      */
     public Double getWindowIsf(LocalDateTime time) {
-        return MealWindow.fromTimestamp(time)
-                .map(w -> {
-                    Double override = overrideFor(w);
-                    return override != null ? override : isf;
-                })
-                .orElse(isf);
+        return MealWindow.fromTimestamp(time).map(this::getWindowIsf).orElse(isf);
     }
 
-    /** The g/U set for {@code window}; null when that window has no ratio (no other window stands in). */
-    public Double getWindowGramsPerUnit(MealWindow window) {
+    /** The carb coefficient set for {@code window}; null when that window has none (no other window stands in). */
+    public Double getCsf(MealWindow window) {
         return switch (window) {
-            case BREAKFAST -> gramsPerUnitBreakfast;
-            case LUNCH -> gramsPerUnitLunch;
-            case DINNER -> gramsPerUnitDinner;
-            case NIGHT -> gramsPerUnitNight;
+            case BREAKFAST -> csfBreakfast;
+            case LUNCH -> csfLunch;
+            case DINNER -> csfDinner;
+            case NIGHT -> csfNight;
         };
     }
 
-    /** The g/U for {@code time}'s meal window, without the illness multiplier; null when {@code time} is null. */
+    /** The carb coefficient for {@code time}'s meal window; null when none or {@code time} is null. */
+    public Double getWindowCsf(LocalDateTime time) {
+        return MealWindow.fromTimestamp(time).map(this::getCsf).orElse(null);
+    }
+
+    /** The ISF for {@code window} (its override, else the autotuned {@link #isf}), without the illness multiplier. */
+    public Double getWindowIsf(MealWindow window) {
+        Double override = overrideFor(window);
+        return override != null ? override : isf;
+    }
+
+    /**
+     * The calculated carb ratio for {@code window}: {@code 10 * ISF / CSF} [g/U]. Null when either input
+     * is missing or not positive (no other window stands in).
+     */
+    public Double getWindowGramsPerUnit(MealWindow window) {
+        return ratio(getWindowIsf(window), getCsf(window));
+    }
+
+    /** The calculated g/U for {@code time}'s meal window, without the illness multiplier; null when {@code time} is null. */
     public Double getWindowGramsPerUnit(LocalDateTime time) {
         return MealWindow.fromTimestamp(time)
                 .map(this::getWindowGramsPerUnit)
                 .orElse(null);
     }
 
-    /** Insulin-to-carb ratio (grams per unit) in effect at {@code time}, scaled like the ISF while sick. */
+    /**
+     * Carb ratio (g/U) in effect at {@code time}: {@code 10 * effective ISF / CSF}. The illness multiplier
+     * acts once, through the effective ISF; the coefficient is never scaled.
+     */
     public Double getEffectiveGramsPerUnit(LocalDateTime time) {
-        Double base = getWindowGramsPerUnit(time);
-        return base == null ? null : base * sickMultiplierAt(time);
+        return ratio(getEffectiveIsf(time), getWindowCsf(time));
     }
 
     /** Every window's effective g/U at {@code time}; windows with no ratio are absent. */
@@ -169,12 +191,46 @@ public class UserSettingsDTO {
         double multiplier = sickMultiplierAt(time);
         Map<MealWindow, Double> byWindow = new EnumMap<>(MealWindow.class);
         for (MealWindow w : MealWindow.values()) {
-            Double base = getWindowGramsPerUnit(w);
-            if (base != null) {
-                byWindow.put(w, base * multiplier);
+            Double isfW = getWindowIsf(w);
+            Double r = ratio(isfW == null ? null : isfW * multiplier, getCsf(w));
+            if (r != null) {
+                byWindow.put(w, r);
             }
         }
         return byWindow;
+    }
+
+    /**
+     * Sets {@code window}'s coefficient so the calculated ratio equals {@code gramsPerUnit}:
+     * {@code CSF = 10 * window ISF / gramsPerUnit}. Call after the ISF is set. Null (or an unusable ISF) gives null.
+     */
+    public void setCsfFromRatio(MealWindow window, Double gramsPerUnit) {
+        Double isfW = getWindowIsf(window);
+        Double csf = (gramsPerUnit == null || gramsPerUnit <= 0 || isfW == null || isfW <= 0)
+                ? null : 10.0 * isfW / gramsPerUnit;
+        switch (window) {
+            case BREAKFAST -> csfBreakfast = csf;
+            case LUNCH -> csfLunch = csf;
+            case DINNER -> csfDinner = csf;
+            case NIGHT -> csfNight = csf;
+        }
+    }
+
+    /** Calculated window ratio for the clients (read-only; ignored on input). */
+    @JsonProperty(value = "gramsPerUnitBreakfast", access = JsonProperty.Access.READ_ONLY)
+    public Double getGramsPerUnitBreakfast() { return getWindowGramsPerUnit(MealWindow.BREAKFAST); }
+
+    @JsonProperty(value = "gramsPerUnitLunch", access = JsonProperty.Access.READ_ONLY)
+    public Double getGramsPerUnitLunch() { return getWindowGramsPerUnit(MealWindow.LUNCH); }
+
+    @JsonProperty(value = "gramsPerUnitDinner", access = JsonProperty.Access.READ_ONLY)
+    public Double getGramsPerUnitDinner() { return getWindowGramsPerUnit(MealWindow.DINNER); }
+
+    @JsonProperty(value = "gramsPerUnitNight", access = JsonProperty.Access.READ_ONLY)
+    public Double getGramsPerUnitNight() { return getWindowGramsPerUnit(MealWindow.NIGHT); }
+
+    private static Double ratio(Double isf, Double csf) {
+        return (isf == null || csf == null || isf <= 0 || csf <= 0) ? null : 10.0 * isf / csf;
     }
 
     /** Shallow copy carrying {@code profile}; the receiver (possibly a cached instance) is not mutated. */

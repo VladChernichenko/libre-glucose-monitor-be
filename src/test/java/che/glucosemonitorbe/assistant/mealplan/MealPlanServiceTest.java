@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.InsulinCalculationRequest;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.DosingRefusedException;
@@ -173,7 +174,7 @@ class MealPlanServiceTest extends MealPlanServiceTestBase {
         dose(2.0);
         landingFallsWithDose();
         carbsOnBoard(30.0);
-        settings.getUserSettings(USER).setGramsPerUnitLunch(null);
+        settings.getUserSettings(USER).setCsfFromRatio(MealWindow.LUNCH, null);
 
         assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(2.0);
     }

@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.uom;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
@@ -142,10 +143,10 @@ class T1dUomCalibrationValidationTest {
     static UserSettingsDTO personalSettings(T1dUomDataset.Profile p) {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setIsf(p.isfMmolPerU());
-        s.setGramsPerUnitBreakfast(p.carbRatioGPerU());
-        s.setGramsPerUnitLunch(p.carbRatioGPerU());
-        s.setGramsPerUnitDinner(p.carbRatioGPerU());
-        s.setGramsPerUnitNight(p.carbRatioGPerU());
+        s.setCsfFromRatio(MealWindow.BREAKFAST, p.carbRatioGPerU());
+        s.setCsfFromRatio(MealWindow.LUNCH, p.carbRatioGPerU());
+        s.setCsfFromRatio(MealWindow.DINNER, p.carbRatioGPerU());
+        s.setCsfFromRatio(MealWindow.NIGHT, p.carbRatioGPerU());
         return s;
     }
 

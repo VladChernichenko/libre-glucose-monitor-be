@@ -46,10 +46,10 @@ CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE TABLE IF NOT EXISTS user_settings (
     id                  UUID             PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id             UUID             NOT NULL UNIQUE,
-    grams_per_unit_breakfast DOUBLE PRECISION,                        -- g/U meal ratio for 05:00-11:00; NULL = no ratio, dosing refused
-    grams_per_unit_lunch     DOUBLE PRECISION,                        -- g/U meal ratio for 11:00-16:00; NULL = no ratio, dosing refused
-    grams_per_unit_dinner    DOUBLE PRECISION,                        -- g/U meal ratio for 16:00-22:00; NULL = no ratio, dosing refused
-    grams_per_unit_night     DOUBLE PRECISION,                        -- g/U meal ratio for 22:00-05:00; NULL = no ratio, dosing refused
+    csf_breakfast DOUBLE PRECISION,           -- mmol/L rise per 10 g carbs without insulin, 05:00-11:00; NULL = no ratio, dosing refused
+    csf_lunch DOUBLE PRECISION,               -- mmol/L rise per 10 g carbs without insulin, 11:00-16:00; NULL = no ratio, dosing refused
+    csf_dinner DOUBLE PRECISION,              -- mmol/L rise per 10 g carbs without insulin, 16:00-22:00; NULL = no ratio, dosing refused
+    csf_night DOUBLE PRECISION,               -- mmol/L rise per 10 g carbs without insulin, 22:00-05:00; NULL = no ratio, dosing refused
     isf                 DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     carb_half_life      INTEGER          NOT NULL DEFAULT 45,
     max_cob_duration    INTEGER          NOT NULL DEFAULT 240,
@@ -66,10 +66,10 @@ CREATE TABLE IF NOT EXISTS user_settings (
     created_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     CONSTRAINT fk_user_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    CONSTRAINT chk_user_settings_gpu_breakfast CHECK (grams_per_unit_breakfast IS NULL OR (grams_per_unit_breakfast >= 3 AND grams_per_unit_breakfast <= 30)),
-    CONSTRAINT chk_user_settings_gpu_lunch CHECK (grams_per_unit_lunch IS NULL OR (grams_per_unit_lunch >= 3 AND grams_per_unit_lunch <= 30)),
-    CONSTRAINT chk_user_settings_gpu_dinner CHECK (grams_per_unit_dinner IS NULL OR (grams_per_unit_dinner >= 3 AND grams_per_unit_dinner <= 30)),
-    CONSTRAINT chk_user_settings_gpu_night CHECK (grams_per_unit_night IS NULL OR (grams_per_unit_night >= 3 AND grams_per_unit_night <= 30)),
+    CONSTRAINT chk_user_settings_csf_breakfast CHECK (csf_breakfast IS NULL OR (csf_breakfast >= 0.2 AND csf_breakfast <= 10)),
+    CONSTRAINT chk_user_settings_csf_lunch CHECK (csf_lunch IS NULL OR (csf_lunch >= 0.2 AND csf_lunch <= 10)),
+    CONSTRAINT chk_user_settings_csf_dinner CHECK (csf_dinner IS NULL OR (csf_dinner >= 0.2 AND csf_dinner <= 10)),
+    CONSTRAINT chk_user_settings_csf_night CHECK (csf_night IS NULL OR (csf_night >= 0.2 AND csf_night <= 10)),
     CONSTRAINT chk_user_settings_weight_positive CHECK (body_weight_kg IS NULL OR body_weight_kg > 0),
     CONSTRAINT chk_user_settings_isf_breakfast_positive CHECK (isf_breakfast IS NULL OR isf_breakfast > 0),
     CONSTRAINT chk_user_settings_isf_lunch_positive CHECK (isf_lunch IS NULL OR isf_lunch > 0),

@@ -252,7 +252,7 @@ class IsfMealWindowProfileServiceTest {
         // 2 U + 5 g at 07:30, glucose 9.0 -> 4.0. Breakfast ratio 5 g/U: 5/5 - 2 = -1 U net -> ISF 5.0.
         // With the other windows' ratio 12.5 it would be 5 / (0.4 - 2) = 3.1.
         UserSettingsDTO settings = userSettings(2.5, 45, 240);
-        settings.setGramsPerUnitBreakfast(5.0);
+        settings.setCsfFromRatio(MealWindow.BREAKFAST, 5.0);
         when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
         LocalDateTime t = today(7, 30);
         Note bolus = bolusWithCarbs(t, 2.0, 5.0);
@@ -631,8 +631,8 @@ class IsfMealWindowProfileServiceTest {
 
     private static UserSettingsDTO userSettings(double isf, int halfLife, int maxDuration) {
         UserSettingsDTO s = new UserSettingsDTO();
-        che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, 12.5);
         s.setIsf(isf);
+        che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, 12.5);
         s.setCarbHalfLife(halfLife);
         s.setMaxCOBDuration(maxDuration);
         // Note LocalDateTime fixtures are JVM-wall digits; keep user zone = JVM so meal-window

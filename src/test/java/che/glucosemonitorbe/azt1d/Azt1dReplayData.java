@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.azt1d;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.backtest.BacktestHarness;
 import che.glucosemonitorbe.backtest.MealReplayHarness;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
@@ -60,10 +61,10 @@ public final class Azt1dReplayData {
         settings.setIsfBreakfast(p.isfBreakfast());
         settings.setIsfLunch(p.isfLunch());
         settings.setIsfDinner(p.isfDinner());
-        settings.setGramsPerUnitBreakfast(p.carbRatioGPerU());
-        settings.setGramsPerUnitLunch(p.carbRatioGPerU());
-        settings.setGramsPerUnitDinner(p.carbRatioGPerU());
-        settings.setGramsPerUnitNight(p.carbRatioGPerU());
+        settings.setCsfFromRatio(MealWindow.BREAKFAST, p.carbRatioGPerU());
+        settings.setCsfFromRatio(MealWindow.LUNCH, p.carbRatioGPerU());
+        settings.setCsfFromRatio(MealWindow.DINNER, p.carbRatioGPerU());
+        settings.setCsfFromRatio(MealWindow.NIGHT, p.carbRatioGPerU());
         settings.setBodyWeightKg(p.weightKg());
         settings.setCarbHalfLife(45);
         settings.setMaxCOBDuration(240);

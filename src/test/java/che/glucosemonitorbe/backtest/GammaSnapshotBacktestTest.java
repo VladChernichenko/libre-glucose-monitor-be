@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.backtest;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.ClientTimeInfo;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
@@ -149,10 +150,10 @@ class GammaSnapshotBacktestTest {
         o.setIsfLunch(mul(s.getIsfLunch(), isfK));
         o.setIsfDinner(mul(s.getIsfDinner(), isfK));
         o.setIsfNight(mul(s.getIsfNight(), isfK));
-        o.setGramsPerUnitBreakfast(mul(s.getGramsPerUnitBreakfast(), gpuK));
-        o.setGramsPerUnitLunch(mul(s.getGramsPerUnitLunch(), gpuK));
-        o.setGramsPerUnitDinner(mul(s.getGramsPerUnitDinner(), gpuK));
-        o.setGramsPerUnitNight(mul(s.getGramsPerUnitNight(), gpuK));
+        o.setCsfFromRatio(MealWindow.BREAKFAST, mul(s.getGramsPerUnitBreakfast(), gpuK));
+        o.setCsfFromRatio(MealWindow.LUNCH, mul(s.getGramsPerUnitLunch(), gpuK));
+        o.setCsfFromRatio(MealWindow.DINNER, mul(s.getGramsPerUnitDinner(), gpuK));
+        o.setCsfFromRatio(MealWindow.NIGHT, mul(s.getGramsPerUnitNight(), gpuK));
         o.setBodyWeightKg(s.getBodyWeightKg());
         o.setCarbHalfLife(s.getCarbHalfLife());
         o.setMaxCOBDuration(s.getMaxCOBDuration());
@@ -268,10 +269,10 @@ class GammaSnapshotBacktestTest {
             s.setIsfLunch(dbl(rs, "isf_lunch"));
             s.setIsfDinner(dbl(rs, "isf_dinner"));
             s.setIsfNight(dbl(rs, "isf_night"));
-            s.setGramsPerUnitBreakfast(dbl(rs, "grams_per_unit_breakfast"));
-            s.setGramsPerUnitLunch(dbl(rs, "grams_per_unit_lunch"));
-            s.setGramsPerUnitDinner(dbl(rs, "grams_per_unit_dinner"));
-            s.setGramsPerUnitNight(dbl(rs, "grams_per_unit_night"));
+            s.setCsfFromRatio(MealWindow.BREAKFAST, dbl(rs, "grams_per_unit_breakfast"));
+            s.setCsfFromRatio(MealWindow.LUNCH, dbl(rs, "grams_per_unit_lunch"));
+            s.setCsfFromRatio(MealWindow.DINNER, dbl(rs, "grams_per_unit_dinner"));
+            s.setCsfFromRatio(MealWindow.NIGHT, dbl(rs, "grams_per_unit_night"));
             s.setBodyWeightKg(dbl(rs, "body_weight_kg"));
             Double half = dbl(rs, "carb_half_life");
             s.setCarbHalfLife(half != null ? half.intValue() : 45);

@@ -138,12 +138,7 @@ public class IsfMealWindowSuggestionService {
                 applied = true;
             }
             if (includeRatios && w.isRatioHasData() && w.getProposedGramsPerUnit() != null) {
-                switch (mw) {
-                    case BREAKFAST -> patch.setGramsPerUnitBreakfast(w.getProposedGramsPerUnit());
-                    case LUNCH -> patch.setGramsPerUnitLunch(w.getProposedGramsPerUnit());
-                    case DINNER -> patch.setGramsPerUnitDinner(w.getProposedGramsPerUnit());
-                    case NIGHT -> patch.setGramsPerUnitNight(w.getProposedGramsPerUnit());
-                }
+                patch.setCsfFromRatio(mw, w.getProposedGramsPerUnit());
                 applied = true;
             }
         }

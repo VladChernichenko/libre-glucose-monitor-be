@@ -31,4 +31,20 @@ class UserSettingsDTOValidationTest {
         assertThat(validator.validate(with(null, 4))).hasSize(1);
         assertThat(validator.validate(with(null, 41))).hasSize(1);
     }
+
+    @Test
+    void csfOutsideRangeIsRejected() {
+        for (double bad : new double[] {0.1, 10.5}) {
+            UserSettingsDTO d = new UserSettingsDTO();
+            d.setCsfBreakfast(bad);
+            d.setCsfNight(bad);
+            assertThat(validator.validate(d)).as("csf " + bad).hasSize(2);
+        }
+        for (double ok : new double[] {0.2, 10.0}) {
+            UserSettingsDTO d = new UserSettingsDTO();
+            d.setCsfLunch(ok);
+            d.setCsfDinner(ok);
+            assertThat(validator.validate(d)).as("csf " + ok).isEmpty();
+        }
+    }
 }

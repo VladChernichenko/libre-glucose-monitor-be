@@ -3,6 +3,7 @@ package che.glucosemonitorbe.dto;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.sick.SickSeverity;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +11,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.assertj.core.api.Assertions.within;
 
 class UserSettingsDTOWindowRatioTest {
@@ -20,10 +23,11 @@ class UserSettingsDTOWindowRatioTest {
 
     private static UserSettingsDTO settings() {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setGramsPerUnitBreakfast(8.0);
-        s.setGramsPerUnitLunch(10.0);
-        s.setGramsPerUnitDinner(12.0);
-        s.setGramsPerUnitNight(10.0);
+        s.setIsf(1.0);
+        s.setCsfFromRatio(MealWindow.BREAKFAST, 8.0);
+        s.setCsfFromRatio(MealWindow.LUNCH, 10.0);
+        s.setCsfFromRatio(MealWindow.DINNER, 12.0);
+        s.setCsfFromRatio(MealWindow.NIGHT, 10.0);
         return s;
     }
 
@@ -56,7 +60,7 @@ class UserSettingsDTOWindowRatioTest {
     @Test
     void anUnsetWindowHasNoRatioAndNoOtherWindowStandsIn() {
         UserSettingsDTO s = settings();
-        s.setGramsPerUnitLunch(null);
+        s.setCsfFromRatio(MealWindow.LUNCH, null);
         LocalDateTime noon = LocalDateTime.of(2026, 11, 25, 12, 0);
 
         assertThat(s.getWindowGramsPerUnit(MealWindow.LUNCH)).isNull();
@@ -84,7 +88,7 @@ class UserSettingsDTOWindowRatioTest {
         UserSettingsDTO read = mapper.readValue("{\"gramsPerUnit\":12.0,\"carbRatio\":7.0,\"gramsPerUnitBreakfast\":8.0,"
                 + "\"gramsPerUnitLunch\":8.0,\"gramsPerUnitDinner\":8.0,\"gramsPerUnitNight\":8.0}", UserSettingsDTO.class);
 
-        assertThat(read.getGramsPerUnitLunch()).isEqualTo(8.0);
+        assertThat(read.getGramsPerUnitLunch()).as("the calculated ratio is never read from input").isNull();
         String json = mapper.writeValueAsString(read);
         assertThat(mapper.readTree(json).has("gramsPerUnit")).isFalse();
         assertThat(mapper.readTree(json).has("carbRatio")).isFalse();
@@ -95,5 +99,31 @@ class UserSettingsDTOWindowRatioTest {
         String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(settings());
 
         assertThat(json).contains("\"gramsPerUnitBreakfast\":8.0").doesNotContain("effectiveGramsPerUnitByWindow");
+    }
+
+    @Test
+    void ratioIsCalculatedFromWindowIsfAndCsf() {
+        var s = new UserSettingsDTO(); s.setIsf(1.0); s.setIsfDinner(0.79);
+        s.setCsfBreakfast(2.0); s.setCsfDinner(1.13);
+        assertEquals(5.0, s.getWindowGramsPerUnit(MealWindow.BREAKFAST), 1e-9);   // base ISF used
+        assertEquals(6.99, s.getWindowGramsPerUnit(MealWindow.DINNER), 0.01);
+        assertNull(s.getWindowGramsPerUnit(MealWindow.LUNCH));                    // no CSF
+    }
+
+    @Test
+    void setCsfFromRatioRoundTrips() {
+        var s = new UserSettingsDTO(); s.setIsf(1.0);
+        s.setCsfFromRatio(MealWindow.NIGHT, 8.0);
+        assertEquals(1.25, s.getCsfNight(), 1e-9);
+        assertEquals(8.0, s.getWindowGramsPerUnit(MealWindow.NIGHT), 1e-9);
+    }
+
+    @Test
+    void jsonExposesCalculatedRatioAndIgnoresItOnInput() throws Exception {
+        var om = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        var s = new UserSettingsDTO(); s.setIsf(1.0); s.setCsfLunch(2.0);
+        assertEquals(5.0, om.readTree(om.writeValueAsString(s)).get("gramsPerUnitLunch").asDouble(), 1e-9);
+        var in = om.readValue("{\"csfLunch\":1.0,\"gramsPerUnitLunch\":20}", UserSettingsDTO.class);
+        assertEquals(1.0, in.getCsfLunch());
     }
 }

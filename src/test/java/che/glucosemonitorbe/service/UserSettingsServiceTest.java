@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.UserSettings;
 import che.glucosemonitorbe.repository.UserSettingsRepository;
@@ -103,11 +104,26 @@ class UserSettingsServiceTest {
         assertNotNull(result);
         assertEquals(userId, result.getUserId());
         assertEquals(45, result.getCarbHalfLife());
-        // every meal window prices at the 5 g/U a new settings row gets
-        assertEquals(5.0, result.getGramsPerUnitBreakfast());
-        assertEquals(5.0, result.getGramsPerUnitLunch());
-        assertEquals(5.0, result.getGramsPerUnitDinner());
-        assertEquals(5.0, result.getGramsPerUnitNight());
+        // every meal window gets the default CSF 2.0, so ISF 1.0 calculates 5 g/U
+        assertEquals(2.0, result.getCsfBreakfast());
+        assertEquals(2.0, result.getCsfLunch());
+        assertEquals(2.0, result.getCsfDinner());
+        assertEquals(2.0, result.getCsfNight());
+        assertEquals(5.0, result.getGramsPerUnitBreakfast(), 1e-9);
+        assertEquals(5.0, result.getGramsPerUnitNight(), 1e-9);
+    }
+
+    @Test
+    void newUserDefaultsCsfToTwo() {
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.empty());
+
+        UserSettingsDTO result = service.getUserSettings(userId);
+
+        for (MealWindow w : MealWindow.values()) {
+            assertEquals(2.0, result.getCsf(w));
+            assertEquals(5.0, result.getWindowGramsPerUnit(w), 1e-9);
+        }
     }
 
     @Test
@@ -203,33 +219,35 @@ class UserSettingsServiceTest {
     }
 
     @Test
-    void saveStoresWindowRatiosAndNullLeavesThemUnchanged() {
+    void saveStoresCsfAndIgnoresRatio() {
         UUID userId = UUID.randomUUID();
         UserSettings existing = new UserSettings(userId);
-        existing.setGramsPerUnitLunch(9.0);
+        existing.setCsfLunch(1.5);
         when(repository.findByUserId(userId)).thenReturn(Optional.of(existing));
         when(repository.save(any(UserSettings.class))).thenAnswer(inv -> inv.getArgument(0));
         UserSettingsDTO in = new UserSettingsDTO();
-        in.setGramsPerUnitBreakfast(6.0);
+        in.setCsfBreakfast(2.5);
 
         UserSettingsDTO out = service.saveUserSettings(userId, in);
 
-        assertEquals(6.0, existing.getGramsPerUnitBreakfast());
-        assertEquals(9.0, existing.getGramsPerUnitLunch());
-        assertEquals(6.0, out.getGramsPerUnitBreakfast());
-        assertEquals(9.0, out.getGramsPerUnitLunch());
-        assertEquals(5.0, out.getGramsPerUnitDinner(), "unsent windows keep the row's value");
-        assertEquals(5.0, out.getGramsPerUnitNight());
+        assertEquals(2.5, existing.getCsfBreakfast());
+        assertEquals(1.5, existing.getCsfLunch(), "null leaves a window unchanged");
+        assertEquals(2.0, existing.getCsfDinner(), "unsent windows keep the row's value");
+        assertEquals(2.5, out.getCsfBreakfast());
+        assertEquals(1.5, out.getCsfLunch());
+        assertEquals(2.0, out.getCsfNight());
+        assertEquals(4.0, out.getGramsPerUnitBreakfast(), 1e-9);   // 10 * ISF 1.0 / 2.5, calculated not stored
+        assertEquals(10.0 / 1.5, out.getGramsPerUnitLunch(), 1e-9);
     }
 
     @Test
-    void aNewSettingsRowPricesEveryWindowAtFiveGramsPerUnit() {
+    void aNewSettingsRowDefaultsEveryWindowToCsfTwo() {
         UserSettings row = new UserSettings(UUID.randomUUID());
 
-        assertEquals(5.0, row.getGramsPerUnitBreakfast());
-        assertEquals(5.0, row.getGramsPerUnitLunch());
-        assertEquals(5.0, row.getGramsPerUnitDinner());
-        assertEquals(5.0, row.getGramsPerUnitNight());
-        assertEquals(5.0, new UserSettings().getGramsPerUnitLunch());
+        assertEquals(2.0, row.getCsfBreakfast());
+        assertEquals(2.0, row.getCsfLunch());
+        assertEquals(2.0, row.getCsfDinner());
+        assertEquals(2.0, row.getCsfNight());
+        assertEquals(2.0, new UserSettings().getCsfLunch());
     }
 }

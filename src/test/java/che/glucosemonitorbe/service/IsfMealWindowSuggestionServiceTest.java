@@ -180,7 +180,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubTwinFitted();
         stubNoIsfData();
         UserSettingsDTO s = settingsWith(10.0);
-        s.setGramsPerUnitBreakfast(8.0);
+        s.setCsfFromRatio(MealWindow.BREAKFAST, 8.0);
         when(userSettingsService.getUserSettings(userId)).thenReturn(s);
         stubRatios(7.0, null, null, null);
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());

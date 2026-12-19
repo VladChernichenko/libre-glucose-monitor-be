@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.mealplan;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.assistant.common.CgmReadingDTO;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
@@ -59,7 +60,7 @@ abstract class MealPlanServiceTestBase {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setTargetGlucoseMmol(5.55);
         s.setIsf(2.0);
-        s.setGramsPerUnitLunch(10.0);
+        s.setCsfFromRatio(MealWindow.LUNCH, 10.0);
         when(settings.getUserSettings(USER)).thenReturn(s);
         GlucoseCalculationsService.ActiveCobIobInputs inputs = new GlucoseCalculationsService.ActiveCobIobInputs(
                 List.of(), List.of(), List.<InsulinDose>of(), s, new RapidInsulinIobParameters(4.0, 75));

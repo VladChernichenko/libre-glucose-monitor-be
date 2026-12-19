@@ -482,7 +482,7 @@ class InsulinCalculatorServiceTest {
     void recommendedInsulin_settingsWithNullIsf_refuses() {
         UUID userId = UUID.randomUUID();
         UserSettingsDTO settings = new UserSettingsDTO(UUID.randomUUID(), userId, null, 45, 240);
-        che.glucosemonitorbe.dto.TestWindowRatios.setAll(settings, 22.0);
+        settings.setCsfBreakfast(1.0); settings.setCsfLunch(1.0); settings.setCsfDinner(1.0); settings.setCsfNight(1.0);
         when(userSettingsService.getUserSettings(userId)).thenReturn(settings);
 
         var request = new che.glucosemonitorbe.dto.InsulinCalculationRequest();
@@ -641,7 +641,7 @@ class InsulinCalculatorServiceTest {
         givenSettings(2.2, 70.0, 9.9); // 9.9 is inside 3-30
         assertThat(service.calculateRecommendedInsulin(doseRequest(60.0, 6.0, 6.0))
                 .getRecommendedInsulin()).isEqualTo(6.06); // 60 / 9.9
-        givenSettings(2.2, 70.0, 30.0);
+        givenSettings(3.0, 70.0, 30.0); // ISF 3.0 -> CSF 1.0 -> exactly 30 g/U (no float spill past the bound)
         assertThat(service.calculateRecommendedInsulin(doseRequest(60.0, 6.0, 6.0))
                 .getRecommendedInsulin()).isEqualTo(2.0);
     }

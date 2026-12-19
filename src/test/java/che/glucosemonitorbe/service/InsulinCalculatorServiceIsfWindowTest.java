@@ -90,7 +90,7 @@ class InsulinCalculatorServiceIsfWindowTest {
         UserSettingsDTO bare = new UserSettingsDTO(
                 UUID.randomUUID(), USER_ID, /*isf*/ null,
                 /*halfLife*/ 45, /*maxCob*/ 240);
-        che.glucosemonitorbe.dto.TestWindowRatios.setAll(bare, 7.5);
+        bare.setCsfBreakfast(1.0); bare.setCsfLunch(1.0); bare.setCsfDinner(1.0); bare.setCsfNight(1.0);
         when(userSettingsService.getUserSettings(any(UUID.class))).thenReturn(bare);
 
         assertThatThrownBy(() -> service.calculateRecommendedInsulin(

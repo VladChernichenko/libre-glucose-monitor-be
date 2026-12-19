@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.hovorka;
 
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.domain.CarbsEntry;
 import che.glucosemonitorbe.domain.InsulinDose;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -121,7 +122,7 @@ class HovorkaMealWindowRatioTest {
         // ratio, and the forecast has to agree with that dose.
         LocalDateTime now = LocalDateTime.of(2026, 11, 17, 8, 0);
         UserSettingsDTO settings = TestWindowRatios.setAll(settings(null), null);
-        settings.setGramsPerUnitBreakfast(6.0);
+        settings.setCsfFromRatio(MealWindow.BREAKFAST, 6.0);
         double units = CARBS / 6.0;
 
         double landing = landing(settings, now, units, 0, 480);
@@ -136,7 +137,7 @@ class HovorkaMealWindowRatioTest {
         // must be the window ratio's magnitude times that scale, not the scale cancelled out.
         LocalDateTime now = LocalDateTime.of(2026, 11, 17, 8, 0);
         UserSettingsDTO settings = settings(null);
-        settings.setGramsPerUnitBreakfast(6.0);
+        settings.setCsfFromRatio(MealWindow.BREAKFAST, 6.0);
         HovorkaParameters twinned = withMealMagnitude(
                 1.5 * HovorkaParameterService.mealMagnitude(BASE_ISF, params.vG(), null));
 
@@ -178,7 +179,7 @@ class HovorkaMealWindowRatioTest {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setIsf(1.0);
         TestWindowRatios.setAll(s, 10.0);
-        s.setGramsPerUnitBreakfast(15.0);
+        s.setCsfFromRatio(MealWindow.BREAKFAST, 15.0);
 
         assertThat(neutral.aG() * HovorkaGlucosePredictionService.mealWindowFactor(now, neutral, s))
                 .isCloseTo(HovorkaParameterService.mealMagnitude(1.0, vG, 15.0), within(1e-9));
@@ -253,11 +254,11 @@ class HovorkaMealWindowRatioTest {
     private static UserSettingsDTO settings(Double windowIsf) {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setIsf(BASE_ISF);
-        TestWindowRatios.setAll(s, GRAMS_PER_UNIT);
         s.setIsfBreakfast(windowIsf);
         s.setIsfLunch(windowIsf);
         s.setIsfDinner(windowIsf);
         s.setIsfNight(windowIsf);
+        TestWindowRatios.setAll(s, GRAMS_PER_UNIT);   // after the ISFs: the ratio is calculated from them
         return s;
     }
 

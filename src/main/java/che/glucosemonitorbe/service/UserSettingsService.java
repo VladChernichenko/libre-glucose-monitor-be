@@ -69,10 +69,10 @@ public class UserSettingsService {
                 .map(this::convertToDTO)
                 .orElseGet(() -> {
                     UserSettingsDTO d = new UserSettingsDTO(null, userId, 1.0, 45, 240);
-                    d.setGramsPerUnitBreakfast(UserSettings.DEFAULT_GRAMS_PER_UNIT);
-                    d.setGramsPerUnitLunch(UserSettings.DEFAULT_GRAMS_PER_UNIT);
-                    d.setGramsPerUnitDinner(UserSettings.DEFAULT_GRAMS_PER_UNIT);
-                    d.setGramsPerUnitNight(UserSettings.DEFAULT_GRAMS_PER_UNIT);
+                    d.setCsfBreakfast(UserSettings.DEFAULT_CSF);
+                    d.setCsfLunch(UserSettings.DEFAULT_CSF);
+                    d.setCsfDinner(UserSettings.DEFAULT_CSF);
+                    d.setCsfNight(UserSettings.DEFAULT_CSF);
                     d.setTargetGlucoseMmol(UserSettingsDTO.DEFAULT_TARGET_GLUCOSE_MMOL);
                     d.setRescueCarbsG(15);
                     return d;
@@ -94,13 +94,13 @@ public class UserSettingsService {
     public UserSettingsDTO saveUserSettings(UUID userId, UserSettingsDTO settingsDTO) {
         log.info("saveUserSettings request for userId={}: isf={}, carbHalfLife={}, " +
                         "maxCOBDuration={}, bodyWeightKg={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
-                        "gramsPerUnitBreakfast={}, gramsPerUnitLunch={}, gramsPerUnitDinner={}, gramsPerUnitNight={}",
+                        "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, settingsDTO.getIsf(), settingsDTO.getCarbHalfLife(),
                 settingsDTO.getMaxCOBDuration(), settingsDTO.getBodyWeightKg(),
                 settingsDTO.getIsfBreakfast(), settingsDTO.getIsfLunch(), settingsDTO.getIsfDinner(),
                 settingsDTO.getIsfNight(),
-                settingsDTO.getGramsPerUnitBreakfast(), settingsDTO.getGramsPerUnitLunch(),
-                settingsDTO.getGramsPerUnitDinner(), settingsDTO.getGramsPerUnitNight());
+                settingsDTO.getCsfBreakfast(), settingsDTO.getCsfLunch(),
+                settingsDTO.getCsfDinner(), settingsDTO.getCsfNight());
 
         Optional<UserSettings> existingSettings = userSettingsRepository.findByUserId(userId);
 
@@ -116,11 +116,11 @@ public class UserSettingsService {
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
         log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
-                        "gramsPerUnitBreakfast={}, gramsPerUnitLunch={}, gramsPerUnitDinner={}, gramsPerUnitNight={}",
+                        "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, savedSettings.getIsf(), savedSettings.getIsfBreakfast(),
                 savedSettings.getIsfLunch(), savedSettings.getIsfDinner(), savedSettings.getIsfNight(),
-                savedSettings.getGramsPerUnitBreakfast(), savedSettings.getGramsPerUnitLunch(),
-                savedSettings.getGramsPerUnitDinner(), savedSettings.getGramsPerUnitNight());
+                savedSettings.getCsfBreakfast(), savedSettings.getCsfLunch(),
+                savedSettings.getCsfDinner(), savedSettings.getCsfNight());
         return convertToDTO(savedSettings);
     }
     
@@ -148,17 +148,17 @@ public class UserSettingsService {
      * @param settingsDTO the DTO with new values
      */
     private void updateSettings(UserSettings settings, UserSettingsDTO settingsDTO) {
-        if (settingsDTO.getGramsPerUnitBreakfast() != null) {
-            settings.setGramsPerUnitBreakfast(settingsDTO.getGramsPerUnitBreakfast());
+        if (settingsDTO.getCsfBreakfast() != null) {
+            settings.setCsfBreakfast(settingsDTO.getCsfBreakfast());
         }
-        if (settingsDTO.getGramsPerUnitLunch() != null) {
-            settings.setGramsPerUnitLunch(settingsDTO.getGramsPerUnitLunch());
+        if (settingsDTO.getCsfLunch() != null) {
+            settings.setCsfLunch(settingsDTO.getCsfLunch());
         }
-        if (settingsDTO.getGramsPerUnitDinner() != null) {
-            settings.setGramsPerUnitDinner(settingsDTO.getGramsPerUnitDinner());
+        if (settingsDTO.getCsfDinner() != null) {
+            settings.setCsfDinner(settingsDTO.getCsfDinner());
         }
-        if (settingsDTO.getGramsPerUnitNight() != null) {
-            settings.setGramsPerUnitNight(settingsDTO.getGramsPerUnitNight());
+        if (settingsDTO.getCsfNight() != null) {
+            settings.setCsfNight(settingsDTO.getCsfNight());
         }
         if (settingsDTO.getIsf() != null) {
             settings.setIsf(settingsDTO.getIsf());
@@ -246,10 +246,10 @@ public class UserSettingsService {
         dto.setPredictionEngine(settings.getPredictionEngine());
         dto.setTargetGlucoseMmol(settings.getTargetGlucoseMmol());
         dto.setRescueCarbsG(settings.getRescueCarbsG());
-        dto.setGramsPerUnitBreakfast(settings.getGramsPerUnitBreakfast());
-        dto.setGramsPerUnitLunch(settings.getGramsPerUnitLunch());
-        dto.setGramsPerUnitDinner(settings.getGramsPerUnitDinner());
-        dto.setGramsPerUnitNight(settings.getGramsPerUnitNight());
+        dto.setCsfBreakfast(settings.getCsfBreakfast());
+        dto.setCsfLunch(settings.getCsfLunch());
+        dto.setCsfDinner(settings.getCsfDinner());
+        dto.setCsfNight(settings.getCsfNight());
         return dto;
     }
 }

@@ -16,8 +16,8 @@ import java.util.UUID;
 @Table(name = "user_settings")
 public class UserSettings {
 
-    /** The insulin-to-carb ratio a new settings row gets in every meal window [g/U]. */
-    public static final double DEFAULT_GRAMS_PER_UNIT = 5.0;
+    /** The carb coefficient a new settings row gets in every meal window [mmol/L per 10 g carbs]. */
+    public static final double DEFAULT_CSF = 2.0;
 
     // Getters and Setters
     @Id
@@ -28,24 +28,24 @@ public class UserSettings {
     private UUID userId;
     
     /**
-     * Insulin-to-carb ratio for 05:00-11:00: grams of carbohydrate covered by 1 unit. New rows default
-     * every window to 5. NULL = no ratio for this window (dosing is refused there).
+     * Carb coefficient for 05:00-11:00: mmol/L glucose rises per 10 g carbohydrate without insulin.
+     * New rows default every window to 2.0. NULL = no coefficient, hence no ratio (dosing is refused).
      */
-    @Column(name = "grams_per_unit_breakfast")
-    private Double gramsPerUnitBreakfast = DEFAULT_GRAMS_PER_UNIT;
+    @Column(name = "csf_breakfast")
+    private Double csfBreakfast = DEFAULT_CSF;
 
-    /** Insulin-to-carb ratio for 11:00-16:00 [g/U]. NULL = no ratio for this window. */
-    @Column(name = "grams_per_unit_lunch")
-    private Double gramsPerUnitLunch = DEFAULT_GRAMS_PER_UNIT;
+    /** Carb coefficient for 11:00-16:00 [mmol/L per 10 g]. NULL = no coefficient for this window. */
+    @Column(name = "csf_lunch")
+    private Double csfLunch = DEFAULT_CSF;
 
-    /** Insulin-to-carb ratio for 16:00-22:00 [g/U]. NULL = no ratio for this window. */
-    @Column(name = "grams_per_unit_dinner")
-    private Double gramsPerUnitDinner = DEFAULT_GRAMS_PER_UNIT;
+    /** Carb coefficient for 16:00-22:00 [mmol/L per 10 g]. NULL = no coefficient for this window. */
+    @Column(name = "csf_dinner")
+    private Double csfDinner = DEFAULT_CSF;
 
-    /** Insulin-to-carb ratio for 22:00-05:00 [g/U]. NULL = no ratio for this window. */
-    @Column(name = "grams_per_unit_night")
-    private Double gramsPerUnitNight = DEFAULT_GRAMS_PER_UNIT;
-    
+    /** Carb coefficient for 22:00-05:00 [mmol/L per 10 g]. NULL = no coefficient for this window. */
+    @Column(name = "csf_night")
+    private Double csfNight = DEFAULT_CSF;
+
     @Column(name = "isf", nullable = false)
     private Double isf = 1.0;
     

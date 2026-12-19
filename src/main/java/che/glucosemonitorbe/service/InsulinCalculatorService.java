@@ -289,12 +289,13 @@ public class InsulinCalculatorService {
                 ? request.getClientTimeInfo().toLocalDateTime()
                 : LocalDateTime.now();
 
-        double gramsPerUnit = resolveGramsPerUnit(settings, doseTime);
+        // ISF first: the ratio is calculated from it, so a missing ISF is a settings defect, not a missing ratio.
         Double isfValue = settings.getEffectiveIsf(doseTime);
         if (isfValue == null || !Double.isFinite(isfValue) || isfValue <= 0) {
             throw new DosingRefusedException(DosingRefusalReason.SETTINGS_INVALID,
                     "isf=" + isfValue + " at=" + doseTime);
         }
+        double gramsPerUnit = resolveGramsPerUnit(settings, doseTime);
         double isf = isfValue;
 
         if (request.getCarbs() == null || request.getCurrentGlucose() == null
@@ -357,10 +358,10 @@ public class InsulinCalculatorService {
                     "currentReading=" + currentReadingMmol + " < " + HYPO_REFUSAL_THRESHOLD_MMOL);
         }
         UserSettingsDTO settings = requireSettings(username);
-        resolveGramsPerUnit(settings, time);
         if (!Double.isFinite(isf) || isf <= 0) {
             throw new DosingRefusedException(DosingRefusalReason.SETTINGS_INVALID, "isf=" + isf);
         }
+        resolveGramsPerUnit(settings, time);
         double units = Math.max(0.0, (landingMmol - targetMmol) / isf);
         double taken = Math.max(0.0, recentUnits);
         double maxBolus = maxBolusUnits(settings);

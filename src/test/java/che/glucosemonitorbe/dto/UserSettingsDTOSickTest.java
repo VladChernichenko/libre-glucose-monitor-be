@@ -47,6 +47,21 @@ class UserSettingsDTOSickTest {
     }
 
     @Test
+    void sickRatioScalesOnceThroughIsf() {
+        UserSettingsDTO s = new UserSettingsDTO();
+        s.setIsf(1.0);
+        s.setCsfBreakfast(2.0); s.setCsfLunch(2.0); s.setCsfDinner(2.0); s.setCsfNight(2.0);
+        double m = 0.7;   // MODERATE
+
+        UserSettingsDTO sick = s.withSickProfile(moderate());
+
+        assertThat(sick.getEffectiveGramsPerUnit(INSIDE)).isCloseTo(5.0 * m, within(1e-9));
+        assertThat(sick.getEffectiveGramsPerUnitByWindow(INSIDE).get(che.glucosemonitorbe.domain.MealWindow.DINNER))
+                .isCloseTo(5.0 * m, within(1e-9));
+        assertThat(sick.getWindowCsf(INSIDE)).as("CSF is never sick-scaled").isEqualTo(2.0);
+    }
+
+    @Test
     void nullBaseValuesStayNull() {
         UserSettingsDTO s = new UserSettingsDTO();
         s.setSickProfile(moderate());
