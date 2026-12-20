@@ -28,7 +28,7 @@ class EventLabelLearnerTest {
     }
 
     @Test void tenAgreeingLabelsBlendButDoNotYetOverride() {
-        // p(STRESS) = (10 * 0.4/7 + 10 * 1) / 20 = 0.529 < 0.6
+        // p(STRESS) = (10 * 0.4/8 + 10 * 1) / 20 = 0.525 < 0.6 (8 other RISE categories share the 0.4)
         Decision d = learner.decide(Direction.RISE, Category.UNLOGGED_FOOD, 0.6, false, query,
                 copies(10, Category.STRESS, query));
         assertThat(d.category()).isEqualTo(Category.UNLOGGED_FOOD);
@@ -37,12 +37,12 @@ class EventLabelLearnerTest {
     }
 
     @Test void twentyAgreeingLabelsOverride() {
-        // p(STRESS) = (10 * 0.4/7 + 20) / 30 = 0.686
+        // p(STRESS) = (10 * 0.4/8 + 20) / 30 = 0.683
         Decision d = learner.decide(Direction.RISE, Category.UNLOGGED_FOOD, 0.6, false, query,
                 copies(20, Category.STRESS, query));
         assertThat(d.category()).isEqualTo(Category.STRESS);
         assertThat(d.overridden()).isTrue();
-        assertThat(d.confidence()).isCloseTo((10 * 0.4 / 7 + 20) / 30, within(1e-9));
+        assertThat(d.confidence()).isCloseTo((10 * 0.4 / 8 + 20) / 30, within(1e-9));
     }
 
     @Test void neverCrossesDirection() {

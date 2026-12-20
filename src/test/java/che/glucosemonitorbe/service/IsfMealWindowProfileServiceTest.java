@@ -149,7 +149,7 @@ class IsfMealWindowProfileServiceTest {
                 .containsExactly("BREAKFAST", "LUNCH", "DINNER", "NIGHT");
         assertThat(response.getWindows()).allMatch(w -> !w.isHasData());
         assertThat(response.getWindows()).allMatch(w -> w.getIsfMmolPerU() == null);
-        assertThat(response.getHistoryDays()).isEqualTo(14);
+        assertThat(response.getHistoryDays()).isEqualTo(IsfMealWindowProfileService.HISTORY_DAYS);
         assertThat(response.getMinWeightedSamples())
                 .isEqualTo(IsfMealWindowProfileService.MIN_WEIGHTED_SAMPLES);
     }
