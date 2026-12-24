@@ -47,6 +47,12 @@ public class FeatureToggleConfig {
     // widely: when off, every user forecasts with Hovorka and the setting can only be HOVORKA.
     private boolean empiricalTwinEnabled = false;
 
+    // The empirical twin carries the part of the measured CGM trend its logged events do not
+    // explain, faded out over an hour. Without it the twin forecasts from a single CGM point, so a
+    // fall with nothing logged reads flat. On by default: it only takes effect where the empirical
+    // twin is the forecast engine, which empirical-twin-enabled above already gates.
+    private boolean empiricalTrendCarryEnabled = true;
+
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
     private boolean historyDoseEnabled = true;

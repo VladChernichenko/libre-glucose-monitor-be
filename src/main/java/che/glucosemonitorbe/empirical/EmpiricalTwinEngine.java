@@ -47,6 +47,14 @@ public final class EmpiricalTwinEngine {
     private static final double HIT_ABS_MGDL = 20;
     /** ... or this fraction of the actual value, whichever is larger. */
     private static final double HIT_REL = 0.2;
+    /**
+     * Largest unexplained CGM trend carried into the forecast [mmol/L per min]. A measured
+     * difference beyond this is sensor noise rather than physiology; the same ceiling the Hovorka
+     * path uses ({@code CgmDeviationModel.MAX_DEVIATION_MMOL_PER_MIN}).
+     */
+    public static final double MAX_TREND_DEVIATION_MMOL_PER_MIN = 0.15;
+    /** Minutes over which the model's own slope at the anchor is measured, for the deviation. */
+    public static final int SLOPE_WINDOW_MIN = 10;
 
     private EmpiricalTwinEngine() {}
 
@@ -72,6 +80,71 @@ public final class EmpiricalTwinEngine {
     public static List<Point> forecast(long anchorEpochMs, List<Reading> readings,
                                        List<EmpiricalEvent> events, EmpiricalTwinParams p,
                                        double knownAheadMin) {
+        return forecast(anchorEpochMs, readings, events, p, knownAheadMin, Double.NaN);
+    }
+
+    /**
+     * As {@link #forecast(long, List, List, EmpiricalTwinParams, double)}, carrying the part of the
+     * measured CGM trend that the logged events do not explain.
+     *
+     * <p>Without it the path steps forward from one CGM value using logged events alone, so a fall
+     * with nothing logged reads flat: the model assumes whatever is moving glucose stops at the
+     * anchor. The carried rate is {@code observedTrend - the model's own slope over the first
+     * {@value #SLOPE_WINDOW_MIN} min}, so a rise a logged meal already explains adds nothing twice.
+     * It is clamped to {@value #MAX_TREND_DEVIATION_MMOL_PER_MIN} mmol/L per min and fades linearly
+     * to 0 over {@code p.trendDecayMin()}; with that 0, or an unknown trend, the forecast is
+     * unchanged. Same idea as the Hovorka path's {@code CgmDeviationModel} and the deviation /
+     * unannounced-meal term of OpenAPS oref0.</p>
+     *
+     * <p>Unlike the Hovorka path, falls are carried as well as rises: a missed fall toward
+     * hypoglycaemia is the gap this term exists to close, and carrying rises alone would leave it
+     * open while biasing every other forecast upward.</p>
+     *
+     * @param observedTrendMmolPerMin the measured CGM trend [mmol/L per min]; NaN when unknown
+     */
+    public static List<Point> forecast(long anchorEpochMs, List<Reading> readings,
+                                       List<EmpiricalEvent> events, EmpiricalTwinParams p,
+                                       double knownAheadMin, double observedTrendMmolPerMin) {
+        List<Point> base = path(anchorEpochMs, readings, events, p, knownAheadMin, 0);
+        if (base.size() < 2 || p.trendDecayMin() <= 0) return base;
+        double deviation = trendDeviation(observedTrendMmolPerMin, modelSlopeMmolPerMin(base));
+        if (deviation == 0) return base;
+        return path(anchorEpochMs, readings, events, p, knownAheadMin, deviation * MGDL_PER_MMOL);
+    }
+
+    /**
+     * The unexplained rate [mmol/L per min]: the measured trend less the model's own slope, both
+     * clamped to {@value #MAX_TREND_DEVIATION_MMOL_PER_MIN}. 0 when either is unknown (not finite).
+     */
+    public static double trendDeviation(double observedTrendMmolPerMin, double modelSlopeMmolPerMin) {
+        if (!Double.isFinite(observedTrendMmolPerMin) || !Double.isFinite(modelSlopeMmolPerMin)) return 0;
+        double trend = clamp(observedTrendMmolPerMin, MAX_TREND_DEVIATION_MMOL_PER_MIN);
+        return clamp(trend - modelSlopeMmolPerMin, MAX_TREND_DEVIATION_MMOL_PER_MIN);
+    }
+
+    /** The model's own slope over the first {@value #SLOPE_WINDOW_MIN} min of a path [mmol/L per min]. */
+    private static double modelSlopeMmolPerMin(List<Point> path) {
+        int i = Math.min(SLOPE_WINDOW_MIN / STEP_MIN, path.size() - 1);
+        return (path.get(i).mmol() - path.get(0).mmol()) / path.get(i).minute();
+    }
+
+    /**
+     * Weight of the carried deviation over the step ending at {@code minute}: 1 at the anchor,
+     * falling linearly to 0 at {@code decayMin}, measured at the step's midpoint.
+     */
+    private static double trendWeight(int minute, double decayMin) {
+        if (decayMin <= 0) return 0;
+        return Math.max(0, 1 - (minute - STEP_MIN / 2.0) / decayMin);
+    }
+
+    private static double clamp(double v, double limit) {
+        return Math.max(-limit, Math.min(limit, v));
+    }
+
+    /** The stepped path, adding {@code deviationMgdlPerMin} of unexplained rate on top. */
+    private static List<Point> path(long anchorEpochMs, List<Reading> readings,
+                                    List<EmpiricalEvent> events, EmpiricalTwinParams p,
+                                    double knownAheadMin, double deviationMgdlPerMin) {
         List<Reading> cgm = sorted(readings);
         double t0 = minutes(anchorEpochMs);
         Double start = startMgdl(cgm, t0);
@@ -98,6 +171,8 @@ public final class EmpiricalTwinEngine {
             double sens = 1 + (p.walkBoost() - 1) * walkFactor(mid, walks, p.walkTail());
 
             g += p.drift() * STEP_MIN / 60.0;
+            // whatever the logged events do not explain, fading out over trendDecayMin
+            g += deviationMgdlPerMin * trendWeight(dt, p.trendDecayMin()) * STEP_MIN;
             // muscles using glucose directly while walking, fading over walkDropTail h afterwards
             g -= p.walkDrop() * walkFactor(mid, walks, p.walkDropTail()) * STEP_MIN / 60.0;
 
