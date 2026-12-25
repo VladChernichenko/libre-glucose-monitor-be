@@ -57,7 +57,8 @@ public class FeatureToggleConfig {
     // single decaying tail can represent: glucose use in the empirical twin, raised insulin
     // sensitivity in the Hovorka path. Needs activity-logging-enabled too, so it is inert for any
     // user who logs no activity, and it also widens the forecast's activity lookback to 16 h.
-    private boolean exerciseLatePhaseEnabled = true;
+    // Off by default: on the 22 of 86 anchors it moves, this raises MAE at +120 from 19.6 to 25.7 mg/dL, with a largest shift of 33.3. Five walks is thin evidence either way, so it wants more logged sessions rather than a different coefficient.
+    private boolean exerciseLatePhaseEnabled = false;
 
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
