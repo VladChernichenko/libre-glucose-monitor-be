@@ -96,7 +96,9 @@ public class WatchGlanceService {
 
         try {
             GlucoseCalculationsResponse dashboard = calculations.calculateDashboard(request(username, reading, zone, now));
-            return new WatchGlance(reading, stale, dashboard.getTwoHourPrediction(), dashboard.getWatch());
+            // A forecast the phone hides as unreliable is not shown on the wrist either.
+            Double forecast = WatchStripService.forecastHidden(dashboard) ? null : dashboard.getTwoHourPrediction();
+            return new WatchGlance(reading, stale, forecast, dashboard.getWatch());
         } catch (RuntimeException e) {
             // The reading is still worth showing; never show a strip that was not computed now.
             log.warn("Watch glance calculation failed for user={}: {}", username, e.getMessage(), e);

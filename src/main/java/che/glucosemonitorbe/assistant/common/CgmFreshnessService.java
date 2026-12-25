@@ -104,6 +104,24 @@ public class CgmFreshnessService {
     }
 
     /**
+     * The lowest stored reading [mmol/L] in the {@code lookback} before the fresh newest reading,
+     * that reading included. Empty when the newest reading is not fresh (as {@link #freshReading}
+     * defines it) or no reading in the window has a value.
+     */
+    public OptionalDouble recentLowMmol(UUID userId, Instant now, Duration lookback) {
+        Optional<CgmReading> fresh = freshNewest(userId, now);
+        if (fresh.isEmpty()) {
+            return OptionalDouble.empty();
+        }
+        long newestMs = fresh.get().getDateTimestamp();
+        return readingRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
+                        userId, newestMs - lookback.toMillis(), newestMs).stream()
+                .filter(r -> r.getSgv() != null && r.getDateTimestamp() != null)
+                .mapToDouble(r -> r.getSgv() / MGDL_PER_MMOL)
+                .min();
+    }
+
+    /**
      * Epoch milliseconds of the newest stored reading that has a value, whatever its age; empty when
      * the user has none. Unlike {@link #freshReading} this does not consult LibreLinkUp upstream.
      */

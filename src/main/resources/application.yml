@@ -191,6 +191,20 @@ app:
     # Switch C: APPLIED per-food absorption factors reshape that food's meals in the forecast (needs gamma-absorption-enabled).
     personal-food-response-enabled: ${APP_FEATURES_PERSONAL_FOOD_RESPONSE_ENABLED:true}
 
+  # Hide the forecast, its 2 h number, the high-ahead banner and any correction when the forecast
+  # isn't reliable (ForecastReliability): glucose moving fast with nothing logged, or rising out of a
+  # low with no carbs logged. Lows from the current reading always show. All keys optional.
+  forecast-reliability:
+    enabled: ${APP_FORECAST_RELIABILITY_ENABLED:true}
+    # While hidden, keep the forecast-based low warnings (fast carbs advised, dip ahead).
+    keep-low-warnings: ${APP_FORECAST_RELIABILITY_KEEP_LOW_WARNINGS:true}
+    min-score: ${APP_FORECAST_RELIABILITY_MIN_SCORE:0.5}
+    calm-trend-mmol-per-min: 0.04
+    unexplained-trend-mmol-per-min: 0.09
+    input-lookback-minutes: 180
+    rebound-lookback-minutes: 120
+    low-mmol: 4.5
+
   # Glycemic event engine (spec 2026-09-30). All keys optional - defaults live in GlycemicEventProperties.
   glycemic-events:
     scan-interval-ms: ${GLYCEMIC_EVENTS_SCAN_INTERVAL_MS:600000}

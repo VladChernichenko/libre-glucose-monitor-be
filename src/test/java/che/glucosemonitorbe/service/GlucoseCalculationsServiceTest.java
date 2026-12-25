@@ -141,6 +141,100 @@ class GlucoseCalculationsServiceTest {
                 .clientTimeInfo(t).build();
     }
 
+    // ---
+    // Forecast reliability: a forecast the logged inputs can't explain is marked hidden.
+    // ---
+
+    private static final LocalDateTime CLIENT_NOW = LocalDateTime.of(2026, 8, 20, 14, 12);
+
+    private void reliabilityOn(che.glucosemonitorbe.config.ForecastReliabilityProperties props) throws Exception {
+        Field f = GlucoseCalculationsService.class.getDeclaredField("forecastReliabilityProperties");
+        f.setAccessible(true);
+        f.set(service, props);
+    }
+
+    private void recentLow(Double mmol) throws Exception {
+        che.glucosemonitorbe.assistant.common.CgmFreshnessService cgm =
+                mock(che.glucosemonitorbe.assistant.common.CgmFreshnessService.class);
+        when(cgm.recentLowMmol(any(), any(), any())).thenReturn(mmol == null
+                ? java.util.OptionalDouble.empty() : java.util.OptionalDouble.of(mmol));
+        Field f = GlucoseCalculationsService.class.getDeclaredField("cgmFreshnessService");
+        f.setAccessible(true);
+        f.set(service, cgm);
+    }
+
+    private static GlucoseCalculationsRequest risingAt(double glucose, Double trend) {
+        return requestWithOffset("alice", 240).toBuilder().currentGlucose(glucose).currentTrendMmolPerMin(trend).build();
+    }
+
+    @Test
+    void reliability_risingFastWithNothingLogged_isHidden() throws Exception {
+        stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+
+        GlucoseCalculationsResponse r = service.calculateGlucoseData(risingAt(9.1, 0.100));
+
+        assertThat(r.getForecastReliability().shown()).isFalse();
+        assertThat(r.getForecastReliability().reasons())
+                .containsExactly(che.glucosemonitorbe.forecast.ForecastReliability.Reason.UNEXPLAINED_CHANGE);
+        // The forecast itself is still computed: alerts, carb advice and chat keep reading it.
+        assertThat(r.getPredictionPath()).isNotEmpty();
+        assertThat(r.getTwoHourPrediction()).isNotNull();
+    }
+
+    @Test
+    void reliability_reboundFromAStoredLowWithNoCarbsLogged_isHidden() throws Exception {
+        stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        recentLow(4.3);
+
+        GlucoseCalculationsResponse r = service.calculateGlucoseData(risingAt(9.1, 0.0));
+
+        assertThat(r.getForecastReliability().shown()).isFalse();
+        assertThat(r.getForecastReliability().reasons())
+                .containsExactly(che.glucosemonitorbe.forecast.ForecastReliability.Reason.REBOUND_AFTER_LOW);
+    }
+
+    @Test
+    void reliability_mealLoggedAnHourAgo_explainsTheRise() throws Exception {
+        UUID userId = UUID.randomUUID();
+        stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        recentLow(4.3);
+        Note meal = new Note();
+        meal.setId(UUID.randomUUID());
+        meal.setUserId(userId);
+        meal.setTimestamp(CLIENT_NOW.minusMinutes(60));
+        meal.setCarbs(45.0);
+        meal.setInsulin(0.0);
+        meal.setMeal("Lunch");
+        when(noteRepository.findByUserIdAndTimestampBetween(any(UUID.class), any(LocalDateTime.class), any(LocalDateTime.class)))
+                .thenReturn(List.of(meal));
+
+        GlucoseCalculationsResponse r = service.calculateGlucoseData(risingAt(9.1, 0.100));
+
+        assertThat(r.getForecastReliability().shown()).isTrue();
+        assertThat(r.getForecastReliability().reasons()).isEmpty();
+    }
+
+    @Test
+    void reliability_switchedOffOrWhatIf_notAssessed() throws Exception {
+        stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
+        // No properties bean: never assessed.
+        assertThat(service.calculateGlucoseData(risingAt(9.1, 0.100)).getForecastReliability()).isNull();
+
+        che.glucosemonitorbe.config.ForecastReliabilityProperties off = new che.glucosemonitorbe.config.ForecastReliabilityProperties();
+        off.setEnabled(false);
+        reliabilityOn(off);
+        assertThat(service.calculateGlucoseData(risingAt(9.1, 0.100)).getForecastReliability()).isNull();
+
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        ProspectiveNoteDTO whatIf = new ProspectiveNoteDTO();
+        whatIf.setCarbs(30.0);
+        GlucoseCalculationsRequest req = risingAt(9.1, 0.100).toBuilder().prospectiveNotes(List.of(whatIf)).build();
+        assertThat(service.calculateGlucoseData(req).getForecastReliability()).isNull();
+    }
+
     @Test
     void persistsTheClientsUtcOffsetWhenItIsNotYetKnown() {
         UUID userId = UUID.randomUUID();
