@@ -477,6 +477,9 @@ public class GlucoseCalculationsService {
                 && featureToggleConfig.isWalkInsulinBoostEnabled()) {
             params = params.withWalkBoost(EmpiricalTwinParams.LIVE_WALK_BOOST);
         }
+        if (featureToggleConfig.isFatMagnitudeEnabled()) {
+            params = params.withFatCarbEquiv(EmpiricalTwinParams.LIVE_FAT_CARB_EQUIV);
+        }
         if (featureToggleConfig.isAlcoholMorningWindowEnabled()) {
             params = params.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H,
                     EmpiricalTwinParams.LIVE_ALC_SPREAD_H);

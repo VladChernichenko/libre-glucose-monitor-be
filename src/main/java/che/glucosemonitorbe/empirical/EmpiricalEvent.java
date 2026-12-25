@@ -17,6 +17,8 @@ package che.glucosemonitorbe.empirical;
  * @param fat        fatty meal: a share of its carbs absorbs on the slow curve
  * @param fruit      fruit: absorbs on the faster fruit curve
  * @param gi         glycemic index of the food or drink
+ * @param fatGrams   fat in the meal [g], for the extra glucose a fatty meal carries beyond its
+ *                   carbs; {@code null} means unrecorded, which carries none
  */
 public record EmpiricalEvent(
         Type type,
@@ -26,8 +28,18 @@ public record EmpiricalEvent(
         double localHour,
         Boolean fat,
         Boolean fruit,
-        Double gi
+        Double gi,
+        Double fatGrams
 ) {
+    /**
+     * An event with no fat weight recorded, only the fatty flag. The model's neutral value: a fatty
+     * meal still splits its carbs onto the slow curve, it just carries no extra glucose of its own.
+     */
+    public EmpiricalEvent(Type type, long epochMs, Long endEpochMs, double amount, double localHour,
+                          Boolean fat, Boolean fruit, Double gi) {
+        this(type, epochMs, endEpochMs, amount, localHour, fat, fruit, gi, null);
+    }
+
     public enum Type {
         /** Rapid-acting insulin bolus [U]. */
         INSULIN,

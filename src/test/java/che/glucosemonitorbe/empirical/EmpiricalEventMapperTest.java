@@ -17,7 +17,7 @@ class EmpiricalEventMapperTest {
     @Test
     void aMealCarriesItsGiAndFlagsAndTheWallClockHour() {
         CarbsEntry entry = CarbsEntry.builder().timestamp(AT).carbs(30.0)
-                .estimatedGi(42.0).fattyMeal(true).fruit(true).build();
+                .estimatedGi(42.0).fattyMeal(true).fruit(true).fat(25.0).build();
 
         EmpiricalEvent e = EmpiricalEventMapper.carbs(entry);
 
@@ -27,6 +27,7 @@ class EmpiricalEventMapperTest {
         assertThat(e.localHour()).isEqualTo(10.5);
         assertThat(e.gi()).isEqualTo(42.0);
         assertThat(e.fat()).isTrue();
+        assertThat(e.fatGrams()).as("the weight of fat, for the glucose it carries").isEqualTo(25.0);
         assertThat(e.fruit()).isTrue();
     }
 
@@ -36,6 +37,7 @@ class EmpiricalEventMapperTest {
 
         assertThat(e.gi()).isNull();
         assertThat(e.fat()).isNull();
+        assertThat(e.fatGrams()).as("no fat recorded carries none").isNull();
         assertThat(e.fruit()).isNull();
     }
 

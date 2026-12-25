@@ -46,6 +46,9 @@ import java.util.Map;
  *                     live forecast moves to {@link #LIVE_ALC_DELAY_H}
  * @param alcSpreadH   hours the effect of a drink is spread over once it starts; 8 in the v2.4
  *                     reference, which a live forecast narrows to {@link #LIVE_ALC_SPREAD_H}
+ * @param fatCarbEquiv glucose a fatty meal carries beyond its carbs [g carb-equivalent per g fat],
+ *                     absorbed on the slow curve; 0 = off (the v2.4 reference). A live forecast uses
+ *                     {@link #LIVE_FAT_CARB_EQUIV}
  */
 public record EmpiricalTwinParams(
         double isf,
@@ -73,7 +76,8 @@ public record EmpiricalTwinParams(
         double trendDecayMin,
         double walkLateDrop,
         double alcDelayH,
-        double alcSpreadH
+        double alcSpreadH,
+        double fatCarbEquiv
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -145,6 +149,30 @@ public record EmpiricalTwinParams(
      */
     public static final double LIVE_WALK_BOOST = 1.2;
 
+    /**
+     * Glucose a fatty meal carries beyond its carbs, used by a live forecast
+     * [g carb-equivalent per g fat].
+     *
+     * <p>The v2.4 model treats fat as a delay only: a fatty meal sends 30% of its carbs onto the
+     * 90-minute curve and its total rise is unchanged, so the forecast's area under the curve for a
+     * pizza equals that of a lean meal with the same carbs. Across seven studies the predominant
+     * effect of dietary fat was late postprandial hyperglycaemia, and high-fat meals needed more
+     * insulin than lower-fat meals of identical carbohydrate (Bell et al., <i>Diabetes Care</i> 2015,
+     * doi:10.2337/dc15-0100); eleven publications on high-fat meals all found a dual-wave bolus
+     * superior, with the additional insulin improving postprandial glycaemia (Metwally et al.,
+     * <i>Diabetes Res Clin Pract</i> 2021, doi:10.1016/j.diabres.2020.108516); a fat-protein meal was
+     * still raising glucose at 4 to 6 h (Pankowska et al., <i>Diabetes Technol Ther</i> 2012,
+     * doi:10.1089/dia.2011.0083).</p>
+     *
+     * <p>The Warsaw protocol counts 100 kcal of fat and protein as 10 g of carb equivalent, which at
+     * 9 kcal per gram of fat is 0.9 g per gram. 0.2 is well under a quarter of that, because
+     * {@code params.json} records that adding fat kcal in full overshot this user's forecasts by
+     * 1.1 mmol/L. The extra arrives entirely on the slow curve, which is where the late
+     * hyperglycaemia sits and may be part of why the earlier attempt overshot. Refit it before
+     * trusting the figure.</p>
+     */
+    public static final double LIVE_FAT_CARB_EQUIV = 0.2;
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -156,7 +184,8 @@ public record EmpiricalTwinParams(
                 1, 20, 1, 3,
                 40, 0,
                 0, 0,
-                2, 8);
+                2, 8,
+                0);
     }
 
     /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
@@ -192,6 +221,26 @@ public record EmpiricalTwinParams(
                 Double.isFinite(boost) && boost >= 1 ? boost : walkBoost);
     }
 
+    /**
+     * These parameters with a fatty meal carrying {@code gramsPerGramOfFat} of carb equivalent
+     * beyond its carbs, on the slow curve. An unusable or negative value keeps the one in force.
+     */
+    public EmpiricalTwinParams withFatCarbEquiv(double gramsPerGramOfFat) {
+        double value = Double.isFinite(gramsPerGramOfFat) && gramsPerGramOfFat >= 0
+                ? gramsPerGramOfFat : fatCarbEquiv;
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                trendDecayMin, walkLateDrop,
+                alcDelayH, alcSpreadH,
+                value);
+    }
+
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
                                               double newAlcDelayH, double newAlcSpreadH) {
         return withLiveTerms(newTrendDecayMin, newWalkLateDrop, newAlcDelayH, newAlcSpreadH, walkBoost);
@@ -209,7 +258,8 @@ public record EmpiricalTwinParams(
                 newWalkBoost, walkDrop, walkDropTail, walkTail,
                 alcDrop, drift,
                 newTrendDecayMin, newWalkLateDrop,
-                newAlcDelayH, newAlcSpreadH);
+                newAlcDelayH, newAlcSpreadH,
+                fatCarbEquiv);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -272,7 +322,8 @@ public record EmpiricalTwinParams(
                 d.walkBoost(), d.walkDrop(), d.walkDropTail(), d.walkTail(),
                 d.alcDrop(), d.drift(),
                 d.trendDecayMin(), d.walkLateDrop(),
-                d.alcDelayH(), d.alcSpreadH());
+                d.alcDelayH(), d.alcSpreadH(),
+                d.fatCarbEquiv());
     }
 
     /**

@@ -174,6 +174,13 @@
   "source": "c-est / 1 drink, 1 evening",
   "notes": "2 h here keeps twin-reference.js the oracle: the reference spreads the drop from +2 h to +10 h, fitted on the Oct 10 lager. A live forecast uses EmpiricalTwinParams.LIVE_ALC_DELAY_H (11). Turner 2001 (doi:10.2337/diacare.24.11.1888), six men, 0.75 g/kg wine at 21:00, found NO significant difference in evening or overnight glucose; the difference appeared the next morning — fasting lower at 08:00 (+11 h), post-breakfast peak 8.9 vs 15 mmol/L, and from 10:00 (+13 h) five of six needed treatment for hypoglycaemia."
  },
+ "fatCarbEquiv": {
+  "value": 0,
+  "unit": "g carb-equivalent per g fat",
+  "label": "Fat: glucose beyond the carbs",
+  "source": "c-def / off in the reference",
+  "notes": "Fat is a delay only in v2.4: a fatty meal sends fatSlow of its carbs onto the kSlow curve and its total rise is unchanged, so a pizza's forecast has the same area under the curve as a lean meal with the same carbs. 0 here keeps twin-reference.js the oracle. A live forecast uses EmpiricalTwinParams.LIVE_FAT_CARB_EQUIV (0.2), well under a quarter of the Warsaw protocol's 0.9 g per g of fat, because adding fat kcal in full overshot by 1.1 mmol/L; the extra arrives entirely on the slow curve, where the late hyperglycaemia sits. Evidence: Bell 2015 doi:10.2337/dc15-0100, Metwally 2021 doi:10.1016/j.diabres.2020.108516, Pa\u0144kowska 2012 doi:10.1089/dia.2011.0083. Only acts where the meal records a weight of fat."
+ },
  "alcSpreadH": {
   "value": 8,
   "unit": "h",
