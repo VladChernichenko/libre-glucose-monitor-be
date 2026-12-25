@@ -51,7 +51,8 @@ public class FeatureToggleConfig {
     // explain, faded out over an hour. Without it the twin forecasts from a single CGM point, so a
     // fall with nothing logged reads flat. On by default: it only takes effect where the empirical
     // twin is the forecast engine, which empirical-twin-enabled above already gates.
-    private boolean empiricalTrendCarryEnabled = true;
+    // Off by default: on the repo's own 86 anchors this adds 12.0 mg/dL of MAE at +60 min and 9.9 at +120. Every fade and variant tried was worse than leaving it off, though a 30 min fade carrying rises only was close (+1.0 / +0.3) and a 60 min fade carrying rises only cut the bias at +120 from -11.7 to -0.7 mg/dL. Needs a replay on 5-minute CGM before it goes on: that log's median gap is 15 min, so the trend is one difference of two readings.
+    private boolean empiricalTrendCarryEnabled = false;
 
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
