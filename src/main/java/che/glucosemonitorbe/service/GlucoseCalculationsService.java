@@ -493,6 +493,11 @@ public class GlucoseCalculationsService {
             List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime) : recentNotes;
             activityNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
         }
+        if (featureToggleConfig.isAlcoholFromNotesEnabled()) {
+            // Alcohol's window opens 11 h after the drink, so these come from the same long lookback.
+            getModelNotes(userUUID, currentTime)
+                    .forEach(n -> EmpiricalEventMapper.alcohol(n).ifPresent(events::add));
+        }
 
         long anchor = EmpiricalEventMapper.epochMs(currentTime);
         List<PredictionReplayEngine.Reading> cgm =
@@ -916,10 +921,19 @@ public class GlucoseCalculationsService {
      * inputs only - the headline COB and IOB keep reading the 8 h notes.
      */
     private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime) {
-        LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
-        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime).stream()
+        return getModelNotes(userId, currentTime).stream()
                 .filter(Note::isActivity)
                 .toList();
+    }
+
+    /**
+     * Notes over {@link #ACTIVITY_LOOKBACK_HOURS} for the model's long-tailed terms: the late
+     * post-exercise window and alcohol's morning window both open hours after the event that
+     * started them. Model inputs only; the headline COB and IOB keep the 8 h window.
+     */
+    private List<Note> getModelNotes(UUID userId, LocalDateTime currentTime) {
+        LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
+        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
     }
     
     /**
