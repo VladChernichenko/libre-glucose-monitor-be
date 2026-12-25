@@ -116,14 +116,14 @@
   "unit": "× insulin effect",
   "label": "Walking: insulin boost",
   "source": "c-est / 1 walk",
-  "notes": "Fitted at 1.0: once fatty-meal timing is modelled, the Oct 10 walk shows no extra insulin effect the data can separate. Studies usually show 1.2–1.5× during moderate walking; set it per walk once a walk without a fatty meal is logged."
+  "notes": "Fitted at 1.0: once fatty-meal timing is modelled, the Oct 10 walk shows no extra insulin effect the data can separate. Studies usually show 1.2–1.5× during moderate walking; set it per walk once a walk without a fatty meal is logged. 1 here keeps twin-reference.js the oracle. A live forecast uses EmpiricalTwinParams.LIVE_WALK_BOOST (1.2), the bottom of that range: this is the term that scales with insulin on board, which is why a walk after a meal lowers glucose far more than the same walk fasted — Helleputte 2024 (doi:10.1210/clinem/dgae079) measured −45 ± 24 mg/dL over 30 min of walking an hour after a standardised meal."
  },
  "walkDrop": {
   "value": 20,
   "unit": "mg/dL per hour",
   "label": "Walking: direct glucose use",
   "source": "c-est / v2.4, Oct 12",
-  "notes": "Working muscles take up glucose without insulin. Lowers the forecast by this much per hour while walking, fading over the after-effect time below. Fitted Oct 12: 20/h lifts today's hits 35→38 of 43 (MAE 17.0→14.2); 40+/h made forecasts worse."
+  "notes": "Working muscles take up glucose without insulin. Lowers the forecast by this much per hour while walking, fading over the after-effect time below. Fitted Oct 12: 20/h lifts today's hits 35→38 of 43 (MAE 17.0→14.2); 40+/h made forecasts worse. Left as fitted on purpose: Helleputte 2024 (doi:10.1210/clinem/dgae079) implies a larger fall for a postprandial walk, but that fit rejects a larger value here, so the difference is taken by walkBoost, which scales with insulin on board, and the rest wants a refit with the boost on rather than another guess."
  },
  "walkDropTail": {
   "value": 1,
