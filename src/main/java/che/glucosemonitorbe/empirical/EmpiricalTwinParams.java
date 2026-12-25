@@ -33,12 +33,17 @@ import java.util.Map;
  * @param walkDrop     direct glucose use while walking [mg/dL per hour]
  * @param walkDropTail linear fade of the direct glucose use after a walk ends [h]
  * @param walkTail     linear fade of the insulin boost after a walk ends [h]
- * @param alcDrop      glucose drop per drink, spread from +2 h to +10 h [mg/dL per drink]
+ * @param alcDrop      glucose drop per drink, spread over the window {@code alcDelayH} and
+ *                     {@code alcSpreadH} set [mg/dL per drink]
  * @param drift        background drift [mg/dL per h]
  * @param trendDecayMin fade-out of the carried CGM trend deviation [min]; 0 = off (the v2.4
  *                      reference). A live forecast uses {@link #LIVE_TREND_DECAY_MIN}.
  * @param walkLateDrop glucose use in the late post-exercise window [mg/dL per hour of that window];
  *                     0 = off (the v2.4 reference). A live forecast uses {@link #LIVE_WALK_LATE_DROP}.
+ * @param alcDelayH    hours after a drink before its effect starts; 2 in the v2.4 reference, which a
+ *                     live forecast moves to {@link #LIVE_ALC_DELAY_H}
+ * @param alcSpreadH   hours the effect of a drink is spread over once it starts; 8 in the v2.4
+ *                     reference, which a live forecast narrows to {@link #LIVE_ALC_SPREAD_H}
  */
 public record EmpiricalTwinParams(
         double isf,
@@ -64,7 +69,9 @@ public record EmpiricalTwinParams(
         double alcDrop,
         double drift,
         double trendDecayMin,
-        double walkLateDrop
+        double walkLateDrop,
+        double alcDelayH,
+        double alcSpreadH
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -96,6 +103,27 @@ public record EmpiricalTwinParams(
      */
     public static final double LIVE_WALK_LATE_DROP = 10;
 
+    /**
+     * Hours after a drink before its effect starts, used by a live forecast.
+     *
+     * <p>The v2.4 value of 2 h was fitted on one drink on one evening. Turner et al.,
+     * <i>Diabetes Care</i> 2001 (doi:10.2337/diacare.24.11.1888) admitted six men with type 1
+     * diabetes and gave them 0.75 g/kg of wine at 21:00 over 90 min, or mineral water, with
+     * standardised meals and a basal infusion: there was <b>no significant difference in evening or
+     * overnight glucose</b>. The difference appeared the next morning. Fasting glucose at 08:00
+     * (+11 h) was lower, the peak after breakfast was 8.9 against 15 mmol/L, and from 10:00 (+13 h)
+     * five of the six needed treatment for hypoglycaemia, with nadirs of 1.9 to 2.9 mmol/L. So the
+     * effect is placed from +11 h, where the study first measured it.</p>
+     */
+    public static final double LIVE_ALC_DELAY_H = 11;
+
+    /**
+     * Hours a drink's effect is spread over once it starts, used by a live forecast. Turner's study
+     * ran to 12:00 noon, +15 h after the drink, with subjects still being treated for
+     * hypoglycaemia - so 4 h is where the measuring stopped, not where the effect did.
+     */
+    public static final double LIVE_ALC_SPREAD_H = 4;
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -106,20 +134,35 @@ public record EmpiricalTwinParams(
                 90, 0.3,
                 1, 20, 1, 3,
                 40, 0,
-                0, 0);
+                0, 0,
+                2, 8);
     }
 
     /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
     public EmpiricalTwinParams withTrendDecayMin(double decayMin) {
-        return withLiveTerms(Double.isFinite(decayMin) && decayMin > 0 ? decayMin : 0, walkLateDrop);
+        return withLiveTerms(Double.isFinite(decayMin) && decayMin > 0 ? decayMin : 0, walkLateDrop,
+                alcDelayH, alcSpreadH);
     }
 
     /** These parameters with {@code dropPerHour} of glucose use in the late post-exercise window. */
     public EmpiricalTwinParams withWalkLateDrop(double dropPerHour) {
-        return withLiveTerms(trendDecayMin, Double.isFinite(dropPerHour) && dropPerHour > 0 ? dropPerHour : 0);
+        return withLiveTerms(trendDecayMin, Double.isFinite(dropPerHour) && dropPerHour > 0 ? dropPerHour : 0,
+                alcDelayH, alcSpreadH);
     }
 
-    private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop) {
+    /**
+     * These parameters with a drink's effect placed {@code delayHours} after it and spread over
+     * {@code spreadHours}, in place of the v2.4 window of 2 to 10 h. An unusable value for either
+     * keeps the one in force.
+     */
+    public EmpiricalTwinParams withAlcoholWindow(double delayHours, double spreadHours) {
+        return withLiveTerms(trendDecayMin, walkLateDrop,
+                Double.isFinite(delayHours) && delayHours >= 0 ? delayHours : alcDelayH,
+                Double.isFinite(spreadHours) && spreadHours > 0 ? spreadHours : alcSpreadH);
+    }
+
+    private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
+                                              double newAlcDelayH, double newAlcSpreadH) {
         return new EmpiricalTwinParams(
                 isf, crBreakfast, crLunch, crDinner, crNight, csf,
                 dia, peak,
@@ -128,7 +171,8 @@ public record EmpiricalTwinParams(
                 kSlow, fatSlow,
                 walkBoost, walkDrop, walkDropTail, walkTail,
                 alcDrop, drift,
-                newTrendDecayMin, newWalkLateDrop);
+                newTrendDecayMin, newWalkLateDrop,
+                newAlcDelayH, newAlcSpreadH);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -190,7 +234,8 @@ public record EmpiricalTwinParams(
                 d.kSlow(), d.fatSlow(),
                 d.walkBoost(), d.walkDrop(), d.walkDropTail(), d.walkTail(),
                 d.alcDrop(), d.drift(),
-                d.trendDecayMin(), d.walkLateDrop());
+                d.trendDecayMin(), d.walkLateDrop(),
+                d.alcDelayH(), d.alcSpreadH());
     }
 
     private static boolean plausibleCr(Double v) {
