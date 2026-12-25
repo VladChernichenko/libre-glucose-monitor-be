@@ -37,6 +37,8 @@ import java.util.Map;
  * @param drift        background drift [mg/dL per h]
  * @param trendDecayMin fade-out of the carried CGM trend deviation [min]; 0 = off (the v2.4
  *                      reference). A live forecast uses {@link #LIVE_TREND_DECAY_MIN}.
+ * @param walkLateDrop glucose use in the late post-exercise window [mg/dL per hour of that window];
+ *                     0 = off (the v2.4 reference). A live forecast uses {@link #LIVE_WALK_LATE_DROP}.
  */
 public record EmpiricalTwinParams(
         double isf,
@@ -61,7 +63,8 @@ public record EmpiricalTwinParams(
         double walkTail,
         double alcDrop,
         double drift,
-        double trendDecayMin
+        double trendDecayMin,
+        double walkLateDrop
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -77,6 +80,22 @@ public record EmpiricalTwinParams(
      */
     public static final double LIVE_TREND_DECAY_MIN = 60;
 
+    /**
+     * Glucose use in the late post-exercise window used by a live forecast [mg/dL per hour], for a
+     * session of {@link EmpiricalTwinEngine#WALK_LATE_REFERENCE_MIN} minutes.
+     *
+     * <p>Derived, not fitted. Taplin et al., <i>J Pediatr</i> 2010
+     * (doi:10.1016/j.jpeds.2010.06.004) randomised 16 youth after 60 min of exercise: with no
+     * treatment the overnight glucose nadir was 127 mg/dL, and with a 20% basal reduction for 6 h
+     * it was 172 mg/dL - so the late effect that the reduction was offsetting is worth about
+     * 45 mg/dL. Spread over the 4 h window McMahon et al. identified (doi:10.1210/jc.2006-2263)
+     * that is about 11 mg/dL per hour; 10 is the round number below it, and it sits at half the
+     * during-walk {@code walkDrop} of 20, which matches the late phase being the smaller of the
+     * two. Taplin studied children on pumps, so re-fit this on replayed forecasts before trusting
+     * the figure.</p>
+     */
+    public static final double LIVE_WALK_LATE_DROP = 10;
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -87,11 +106,20 @@ public record EmpiricalTwinParams(
                 90, 0.3,
                 1, 20, 1, 3,
                 40, 0,
-                0);
+                0, 0);
     }
 
     /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
     public EmpiricalTwinParams withTrendDecayMin(double decayMin) {
+        return withLiveTerms(Double.isFinite(decayMin) && decayMin > 0 ? decayMin : 0, walkLateDrop);
+    }
+
+    /** These parameters with {@code dropPerHour} of glucose use in the late post-exercise window. */
+    public EmpiricalTwinParams withWalkLateDrop(double dropPerHour) {
+        return withLiveTerms(trendDecayMin, Double.isFinite(dropPerHour) && dropPerHour > 0 ? dropPerHour : 0);
+    }
+
+    private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop) {
         return new EmpiricalTwinParams(
                 isf, crBreakfast, crLunch, crDinner, crNight, csf,
                 dia, peak,
@@ -100,7 +128,7 @@ public record EmpiricalTwinParams(
                 kSlow, fatSlow,
                 walkBoost, walkDrop, walkDropTail, walkTail,
                 alcDrop, drift,
-                Double.isFinite(decayMin) && decayMin > 0 ? decayMin : 0);
+                newTrendDecayMin, newWalkLateDrop);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -162,7 +190,7 @@ public record EmpiricalTwinParams(
                 d.kSlow(), d.fatSlow(),
                 d.walkBoost(), d.walkDrop(), d.walkDropTail(), d.walkTail(),
                 d.alcDrop(), d.drift(),
-                d.trendDecayMin());
+                d.trendDecayMin(), d.walkLateDrop());
     }
 
     private static boolean plausibleCr(Double v) {

@@ -87,6 +87,13 @@ public class GlucoseCalculationsService {
 
     /** {@code absorptionMode} stamped on points forecast by the empirical twin. */
     private static final String EMPIRICAL_ABSORPTION_MODE = "EMPIRICAL_TWIN";
+
+    /**
+     * How far back activity notes are read for the forecast [h]: the late post-exercise window ends
+     * 11 h after a session, plus room for a long session, so a 4 h ride that ended 11 h ago is
+     * still complete. Model inputs only; the headline COB and IOB keep the 8 h window.
+     */
+    private static final int ACTIVITY_LOOKBACK_HOURS = 16;
     private final UserSettingsService userSettingsService;
     private final NoteToCarbsEntryMapper noteToCarbsEntryMapper;
 
@@ -458,11 +465,19 @@ public class GlucoseCalculationsService {
         if (featureToggleConfig.isEmpiricalTrendCarryEnabled()) {
             params = params.withTrendDecayMin(EmpiricalTwinParams.LIVE_TREND_DECAY_MIN);
         }
+        boolean latePhase = featureToggleConfig.isActivityLoggingEnabled()
+                && featureToggleConfig.isExerciseLatePhaseEnabled();
+        if (latePhase) {
+            params = params.withWalkLateDrop(EmpiricalTwinParams.LIVE_WALK_LATE_DROP);
+        }
         List<EmpiricalEvent> events = new ArrayList<>();
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));
         if (featureToggleConfig.isActivityLoggingEnabled()) {
-            recentNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
+            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
+            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
+            List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime) : recentNotes;
+            activityNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
         }
 
         long anchor = EmpiricalEventMapper.epochMs(currentTime);
@@ -578,9 +593,14 @@ public class GlucoseCalculationsService {
             int pathMinutes = resolvePathDurationMinutes(carbsEntries, pathMinutesOverride);
             log.debug("Using Hovorka ODE model for user={} pathMinutes={}", userUUID, pathMinutes);
             // Account for logged activity (inert when the feature is off or no activity is logged).
+            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
+            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
             che.glucosemonitorbe.hovorka.ActivityProvider activity =
                     featureToggleConfig.isActivityLoggingEnabled()
-                            ? che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes)
+                            ? (featureToggleConfig.isExerciseLatePhaseEnabled()
+                                    ? che.glucosemonitorbe.hovorka.NotesActivityProvider
+                                            .fromNotesWithLatePhase(getActivityNotes(userUUID, currentTime))
+                                    : che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes))
                             : che.glucosemonitorbe.hovorka.ActivityProvider.NONE;
             // Learned per-food factors (switch C): set before the predictor sees the entries.
             List<CarbsEntry> modelEntries = modelMealEntries(carbsEntries, recentNotes);
@@ -852,6 +872,19 @@ public class GlucoseCalculationsService {
     private List<Note> getRecentNotes(UUID userId, LocalDateTime currentTime) {
         LocalDateTime startTime = currentTime.minusHours(8);
         return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
+    }
+
+    /**
+     * Activity notes over {@link #ACTIVITY_LOOKBACK_HOURS}, which reaches further back than the 8 h
+     * of {@link #getRecentNotes}: the late post-exercise phase opens 7 h after a session ends and
+     * closes at 11 h, so a session that ended 9 h ago still shapes the next four hours. Model
+     * inputs only - the headline COB and IOB keep reading the 8 h notes.
+     */
+    private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime) {
+        LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
+        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime).stream()
+                .filter(Note::isActivity)
+                .toList();
     }
     
     /**

@@ -41,4 +41,33 @@ class ActivityModulationTest {
         assertThat(m.uptakeRate(0.0)).isEqualTo(0.0);
         assertThat(m.uptakeRate(1.0)).isEqualTo(ActivityModulation.GAIN_INDEP);
     }
+
+    @Test
+    @DisplayName("the late phase adds its share of the gain, and a zero late intensity adds nothing")
+    void latePhaseAddsItsShareOfTheGain() {
+        ActivityModulation m = new ActivityModulation();
+
+        assertThat(m.insulinSensitivityFactor(0.7, 0.0))
+                .as("no late phase leaves the factor exactly as the one-argument form")
+                .isEqualTo(m.insulinSensitivityFactor(0.7));
+        assertThat(m.insulinSensitivityFactor(0.0, 1.0))
+                .as("the delayed window alone, at full intensity")
+                .isEqualTo(1.0 + ActivityModulation.GAIN_INSULIN * ActivityModulation.LATE_GAIN_SHARE);
+        assertThat(m.insulinSensitivityFactor(0.0, 0.5))
+                .as("half intensity, half the share")
+                .isEqualTo(1.0 + ActivityModulation.GAIN_INSULIN * ActivityModulation.LATE_GAIN_SHARE * 0.5);
+    }
+
+    @Test
+    @DisplayName("the delayed window opens 7 h after a session and closes at 11 h")
+    void theDelayedWindowSitsWhereTheStudyFoundIt() {
+        assertThat(ActivityModulation.LATE_START_MIN).isEqualTo(7 * 60.0);
+        assertThat(ActivityModulation.LATE_END_MIN).isEqualTo(11 * 60.0);
+        // A 120-min half-life leaves almost nothing of the acute tail by then, which is the point.
+        ActivityModulation m = new ActivityModulation();
+        m.stepSensitivity(1.0);
+        double tail = 1.0;
+        for (int i = 0; i < 7 * 60; i++) tail = m.stepSensitivity(0.0);
+        assertThat(tail).as("the acute tail cannot reach the delayed window").isLessThan(0.1);
+    }
 }

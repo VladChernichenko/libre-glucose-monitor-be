@@ -62,6 +62,45 @@ class NotesActivityProviderTest {
                 .intensityAt(T0)).isEqualTo(1.0);   // 0.75 * 2 clamped to 1
     }
 
+    @Test
+    @DisplayName("fromNotes reports no late phase, so calibration replays are unchanged")
+    void fromNotes_reportsNoLatePhase() {
+        ActivityProvider p = NotesActivityProvider.fromNotes(List.of(activity("MODERATE", 45)));
+
+        assertThat(p.lateIntensityAt(T0.plusHours(8))).isZero();
+        assertThat(ActivityProvider.NONE.lateIntensityAt(T0.plusHours(8))).isZero();
+    }
+
+    @Test
+    @DisplayName("the late phase covers 7 to 11 h after the session ends, and nothing either side")
+    void latePhaseWindowBounds() {
+        // A 45-minute session, so the session-length scale is exactly 1.
+        ActivityProvider p = NotesActivityProvider.fromNotesWithLatePhase(
+                List.of(activity("MODERATE", 45)));
+        LocalDateTime end = T0.plusMinutes(45);
+
+        assertThat(p.lateIntensityAt(end.plusHours(6))).as("still in the quiet window").isZero();
+        assertThat(p.lateIntensityAt(end.plusHours(7))).as("the window opens").isEqualTo(0.5);
+        assertThat(p.lateIntensityAt(end.plusHours(11))).as("the last minute of it").isEqualTo(0.5);
+        assertThat(p.lateIntensityAt(end.plusHours(11).plusMinutes(1))).as("closed").isZero();
+        assertThat(p.intensityAt(end.plusHours(8))).as("the session itself is long over").isZero();
+    }
+
+    @Test
+    @DisplayName("session length scales the late phase, and a long session is capped")
+    void latePhaseScalesWithSessionLength() {
+        LocalDateTime start = T0;
+
+        assertThat(NotesActivityProvider.fromNotesWithLatePhase(List.of(activityAt(start, "MODERATE", 20)))
+                .lateIntensityAt(start.plusMinutes(20).plusHours(8)))
+                .as("a 20-minute stroll carries 20/45 of it")
+                .isEqualTo(0.5 * 20 / ActivityModulation.LATE_REFERENCE_MIN);
+        assertThat(NotesActivityProvider.fromNotesWithLatePhase(List.of(activityAt(start, "MODERATE", 180)))
+                .lateIntensityAt(start.plusMinutes(180).plusHours(8)))
+                .as("a 3-hour ride stops at twice the studied session, then clamps to 1")
+                .isEqualTo(Math.min(1.0, 0.5 * ActivityModulation.LATE_MAX_SCALE));
+    }
+
     // -- helpers ----------------------------------------------------------------
 
     private static Note activity(String intensity, int durationMin) {
