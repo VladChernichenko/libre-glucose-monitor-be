@@ -174,6 +174,13 @@
   "source": "c-est / 1 drink, 1 evening",
   "notes": "2 h here keeps twin-reference.js the oracle: the reference spreads the drop from +2 h to +10 h, fitted on the Oct 10 lager. A live forecast uses EmpiricalTwinParams.LIVE_ALC_DELAY_H (11). Turner 2001 (doi:10.2337/diacare.24.11.1888), six men, 0.75 g/kg wine at 21:00, found NO significant difference in evening or overnight glucose; the difference appeared the next morning — fasting lower at 08:00 (+11 h), post-breakfast peak 8.9 vs 15 mmol/L, and from 10:00 (+13 h) five of six needed treatment for hypoglycaemia."
  },
+ "driftDawn": {
+  "value": 0,
+  "unit": "mg/dL per h",
+  "label": "Dawn window: extra drift",
+  "source": "c-def / to be fitted per user",
+  "notes": "Extra background drift between 00:00 and 10:00 on the user's own clock, on top of drift. Basal insulin need follows a clear diurnal pattern over 4193 days of closed-loop data, high 00:00\u201310:00 and low 10:00\u201300:00 (Karaku\u015f 2024, doi:10.1177/19322968221106194), and the model otherwise assumes basal holds glucose flat, so an overnight forecast reads flat through the hours when need is highest. There is deliberately NO population value: diurnal insulin action in type 1 diabetes is individual-specific and cannot be extrapolated from a population pattern (Hinshaw 2013, doi:10.2337/db12-1759). The window is the model's; the size is the user's, fitted from their own fasting nights. Fix the Nov 12 finding on basal below 0.3 U/kg at the same time."
+ },
  "fatCarbEquiv": {
   "value": 0,
   "unit": "g carb-equivalent per g fat",

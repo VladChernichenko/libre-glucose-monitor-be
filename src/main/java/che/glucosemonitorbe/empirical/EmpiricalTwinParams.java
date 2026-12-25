@@ -49,6 +49,9 @@ import java.util.Map;
  * @param fatCarbEquiv glucose a fatty meal carries beyond its carbs [g carb-equivalent per g fat],
  *                     absorbed on the slow curve; 0 = off (the v2.4 reference). A live forecast uses
  *                     {@link #LIVE_FAT_CARB_EQUIV}
+ * @param driftDawn    extra background drift during the dawn window [mg/dL per h], on top of
+ *                     {@code drift}; 0 = off, and it stays off until it is fitted for the user,
+ *                     because diurnal insulin sensitivity does not extrapolate from a population
  */
 public record EmpiricalTwinParams(
         double isf,
@@ -77,7 +80,8 @@ public record EmpiricalTwinParams(
         double walkLateDrop,
         double alcDelayH,
         double alcSpreadH,
-        double fatCarbEquiv
+        double fatCarbEquiv,
+        double driftDawn
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -185,7 +189,7 @@ public record EmpiricalTwinParams(
                 40, 0,
                 0, 0,
                 2, 8,
-                0);
+                0, 0);
     }
 
     /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
@@ -222,6 +226,33 @@ public record EmpiricalTwinParams(
     }
 
     /**
+     * These parameters with {@code mgdlPerHour} of extra background drift during the dawn window,
+     * on top of {@code drift}. An unusable value keeps the one in force; a negative one is allowed,
+     * since the reverse-dawn hours are a fall rather than a rise.
+     *
+     * <p>There is deliberately no population default to pass here. Basal insulin need follows a
+     * clear diurnal pattern across 4193 days of closed-loop data, high between 00:00 and 10:00 and
+     * low between 10:00 and 00:00 (Karakus et al., <i>J Diabetes Sci Technol</i> 2024,
+     * doi:10.1177/19322968221106194), but diurnal insulin action in type 1 diabetes is
+     * individual-specific and cannot be extrapolated from a population pattern (Hinshaw et al.,
+     * <i>Diabetes</i> 2013, doi:10.2337/db12-1759). So the window is the model's and the size of the
+     * rise is the user's, fitted from their own fasting nights.</p>
+     */
+    public EmpiricalTwinParams withDriftDawn(double mgdlPerHour) {
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                trendDecayMin, walkLateDrop,
+                alcDelayH, alcSpreadH,
+                fatCarbEquiv, Double.isFinite(mgdlPerHour) ? mgdlPerHour : driftDawn);
+    }
+
+    /**
      * These parameters with a fatty meal carrying {@code gramsPerGramOfFat} of carb equivalent
      * beyond its carbs, on the slow curve. An unusable or negative value keeps the one in force.
      */
@@ -238,7 +269,7 @@ public record EmpiricalTwinParams(
                 alcDrop, drift,
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
-                value);
+                value, driftDawn);
     }
 
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
@@ -259,7 +290,7 @@ public record EmpiricalTwinParams(
                 alcDrop, drift,
                 newTrendDecayMin, newWalkLateDrop,
                 newAlcDelayH, newAlcSpreadH,
-                fatCarbEquiv);
+                fatCarbEquiv, driftDawn);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -323,7 +354,7 @@ public record EmpiricalTwinParams(
                 d.alcDrop(), d.drift(),
                 d.trendDecayMin(), d.walkLateDrop(),
                 d.alcDelayH(), d.alcSpreadH(),
-                d.fatCarbEquiv());
+                d.fatCarbEquiv(), d.driftDawn());
     }
 
     /**
