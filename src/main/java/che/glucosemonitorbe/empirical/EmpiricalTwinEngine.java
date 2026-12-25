@@ -44,6 +44,22 @@ public final class EmpiricalTwinEngine {
     private static final double GI_REF_MEAL = 55;
     /** Reference glycemic index: drinks. */
     private static final double GI_REF_FAST = 65;
+    /**
+     * Carb quantities [g] bounding the two ramps of the size non-linearity. A randomised crossover
+     * trial fed 31 people standardised breakfasts of 20, 50, 100 and 150 g, each dosed at the
+     * eater's own insulin-to-carb ratio, and concluded that the 20 g and 150 g meals needed
+     * stronger ratios than the ones in between; hypoglycaemia was in fact commonest at 50 g (42% of
+     * participants) and 100 g (50%) and rarest at 20 g (20%) and 150 g (26%) (Cordon et al.,
+     * <i>Diabet Med</i> 2022, doi:10.1111/dme.14675). The ramps run between the measured points, so
+     * the correction is full at 20 g and at 150 g and nothing is extrapolated past either.
+     */
+    public static final double CARB_SMALL_G = 20;
+    /** @see #CARB_SMALL_G */
+    public static final double CARB_SMALL_REF_G = 50;
+    /** @see #CARB_SMALL_G */
+    public static final double CARB_LARGE_REF_G = 100;
+    /** @see #CARB_SMALL_G */
+    public static final double CARB_LARGE_G = 150;
     /** Hit band: within this many mg/dL ... */
     private static final double HIT_ABS_MGDL = 20;
     /** ... or this fraction of the actual value, whichever is larger. */
@@ -214,9 +230,13 @@ public final class EmpiricalTwinEngine {
                     case MEAL -> {
                         double slow = Boolean.TRUE.equals(e.fat()) ? p.fatSlow() : 0;
                         double gr = giRatio(GI_REF_MEAL, e.gi());
-                        double k = (Boolean.TRUE.equals(e.fruit()) ? p.kFruit() : p.kMeal()) * Math.pow(gr, p.giPow());
+                        // A very large carb load empties the stomach more slowly, so its peak sits later
+                        double k = (Boolean.TRUE.equals(e.fruit()) ? p.kFruit() : p.kMeal())
+                                * Math.pow(gr, p.giPow())
+                                * (1 + p.carbSizeSlow() * largeCarbExcess(e.amount()));
                         double cr = p.crAt(e.localHour());
                         g += (p.isf() / cr) * e.amount() * Math.pow(1 / gr, p.giMag())
+                                * carbSizeFactor(e.amount(), p)
                                 * ((1 - slow) * (carbAbs(xB, k) - carbAbs(xA, k))
                                 + slow * (carbAbs(xB, p.kSlow()) - carbAbs(xA, p.kSlow())));
                         // Glucose the fat itself carries, beyond the meal's carbs: all of it on the
@@ -316,6 +336,41 @@ public final class EmpiricalTwinEngine {
     public static double fatCarbEquivalent(EmpiricalEvent e, EmpiricalTwinParams p) {
         if (e.fatGrams() == null || !Double.isFinite(e.fatGrams()) || e.fatGrams() <= 0) return 0;
         return e.fatGrams() * p.fatCarbEquiv();
+    }
+
+    /**
+     * How far a meal of {@code grams} is into the large end of the range: 0 at
+     * {@link #CARB_LARGE_REF_G} and below, rising linearly to 1 at {@link #CARB_LARGE_G} and
+     * holding there.
+     */
+    public static double largeCarbExcess(double grams) {
+        if (!Double.isFinite(grams)) return 0;
+        return clamp01((grams - CARB_LARGE_REF_G) / (CARB_LARGE_G - CARB_LARGE_REF_G));
+    }
+
+    /**
+     * How far a meal of {@code grams} is into the small end of the range: 0 at
+     * {@link #CARB_SMALL_REF_G} and above, rising linearly to 1 at {@link #CARB_SMALL_G} and
+     * holding there.
+     */
+    public static double smallCarbExcess(double grams) {
+        if (!Double.isFinite(grams)) return 0;
+        return clamp01((CARB_SMALL_REF_G - grams) / (CARB_SMALL_REF_G - CARB_SMALL_G));
+    }
+
+    /**
+     * What a meal of {@code grams} raises glucose by, per gram, relative to the middle of the
+     * range: 1 between {@link #CARB_SMALL_REF_G} and {@link #CARB_LARGE_REF_G}, up to
+     * {@code 1 + carbSizeMag} at either end. Exactly 1 whenever {@code carbSizeMag} is 0, which
+     * keeps the carb term linear in quantity as the v2.4 reference has it.
+     */
+    public static double carbSizeFactor(double grams, EmpiricalTwinParams p) {
+        if (p.carbSizeMag() <= 0) return 1;
+        return 1 + p.carbSizeMag() * Math.max(smallCarbExcess(grams), largeCarbExcess(grams));
+    }
+
+    private static double clamp01(double v) {
+        return Math.min(1, Math.max(0, v));
     }
 
     /** Gamma(2) carb absorption: fraction absorbed by {@code x} min, absorption rate peaking at {@code k}. */

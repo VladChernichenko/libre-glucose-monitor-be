@@ -194,5 +194,19 @@
   "label": "Alcohol: hours the effect is spread over",
   "source": "c-est / 1 drink, 1 evening",
   "notes": "8 h here with alcDelayH 2 reproduces the reference's +2 to +10 h window exactly. A live forecast uses EmpiricalTwinParams.LIVE_ALC_SPREAD_H (4), giving +11 to +15 h: Turner's study ran to noon, +15 h after the drink, with subjects still being treated, so 4 h is where the measuring stopped and not where the effect did."
+ },
+ "carbSizeMag": {
+  "value": 0,
+  "unit": "fraction added per gram",
+  "label": "Meal size: extra rise at the ends",
+  "source": "c-def / off in the reference",
+  "notes": "Off here and in a live forecast: v2.4's carb term is linear in quantity, so 20 g and 150 g are each assumed to raise glucose by the same amount per gram as 50 g. A randomised crossover trial of 31 people aged 12\u201327, each eating standardised breakfasts of 20, 50, 100 and 150 g dosed at their own ratio, concluded that the 20 g and 150 g meals need STRONGER ratios than the ones between; hypoglycaemia was commonest at 50 g (42%) and 100 g (50%) and rarest at 20 g (20%) and 150 g (26%) (Cordon 2022, doi:10.1111/dme.14675). The paper gives the direction, not the size, so there is deliberately NO value to use. Fit it from anchors grouped into 20 g and under, 50\u2013100 g, and 150 g and over, reading off how much the forecast under-reads at the ends relative to the middle. Turning it on raises suggested doses for the smallest snacks, where that trial found the least hypoglycaemia, so fit before enabling."
+ },
+ "carbSizeSlow": {
+  "value": 0,
+  "unit": "fraction added to the peak",
+  "label": "Meal size: slower arrival for a very large meal",
+  "source": "c-def / off in the reference",
+  "notes": "Off here AND in a live forecast. In the same trial the 150 g breakfast's lowest excursion was 0\u20132 h and its highest 3.5\u20135 h, unlike every smaller meal (Cordon 2022, doi:10.1111/dme.14675), and a 35-minute peak cannot make that shape. But stretching the peak ALONE is unsafe: with 150 g dosed at crBreakfast 7, a stretch of 0.5 takes the forecast to 2.66 mmol/L and 1.0 takes it below zero, because the delay leaves 21 U unopposed, while that arm of the trial had the second-LOWEST rate of hypoglycaemia. Adding carbSizeMag does not rescue it either: at slow 0.5 with mag 0.2 the forecast is still climbing at 7 h. The paper's own remedy for 150 g and over is a dual-wave bolus, which is a dosing change. Fit the two coefficients together against real meals this size; these anchors hold none. Only the main curve is stretched: a fatty meal's slow share is kSlow's, and liquid sugar (kFast) is untouched."
  }
 }
