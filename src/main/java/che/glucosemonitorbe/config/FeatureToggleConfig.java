@@ -67,6 +67,13 @@ public class FeatureToggleConfig {
     // nothing currently maps a note onto its ALCOHOL event.
     private boolean alcoholMorningWindowEnabled = true;
 
+    // The empirical twin's walk term stops forcing the insulin boost to 1. Walking makes insulin act
+    // more strongly, which is why a walk after a meal lowers glucose far more than the same walk
+    // fasted; the twin fitted it to 1.0 on a single walk confounded by a fatty meal. Needs
+    // activity-logging-enabled too. walkDrop is left as fitted: see LIVE_WALK_BOOST.
+    // Off by default: on the 34 of 86 anchors it moves, this raises MAE at +120 from 27.7 to 35.6 mg/dL, with a largest shift of 35.0. params.json already recorded that 1.0 fitted better than a boost once fatty-meal timing was right, and the cohort figure does not transfer.
+    private boolean walkInsulinBoostEnabled = false;
+
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
     private boolean historyDoseEnabled = true;

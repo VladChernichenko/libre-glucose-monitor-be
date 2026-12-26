@@ -124,6 +124,25 @@ public record EmpiricalTwinParams(
      */
     public static final double LIVE_ALC_SPREAD_H = 4;
 
+    /**
+     * Insulin-effect multiplier while walking, used by a live forecast.
+     *
+     * <p>The v2.4 value of 1 switches the boost off. {@code params.json} records why: fitted at 1.0
+     * because, once fatty-meal timing was modelled, the one logged walk showed no extra insulin
+     * effect the data could separate - and that studies usually show 1.2 to 1.5x during moderate
+     * walking, to be set once a walk without a fatty meal is logged.</p>
+     *
+     * <p>1.2 is the bottom of that range. It matters because it is the term that scales with insulin
+     * on board, which is what makes a walk after a meal lower glucose far more than the same walk
+     * fasted: Helleputte et al., <i>J Clin Endocrinol Metab</i> 2024 (doi:10.1210/clinem/dgae079)
+     * measured a fall of 45 +/- 24 mg/dL over 30 min of walking an hour after a standardised meal,
+     * against 20 mg/dL per hour of insulin-independent use in this model. {@code walkDrop} is
+     * deliberately left alone: the same file records that 40 mg/dL per hour and above made this
+     * user's own forecasts worse over 43 anchors, so the rest of that gap wants a refit with the
+     * boost on rather than another guess.</p>
+     */
+    public static final double LIVE_WALK_BOOST = 1.2;
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -161,15 +180,31 @@ public record EmpiricalTwinParams(
                 Double.isFinite(spreadHours) && spreadHours > 0 ? spreadHours : alcSpreadH);
     }
 
+    /**
+     * These parameters with insulin acting {@code boost} times as strongly while walking, fading
+     * over {@code walkTail} afterwards. A value below 1 would have walking weaken insulin, which no
+     * evidence supports, so anything unusable keeps the multiplier in force.
+     */
+    public EmpiricalTwinParams withWalkBoost(double boost) {
+        return withLiveTerms(trendDecayMin, walkLateDrop, alcDelayH, alcSpreadH,
+                Double.isFinite(boost) && boost >= 1 ? boost : walkBoost);
+    }
+
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
                                               double newAlcDelayH, double newAlcSpreadH) {
+        return withLiveTerms(newTrendDecayMin, newWalkLateDrop, newAlcDelayH, newAlcSpreadH, walkBoost);
+    }
+
+    private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
+                                              double newAlcDelayH, double newAlcSpreadH,
+                                              double newWalkBoost) {
         return new EmpiricalTwinParams(
                 isf, crBreakfast, crLunch, crDinner, crNight, csf,
                 dia, peak,
                 kMeal, kFast, kFruit,
                 giPow, giMag, oneU,
                 kSlow, fatSlow,
-                walkBoost, walkDrop, walkDropTail, walkTail,
+                newWalkBoost, walkDrop, walkDropTail, walkTail,
                 alcDrop, drift,
                 newTrendDecayMin, newWalkLateDrop,
                 newAlcDelayH, newAlcSpreadH);

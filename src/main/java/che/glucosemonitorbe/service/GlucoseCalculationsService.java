@@ -470,6 +470,10 @@ public class GlucoseCalculationsService {
         if (latePhase) {
             params = params.withWalkLateDrop(EmpiricalTwinParams.LIVE_WALK_LATE_DROP);
         }
+        if (featureToggleConfig.isActivityLoggingEnabled()
+                && featureToggleConfig.isWalkInsulinBoostEnabled()) {
+            params = params.withWalkBoost(EmpiricalTwinParams.LIVE_WALK_BOOST);
+        }
         if (featureToggleConfig.isAlcoholMorningWindowEnabled()) {
             params = params.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H,
                     EmpiricalTwinParams.LIVE_ALC_SPREAD_H);
