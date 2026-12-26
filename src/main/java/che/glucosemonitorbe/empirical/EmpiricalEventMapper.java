@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.empirical;
 
+import che.glucosemonitorbe.assistant.common.ContextTag;
 import che.glucosemonitorbe.domain.CarbsEntry;
 import che.glucosemonitorbe.domain.InsulinDose;
 import che.glucosemonitorbe.domain.RescueCarbProfile;
@@ -55,6 +56,35 @@ public final class EmpiricalEventMapper {
         return Optional.of(new EmpiricalEvent(EmpiricalEvent.Type.WALK, start,
                 start + note.getDurationMin() * 60_000L, 0.0, localHour(note.getTimestamp()),
                 null, null, null));
+    }
+
+    /**
+     * A note tagged {@link ContextTag#ALCOHOL} as one drink; empty for any other note.
+     *
+     * <p>The tag records that there was a drink, not how many, and the model's alcohol term is per
+     * drink. One per tagged note is what the app's owner chose: it under-states an evening of
+     * several, and the forecast is correspondingly gentler than the evening was. The tag is stored
+     * as a JSON array of names, matched here on the name alone so a malformed array cannot throw
+     * inside a forecast.</p>
+     */
+    public static Optional<EmpiricalEvent> alcohol(Note note) {
+        if (note == null || note.getTimestamp() == null || !hasAlcoholTag(note.getContextTags())) {
+            return Optional.empty();
+        }
+        return Optional.of(new EmpiricalEvent(EmpiricalEvent.Type.ALCOHOL, epochMs(note.getTimestamp()),
+                null, DRINKS_PER_TAGGED_NOTE, localHour(note.getTimestamp()), null, null, null));
+    }
+
+    /** Drinks a single tagged note stands for. */
+    public static final double DRINKS_PER_TAGGED_NOTE = 1;
+
+    /**
+     * Whether a stored {@code contextTags} array names {@link ContextTag#ALCOHOL}. Matched as a
+     * quoted name, so {@code ["ALCOHOL"]} counts and a longer name that merely contains it would
+     * not.
+     */
+    private static boolean hasAlcoholTag(String contextTags) {
+        return contextTags != null && contextTags.contains("\"" + ContextTag.ALCOHOL.name() + "\"");
     }
 
     /** Local wall time on a UTC clock. */
