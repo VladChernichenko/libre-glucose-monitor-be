@@ -2,6 +2,8 @@ package che.glucosemonitorbe.empirical;
 
 import che.glucosemonitorbe.domain.MealWindow;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -251,7 +253,7 @@ public record EmpiricalTwinParams(
                                               double diaHours, double peakMinutes) {
         EmpiricalTwinParams d = defaults();
         Map<MealWindow, Double> byWindow = windowGramsPerUnit == null ? Map.of() : windowGramsPerUnit;
-        boolean hasIsf = isfMmolPerUnit != null && Double.isFinite(isfMmolPerUnit) && isfMmolPerUnit > 0;
+        boolean hasIsf = plausibleIsf(isfMmolPerUnit);
         boolean hasCr  = plausibleCr(gramsPerUnitNow);
         double isf  = hasIsf ? isfMmolPerUnit * EmpiricalTwinEngine.MGDL_PER_MMOL : d.isf();
         double crBreakfast = windowCr(byWindow.get(MealWindow.BREAKFAST), gramsPerUnitNow, d.crBreakfast());
@@ -273,8 +275,48 @@ public record EmpiricalTwinParams(
                 d.alcDelayH(), d.alcSpreadH());
     }
 
+    /**
+     * Which of the user's dosing settings {@link #forUser} had to substitute a default for, named
+     * for a person to read, in a stable order. Empty when the forecast is drawn entirely from the
+     * user's own numbers.
+     *
+     * <p>Those defaults are one person's: an ISF of 27 mg/dL per U and carb ratios of 7 and 10 g per
+     * U. A forecast drawn with them for anyone else is wrong by the ratio of the two
+     * sensitivities, and nothing in the response said that a substitution had happened. A carb
+     * ratio outside {@link #MIN_PLAUSIBLE_CR} to {@link #MAX_PLAUSIBLE_CR} g per U is treated as
+     * missing, which is what makes a saved 2.0 - a plausible enough number for someone very
+     * insulin-sensitive - fall back silently.</p>
+     *
+     * @see #forUser(Double, Double, Map, double, double)
+     */
+    public static List<String> uncalibratedDosingInputs(Double isfMmolPerUnit, Double gramsPerUnitNow,
+                                                        Map<MealWindow, Double> windowGramsPerUnit) {
+        Map<MealWindow, Double> byWindow = windowGramsPerUnit == null ? Map.of() : windowGramsPerUnit;
+        List<String> missing = new ArrayList<>();
+        if (!plausibleIsf(isfMmolPerUnit)) {
+            missing.add("insulin sensitivity");
+        }
+        boolean anyWindowFellBack = false;
+        for (MealWindow w : MealWindow.values()) {
+            anyWindowFellBack |= !plausibleCr(byWindow.get(w)) && !plausibleCr(gramsPerUnitNow);
+        }
+        if (anyWindowFellBack) {
+            missing.add("carb ratio");
+        }
+        return List.copyOf(missing);
+    }
+
+    /** Smallest carb ratio treated as a real setting rather than a missing one [g per U]. */
+    public static final double MIN_PLAUSIBLE_CR = 3.0;
+    /** Largest carb ratio treated as a real setting rather than a missing one [g per U]. */
+    public static final double MAX_PLAUSIBLE_CR = 30.0;
+
+    private static boolean plausibleIsf(Double v) {
+        return v != null && Double.isFinite(v) && v > 0;
+    }
+
     private static boolean plausibleCr(Double v) {
-        return v != null && Double.isFinite(v) && v >= 3.0 && v <= 30.0;
+        return v != null && Double.isFinite(v) && v >= MIN_PLAUSIBLE_CR && v <= MAX_PLAUSIBLE_CR;
     }
 
     private static double windowCr(Double windowValue, Double now, double fallback) {

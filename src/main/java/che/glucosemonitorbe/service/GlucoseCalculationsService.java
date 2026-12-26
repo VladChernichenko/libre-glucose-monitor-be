@@ -388,6 +388,9 @@ public class GlucoseCalculationsService {
                 .empiricalPredictionPath(engine == PredictionEngine.BOTH ? empiricalPath : null)
                 .lateProteinRise(ProteinGluconeogenesis.lateRise(
                         modelMealEntries(carbsEntries, recentNotes), currentTime, PREDICTION_PATH_MINUTES).orElse(null))
+                // Say so when the forecast had to stand in someone else's dosing settings for the
+                // user's own, rather than presenting it as if it were calibrated to them.
+                .uncalibratedDosingInputs(uncalibratedDosingInputs(userSettings, currentTime))
                 .build();
     }
 
@@ -880,6 +883,27 @@ public class GlucoseCalculationsService {
     private List<Note> getRecentNotes(UUID userId, LocalDateTime currentTime) {
         LocalDateTime startTime = currentTime.minusHours(8);
         return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
+    }
+
+    /**
+     * The user's own dosing settings the forecast had to substitute a default for, named for a
+     * person to read; empty when it is drawn entirely from their own numbers.
+     *
+     * <p>The empirical twin's defaults are one person's values - an ISF of 27 mg/dL per U and carb
+     * ratios of 7 and 10 g per U - and a carb ratio outside
+     * {@link EmpiricalTwinParams#MIN_PLAUSIBLE_CR} to {@link EmpiricalTwinParams#MAX_PLAUSIBLE_CR}
+     * is read as missing, so a saved 2.0 g per U falls back as silently as a blank one. The
+     * forecast is still returned, because a dashboard with no forecast helps nobody; what changes
+     * is that the response now says which part of it is not the user's own.</p>
+     *
+     * <p>Reported whichever engine drew the path: the Hovorka path reads the same settings through
+     * {@link #resolveIsf} and {@code DEFAULT_ISF}, so the same substitution happens there.</p>
+     */
+    private List<String> uncalibratedDosingInputs(UserSettingsDTO userSettings, LocalDateTime currentTime) {
+        return EmpiricalTwinParams.uncalibratedDosingInputs(
+                userSettings.getEffectiveIsf(currentTime),
+                userSettings.getEffectiveGramsPerUnit(currentTime),
+                userSettings.getEffectiveGramsPerUnitByWindow(currentTime));
     }
 
     /**
