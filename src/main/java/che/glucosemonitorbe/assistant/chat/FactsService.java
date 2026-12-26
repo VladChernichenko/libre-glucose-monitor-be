@@ -52,12 +52,15 @@ public class FactsService {
     private final RagRetrieverService rag;
     private final HitRateService hitRates;
 
-    /** The twin forecast's hit rate (the "Twin N%" pill); null before any forecast was checked. */
+    /**
+     * The twin forecast's hit rate (the "Twin N%" pill). Its percent is null while too few checks are
+     * scored, so the chat says the twin is still learning instead of calling the forecast reliable.
+     */
     public FactsPayload.ForecastAccuracy forecastAccuracy(UUID userId) {
         HitRateService.HitRate r = hitRates.hitRate(userId, java.time.Instant.now());
-        if (r == null || r.percent() == null) return null;
-        return new FactsPayload.ForecastAccuracy((int) Math.round(r.percent()), r.hits(), r.checks(),
-                (int) HitRateService.WINDOW.toDays());
+        if (r == null) return null;
+        return new FactsPayload.ForecastAccuracy(r.percent() == null ? null : (int) Math.round(r.percent()),
+                r.hits(), r.checks(), (int) HitRateService.WINDOW.toDays(), r.minChecks());
     }
 
     public FactsPayload.State state(UUID userId, LocalDateTime userNow, ZoneId zone) {
