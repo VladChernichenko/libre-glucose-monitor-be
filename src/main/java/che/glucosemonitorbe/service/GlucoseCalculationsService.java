@@ -470,6 +470,10 @@ public class GlucoseCalculationsService {
         if (latePhase) {
             params = params.withWalkLateDrop(EmpiricalTwinParams.LIVE_WALK_LATE_DROP);
         }
+        if (featureToggleConfig.isAlcoholMorningWindowEnabled()) {
+            params = params.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H,
+                    EmpiricalTwinParams.LIVE_ALC_SPREAD_H);
+        }
         List<EmpiricalEvent> events = new ArrayList<>();
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));

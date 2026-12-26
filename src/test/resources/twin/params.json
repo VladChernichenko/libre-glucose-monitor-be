@@ -166,5 +166,19 @@
   "label": "Walking: delayed second phase",
   "source": "c-def / off in the reference",
   "notes": "Glucose use in the late post-exercise window, 7–11 h after the session ends (McMahon 2007, doi:10.1210/jc.2006-2263: glucose requirement rises during and just after exercise and again from 7–11 h, with the 2–6 h gap back at rest levels). 0 here keeps twin-reference.js the oracle. A live forecast uses EmpiricalTwinParams.LIVE_WALK_LATE_DROP (10), derived from Taplin 2010 (doi:10.1016/j.jpeds.2010.06.004): overnight nadir 127 mg/dL untreated vs 172 with a 20% basal cut for 6 h, so about 45 mg/dL over a 4 h window. Quoted for a 45-min session and scaled by session length. Taplin studied children on pumps; re-fit on replayed forecasts."
+ },
+ "alcDelayH": {
+  "value": 2,
+  "unit": "h after the drink",
+  "label": "Alcohol: delay before the effect starts",
+  "source": "c-est / 1 drink, 1 evening",
+  "notes": "2 h here keeps twin-reference.js the oracle: the reference spreads the drop from +2 h to +10 h, fitted on the Oct 10 lager. A live forecast uses EmpiricalTwinParams.LIVE_ALC_DELAY_H (11). Turner 2001 (doi:10.2337/diacare.24.11.1888), six men, 0.75 g/kg wine at 21:00, found NO significant difference in evening or overnight glucose; the difference appeared the next morning — fasting lower at 08:00 (+11 h), post-breakfast peak 8.9 vs 15 mmol/L, and from 10:00 (+13 h) five of six needed treatment for hypoglycaemia."
+ },
+ "alcSpreadH": {
+  "value": 8,
+  "unit": "h",
+  "label": "Alcohol: hours the effect is spread over",
+  "source": "c-est / 1 drink, 1 evening",
+  "notes": "8 h here with alcDelayH 2 reproduces the reference's +2 to +10 h window exactly. A live forecast uses EmpiricalTwinParams.LIVE_ALC_SPREAD_H (4), giving +11 to +15 h: Turner's study ran to noon, +15 h after the drink, with subjects still being treated, so 4 h is where the measuring stopped and not where the effect did."
  }
 }

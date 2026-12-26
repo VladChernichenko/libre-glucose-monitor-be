@@ -220,7 +220,8 @@ public final class EmpiricalTwinEngine {
                         double k = p.kFast() * Math.pow(gr, p.giPow());
                         g += p.csf() * e.amount() * Math.pow(1 / gr, p.giMag()) * (carbAbs(xB, k) - carbAbs(xA, k));
                     }
-                    case ALCOHOL -> g -= p.alcDrop() * e.amount() * (alcCurve(xB) - alcCurve(xA));
+                    case ALCOHOL -> g -= p.alcDrop() * e.amount()
+                            * (alcCurve(xB, p) - alcCurve(xA, p));
                     default -> { }
                 }
             }
@@ -281,9 +282,14 @@ public final class EmpiricalTwinEngine {
         return x <= 0 ? 0 : 1 - (1 + x / k) * Math.exp(-x / k);
     }
 
-    /** Alcohol's liver block, spread linearly from +2 h to +10 h. */
-    private static double alcCurve(double x) {
-        return Math.min(1, Math.max(0, (x - 120) / 480));
+    /**
+     * Alcohol's effect, spread linearly from {@code alcDelayH} to
+     * {@code alcDelayH + alcSpreadH} after the drink: 2 to 10 h in the v2.4 reference, and 11 to
+     * 15 h in a live forecast, where the only controlled study found it.
+     */
+    private static double alcCurve(double x, EmpiricalTwinParams p) {
+        double start = p.alcDelayH() * 60, spread = Math.max(1e-9, p.alcSpreadH() * 60);
+        return Math.min(1, Math.max(0, (x - start) / spread));
     }
 
     private static double giRatio(double reference, Double gi) {

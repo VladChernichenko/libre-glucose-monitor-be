@@ -61,6 +61,12 @@ public class FeatureToggleConfig {
     // Off by default: on the 22 of 86 anchors it moves, this raises MAE at +120 from 19.6 to 25.7 mg/dL, with a largest shift of 33.3. Five walks is thin evidence either way, so it wants more logged sessions rather than a different coefficient.
     private boolean exerciseLatePhaseEnabled = false;
 
+    // Alcohol's effect in the empirical twin moves from the v2.4 window of 2-10 h after the drink to
+    // 11-15 h, where the only controlled study found it: no overnight difference, then hypoglycaemia
+    // after the next morning's breakfast. Inert until alcohol is logged in a form the twin reads -
+    // nothing currently maps a note onto its ALCOHOL event.
+    private boolean alcoholMorningWindowEnabled = true;
+
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
     private boolean historyDoseEnabled = true;
