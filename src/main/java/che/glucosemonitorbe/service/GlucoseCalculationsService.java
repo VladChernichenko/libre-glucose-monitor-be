@@ -129,6 +129,11 @@ public class GlucoseCalculationsService {
     @Autowired(required = false)
     private ForecastReliabilityProperties forecastReliabilityProperties;
 
+    /** Lazy and optional: how many of the user's forecasts were checked, for the learning gate. */
+    @Lazy
+    @Autowired(required = false)
+    private che.glucosemonitorbe.assistant.snapshot.HitRateService hitRateService;
+
     /** Lazy and optional: the stored CGM trend, for requests that carry none (web, alerts, chat). */
     @Lazy
     @Autowired(required = false)
@@ -442,12 +447,22 @@ public class GlucoseCalculationsService {
                 log.warn("Recent CGM low unavailable for user={}: {}", userId, e.getMessage(), e);
             }
         }
+        Integer scoredChecks = null;
+        if (hitRateService != null && props.getMinChecksToForecast() > 0) {
+            try {
+                scoredChecks = hitRateService.hitRate(userId, Instant.now()).checks();
+            } catch (RuntimeException e) {
+                log.warn("Forecast check count unavailable for user={}: {}", userId, e.getMessage(), e);
+            }
+        }
         ForecastReliability.Inputs in = new ForecastReliability.Inputs(request.getCurrentTrendMmolPerMin(),
-                request.getCurrentGlucose(), recentLow, inputsLogged, carbsSinceLow, cob, iob, twoHour, otherTwoHour);
+                request.getCurrentGlucose(), recentLow, inputsLogged, carbsSinceLow, cob, iob, twoHour, otherTwoHour,
+                scoredChecks);
         ForecastReliability verdict = ForecastReliability.assess(in, props.thresholds());
         if (!verdict.shown()) {
-            log.info("Forecast hidden for user={}: score={} reasons={} trend={} low={} logged={}",
-                    userId, verdict.score(), verdict.reasons(), request.getCurrentTrendMmolPerMin(), recentLow, inputsLogged);
+            log.info("Forecast hidden for user={}: score={} reasons={} trend={} low={} logged={} checks={}",
+                    userId, verdict.score(), verdict.reasons(), request.getCurrentTrendMmolPerMin(), recentLow,
+                    inputsLogged, scoredChecks);
         }
         return verdict;
     }

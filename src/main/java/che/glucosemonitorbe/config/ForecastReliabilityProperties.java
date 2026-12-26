@@ -37,10 +37,15 @@ public class ForecastReliabilityProperties {
     private double reboundRiseFullMmol = 3.0;
     private double disagreeStartMmol = 2.0;
     private double disagreeFullMmol = 4.0;
+    /**
+     * No forecast until this many of the user's forecast checks are scored (the Twin hit rate's count):
+     * a new user, or one with little data, is not known well enough to forecast. 0 turns the gate off.
+     */
+    private int minChecksToForecast = 20;
 
     public ForecastReliability.Thresholds thresholds() {
         return new ForecastReliability.Thresholds(minScore, calmTrendMmolPerMin, unexplainedTrendMmolPerMin,
                 idleCobGrams, idleIobUnits, lowMmol, reboundRiseStartMmol, reboundRiseFullMmol,
-                disagreeStartMmol, disagreeFullMmol);
+                disagreeStartMmol, disagreeFullMmol, minChecksToForecast);
     }
 }

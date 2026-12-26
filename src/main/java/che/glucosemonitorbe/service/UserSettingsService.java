@@ -219,13 +219,20 @@ public class UserSettingsService {
     @Transactional
     public void recordClientZone(UUID userId, String timezone, Integer offsetMinutes) {
         if (timezone == null && offsetMinutes == null) return;
-        userSettingsRepository.findByUserId(userId).ifPresent(settings -> {
-            if (timezone != null)      settings.setTimezone(timezone);
-            if (offsetMinutes != null) settings.setUtcOffsetMinutes(offsetMinutes);
-            userSettingsRepository.save(settings);
-            log.info("Recorded client zone tz={} offset={} min for user {}",
-                    timezone, offsetMinutes, userId);
+        // A new user has no settings row until they save settings. Without one the zone was dropped,
+        // every wall-time conversion fell back to UTC, and forecasts frozen at a log were made on a
+        // clock hours away from the notes (the meal just logged left out, drawn hours early). The new
+        // row carries the entity defaults, which are the same values getUserSettings already served.
+        UserSettings settings = userSettingsRepository.findByUserId(userId).orElseGet(() -> {
+            UserSettings created = new UserSettings();
+            created.setUserId(userId);
+            return created;
         });
+        if (timezone != null)      settings.setTimezone(timezone);
+        if (offsetMinutes != null) settings.setUtcOffsetMinutes(offsetMinutes);
+        userSettingsRepository.save(settings);
+        log.info("Recorded client zone tz={} offset={} min for user {}",
+                timezone, offsetMinutes, userId);
     }
 
     private UserSettingsDTO convertToDTO(UserSettings settings) {

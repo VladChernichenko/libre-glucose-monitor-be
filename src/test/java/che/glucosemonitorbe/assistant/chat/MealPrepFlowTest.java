@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.AdditionalMatchers.and;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -105,6 +106,20 @@ class MealPrepFlowTest {
                 List.of(new IntentClassifier.FoodItem("rye bread", 40.0)), "en", events::add);
 
         verify(llm).streamPromptReply(contains("\"forecastAccuracy\":{\"percent\":43"), eq("en"), any());
+    }
+
+    @Test
+    void whileTheTwinIsLearning_theExplanationGetsNoForecastPeakOrLowest() {
+        // 2026-12-26: a new user was told "expect a peak around 12.0" before the app knew them.
+        when(facts.forecastAccuracy(user)).thenReturn(new FactsPayload.ForecastAccuracy(null, 2, 2, 14));
+        llmSays("4 U with a 15 min pause.");
+
+        flow.mealPrep(user, userMessage, new IncomingMessage("40 g rye bread", null, NOW, ZONE),
+                List.of(new IntentClassifier.FoodItem("rye bread", 40.0)), "en", events::add);
+
+        verify(llm).streamPromptReply(and(org.mockito.AdditionalMatchers.not(contains("\"forecastPeak\"")),
+                and(org.mockito.AdditionalMatchers.not(contains("\"forecastLowest\"")),
+                        contains("\"doseUnits\""))), eq("en"), any());
     }
 
     @Test

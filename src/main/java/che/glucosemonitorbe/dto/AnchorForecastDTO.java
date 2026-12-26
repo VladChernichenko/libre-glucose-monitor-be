@@ -18,6 +18,10 @@ import java.util.List;
  * @param markers      doses, carbs, basal and activity in that window
  * @param checks       forecast vs actual at +60, +120 and +240
  * @param pending      the +240 point is still in the future
+ * @param learning     too few of the user's forecasts are checked yet to show one: the forecast is
+ *                     then empty and the checks carry no forecast value
+ * @param scoredChecks the user's forecast checks scored so far; null when unknown
+ * @param minChecks    checks needed before forecasts are shown; null when the gate is off
  */
 public record AnchorForecastDTO(
         ForecastAnchorDTO anchor,
@@ -27,8 +31,25 @@ public record AnchorForecastDTO(
         List<Marker> markers,
         List<Check> checks,
         double coverage,
-        boolean pending
+        boolean pending,
+        boolean learning,
+        Integer scoredChecks,
+        Integer minChecks
 ) {
+    public AnchorForecastDTO(ForecastAnchorDTO anchor, Double startGlucose, List<Point> forecast, List<Reading> actual,
+                             List<Marker> markers, List<Check> checks, double coverage, boolean pending) {
+        this(anchor, startGlucose, forecast, actual, markers, checks, coverage, pending, false, null, null);
+    }
+
+    /** The same history without the forecast: what a user the app is still learning sees. */
+    public AnchorForecastDTO learning(int scoredChecks, int minChecks) {
+        List<Check> withoutForecast = checks.stream()
+                .map(c -> new Check(c.minute(), null, c.actual(), null))
+                .toList();
+        return new AnchorForecastDTO(anchor, startGlucose, List.of(), actual, markers, withoutForecast, coverage,
+                pending, true, scoredChecks, minChecks);
+    }
+
     public record Point(
             int minute,
             @JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime time,

@@ -163,4 +163,58 @@ class TwinForecastHistoryServiceTest {
         n.setType(type);
         return n;
     }
+
+    // -- learning gate on the frozen forecast ---------------------------------------------------
+
+    private TwinForecastHistoryService withSnapshotAndChecks(int checks) throws Exception {
+        ForecastSnapshotRepository snaps = mock(ForecastSnapshotRepository.class);
+        che.glucosemonitorbe.assistant.snapshot.ForecastSnapshot s = new che.glucosemonitorbe.assistant.snapshot.ForecastSnapshot();
+        s.setUserId(USER);
+        s.setNoteId(dose.getId());
+        s.setMadeAt(T0.atZone(DUBAI).toInstant());
+        s.setStartGlucose(6.2);
+        s.setPoints("[{\"minute\":60,\"mmol\":5.5},{\"minute\":120,\"mmol\":5.0}]");
+        s.setCheck60Actual(5.4);
+        s.setCheck60Hit(true);
+        when(snaps.findByNoteId(dose.getId())).thenReturn(Optional.of(s));
+        FeatureToggleConfig toggles = new FeatureToggleConfig();
+        TwinForecastHistoryService svc = new TwinForecastHistoryService(notes, cgm, settings,
+                new NoteToCarbsEntryMapper(toggles, new ObjectMapper()), toggles, snaps, new ObjectMapper());
+        che.glucosemonitorbe.assistant.snapshot.HitRateService rates =
+                mock(che.glucosemonitorbe.assistant.snapshot.HitRateService.class);
+        when(rates.hitRate(eq(USER), any())).thenReturn(
+                new che.glucosemonitorbe.assistant.snapshot.HitRateService.HitRate(checks, checks, null));
+        for (String field : new String[] {"hitRateService", "reliabilityProperties"}) {
+            java.lang.reflect.Field f = TwinForecastHistoryService.class.getDeclaredField(field);
+            f.setAccessible(true);
+            f.set(svc, field.equals("hitRateService") ? rates : new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        }
+        return svc;
+    }
+
+    @Test
+    void frozenForecast_whileLearning_showsTheCgmButNoForecast() throws Exception {
+        AnchorForecastDTO f = withSnapshotAndChecks(2).forecast(USER, dose.getId());
+
+        assertThat(f.learning()).isTrue();
+        assertThat(f.scoredChecks()).isEqualTo(2);
+        assertThat(f.minChecks()).isEqualTo(20);
+        assertThat(f.forecast()).isEmpty();
+        assertThat(f.checks()).allSatisfy(c -> {
+            assertThat(c.forecast()).isNull();
+            assertThat(c.hit()).isNull();
+        });
+        assertThat(f.checks().get(0).actual()).isEqualTo(5.4);
+        assertThat(f.actual()).isNotEmpty();
+    }
+
+    @Test
+    void frozenForecast_afterTwentyChecks_isShownOnTheAnchorsClock() throws Exception {
+        AnchorForecastDTO f = withSnapshotAndChecks(20).forecast(USER, dose.getId());
+
+        assertThat(f.learning()).isFalse();
+        assertThat(f.forecast()).extracting(AnchorForecastDTO.Point::time)
+                .containsExactly(T0.plusMinutes(60), T0.plusMinutes(120));
+        assertThat(f.checks().get(0).forecast()).isEqualTo(5.5);
+    }
 }

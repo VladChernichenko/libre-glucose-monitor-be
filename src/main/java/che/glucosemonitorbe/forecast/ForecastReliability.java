@@ -19,6 +19,8 @@ import java.util.List;
  *   <li>{@link Reason#UNEXPLAINED_CHANGE}: nothing logged or acting, yet the CGM moves fast.</li>
  *   <li>{@link Reason#REBOUND_AFTER_LOW}: rising out of a recent low with no carbs logged since.</li>
  *   <li>{@link Reason#MODELS_DISAGREE}: the two engines' 2 h forecasts are far apart (BOTH only).</li>
+ *   <li>{@link Reason#LEARNING}: too few of this user's past forecasts have been checked against the
+ *       CGM for the app to know how well it forecasts them (a new user, or one with little data).</li>
  * </ul>
  *
  * <p>Pure: no clock, no I/O. A check that lacks its input (an unknown trend, no recent low, no
@@ -26,7 +28,7 @@ import java.util.List;
  */
 public record ForecastReliability(boolean shown, double score, List<Reason> reasons) {
 
-    public enum Reason { UNEXPLAINED_CHANGE, REBOUND_AFTER_LOW, MODELS_DISAGREE }
+    public enum Reason { UNEXPLAINED_CHANGE, REBOUND_AFTER_LOW, MODELS_DISAGREE, LEARNING }
 
     /**
      * What the checks read, all glucose in mmol/L.
@@ -40,10 +42,19 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
      * @param iobUnits         rapid insulin on board now
      * @param twoHourMmol      the shown engine's 2 h forecast; null when none
      * @param otherTwoHourMmol the second engine's 2 h forecast (prediction engine BOTH); null otherwise
+     * @param scoredChecks     this user's forecast checks scored against the CGM (the Twin hit rate's
+     *                         count); null when unknown
      */
     public record Inputs(Double trendMmolPerMin, double currentMmol, Double recentLowMmol,
                          boolean inputsLogged, boolean carbsSinceLow, double cobGrams, double iobUnits,
-                         Double twoHourMmol, Double otherTwoHourMmol) {}
+                         Double twoHourMmol, Double otherTwoHourMmol, Integer scoredChecks) {
+        public Inputs(Double trendMmolPerMin, double currentMmol, Double recentLowMmol,
+                      boolean inputsLogged, boolean carbsSinceLow, double cobGrams, double iobUnits,
+                      Double twoHourMmol, Double otherTwoHourMmol) {
+            this(trendMmolPerMin, currentMmol, recentLowMmol, inputsLogged, carbsSinceLow, cobGrams, iobUnits,
+                    twoHourMmol, otherTwoHourMmol, null);
+        }
+    }
 
     /**
      * The tunables (app.forecast-reliability). Each check ramps linearly from 1 at its start value to
@@ -53,15 +64,24 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
                              double calmTrendMmolPerMin, double unexplainedTrendMmolPerMin,
                              double idleCobGrams, double idleIobUnits,
                              double lowMmol, double reboundRiseStartMmol, double reboundRiseFullMmol,
-                             double disagreeStartMmol, double disagreeFullMmol) {
+                             double disagreeStartMmol, double disagreeFullMmol, int minChecksToForecast) {
+
+        /** As the canonical constructor, with no learning gate (0 checks needed). */
+        public Thresholds(double minScore, double calmTrendMmolPerMin, double unexplainedTrendMmolPerMin,
+                          double idleCobGrams, double idleIobUnits, double lowMmol, double reboundRiseStartMmol,
+                          double reboundRiseFullMmol, double disagreeStartMmol, double disagreeFullMmol) {
+            this(minScore, calmTrendMmolPerMin, unexplainedTrendMmolPerMin, idleCobGrams, idleIobUnits, lowMmol,
+                    reboundRiseStartMmol, reboundRiseFullMmol, disagreeStartMmol, disagreeFullMmol, 0);
+        }
 
         /**
          * Defaults. The phone sends its trend from the arrow (0.033 / 0.067 / 0.100 mmol/L per min for
          * one, two or three steps up), so 0.04 to 0.09 leaves a 45-degree arrow alone, flags a
-         * single arrow (0.46) and gives a double arrow 0.
+         * single arrow (0.46) and gives a double arrow 0. No forecast until 20 checks are scored, the
+         * same count the Twin hit rate waits for.
          */
         public static Thresholds defaults() {
-            return new Thresholds(0.5, 0.04, 0.09, 5.0, 0.3, 4.5, 1.0, 3.0, 2.0, 4.0);
+            return new Thresholds(0.5, 0.04, 0.09, 5.0, 0.3, 4.5, 1.0, 3.0, 2.0, 4.0, 20);
         }
     }
 
@@ -72,12 +92,14 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
         double unexplained = unexplainedChange(in, t);
         double rebound = reboundAfterLow(in, t);
         double disagree = modelsDisagree(in, t);
-        double score = Math.min(unexplained, Math.min(rebound, disagree));
+        double learning = learning(in, t);
+        double score = Math.min(Math.min(unexplained, rebound), Math.min(disagree, learning));
 
         List<Factor> below = new ArrayList<>();
         if (unexplained < 1 - EPS) below.add(new Factor(Reason.UNEXPLAINED_CHANGE, unexplained));
         if (rebound < 1 - EPS) below.add(new Factor(Reason.REBOUND_AFTER_LOW, rebound));
         if (disagree < 1 - EPS) below.add(new Factor(Reason.MODELS_DISAGREE, disagree));
+        if (learning < 1 - EPS) below.add(new Factor(Reason.LEARNING, learning));
         below.sort((a, b) -> Double.compare(a.value(), b.value()));
         List<Reason> reasons = below.stream().map(Factor::reason).toList();
 
@@ -109,6 +131,17 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
         Double b = in.otherTwoHourMmol();
         if (a == null || b == null || !Double.isFinite(a) || !Double.isFinite(b)) return 1;
         return 1 - ramp(Math.abs(a - b), t.disagreeStartMmol(), t.disagreeFullMmol());
+    }
+
+    /**
+     * Too few of this user's forecasts have been checked to know how well the app forecasts them: 0
+     * until {@code minChecksToForecast} are scored, then 1. A step, not a ramp: a forecast shown at
+     * "half confidence" to someone the app has never checked would still be a guess.
+     */
+    static double learning(Inputs in, Thresholds t) {
+        Integer checks = in.scoredChecks();
+        if (checks == null || t.minChecksToForecast() <= 0) return 1;
+        return checks >= t.minChecksToForecast() ? 1 : 0;
     }
 
     /** 0 at or below {@code start}, 1 at or above {@code full}, linear between. */

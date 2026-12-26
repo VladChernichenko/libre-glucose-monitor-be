@@ -206,7 +206,8 @@ public class AssistantService {
                     .episodes(episodes)
                     .citations(optional("citations", userId, () -> factsService.citations(question, state)))
                     .turns(turns)
-                    .build();
+                    .build()
+                    .withoutForecastWhileLearning();
             List<FactsPayload.EpisodeFacts> shown = shown(episodes);
             if (!shown.isEmpty()) {
                 payload.set("episodes", objectMapper.valueToTree(shown));

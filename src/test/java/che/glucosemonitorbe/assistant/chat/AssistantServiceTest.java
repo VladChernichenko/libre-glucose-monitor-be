@@ -211,6 +211,9 @@ class AssistantServiceTest {
         verify(llm).streamPromptReply(and(
                 contains("\"forecastAccuracy\":{\"hits\":2,\"checks\":2,\"windowDays\":14,\"minChecks\":20}"),
                 contains("never call the forecast reliable or accurate")), eq("en"), any());
+        // While learning the facts carry no forecast numbers at all, and the prompt says why.
+        verify(llm).streamPromptReply(and(org.mockito.AdditionalMatchers.not(contains("\"forecastIn2h\"")),
+                contains("does not know the user well enough yet")), eq("en"), any());
     }
 
     @Test
