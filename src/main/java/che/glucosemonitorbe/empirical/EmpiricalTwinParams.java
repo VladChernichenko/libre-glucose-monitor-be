@@ -83,7 +83,8 @@ public record EmpiricalTwinParams(
         double fatCarbEquiv,
         double driftDawn,
         double carbSizeMag,
-        double carbSizeSlow
+        double carbSizeSlow,
+        double alcScale
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -135,6 +136,19 @@ public record EmpiricalTwinParams(
      * hypoglycaemia - so 4 h is where the measuring stopped, not where the effect did.
      */
     public static final double LIVE_ALC_SPREAD_H = 4;
+
+    /**
+     * What a live forecast multiplies {@link #alcDrop} by [fraction]: the per-drink fall is halved.
+     *
+     * <p>{@code params.json} fitted 40 mg/dL per drink on one lager on one evening, and until a
+     * tagged note was read onto the model nothing exercised it. Once it ran, a drink tagged at 22:30
+     * took the next morning's forecast from 7.0 to 4.78 mmol/L by 13:30: the whole 40 mg/dL,
+     * arriving over the 4 h live window instead of the reference's 8 h. This halves the magnitude
+     * and leaves the window alone, because the window is where the one controlled study put the
+     * effect (Turner et al., <i>Diabetes Care</i> 2001, doi:10.2337/diacare.24.11.1888) while the
+     * size rests on that single evening. Set it back to 1 to restore the fitted figure.</p>
+     */
+    public static final double LIVE_ALC_SCALE = 0.5;
 
     /**
      * Insulin-effect multiplier while walking, used by a live forecast.
@@ -193,7 +207,8 @@ public record EmpiricalTwinParams(
                 0, 0,
                 2, 8,
                 0, 0,
-                0, 0);
+                0, 0,
+                1);
     }
 
     /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
@@ -254,7 +269,7 @@ public record EmpiricalTwinParams(
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
                 fatCarbEquiv, Double.isFinite(mgdlPerHour) ? mgdlPerHour : driftDawn,
-                carbSizeMag, carbSizeSlow);
+                carbSizeMag, carbSizeSlow, alcScale);
     }
 
     /**
@@ -275,7 +290,7 @@ public record EmpiricalTwinParams(
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
                 value, driftDawn,
-                carbSizeMag, carbSizeSlow);
+                carbSizeMag, carbSizeSlow, alcScale);
     }
 
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
@@ -320,7 +335,7 @@ public record EmpiricalTwinParams(
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
                 fatCarbEquiv, driftDawn,
-                carbSizeMag, value);
+                carbSizeMag, value, alcScale);
     }
 
     /**
@@ -348,7 +363,7 @@ public record EmpiricalTwinParams(
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
                 fatCarbEquiv, driftDawn,
-                value, carbSizeSlow);
+                value, carbSizeSlow, alcScale);
     }
 
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
@@ -365,7 +380,27 @@ public record EmpiricalTwinParams(
                 newTrendDecayMin, newWalkLateDrop,
                 newAlcDelayH, newAlcSpreadH,
                 fatCarbEquiv, driftDawn,
-                carbSizeMag, carbSizeSlow);
+                carbSizeMag, carbSizeSlow, alcScale);
+    }
+
+    /**
+     * These parameters with every drink's fall scaled by {@code fraction}. An unusable or negative
+     * value keeps the one in force; 1 is the figure {@code params.json} fitted.
+     */
+    public EmpiricalTwinParams withAlcoholScale(double fraction) {
+        double value = Double.isFinite(fraction) && fraction >= 0 ? fraction : alcScale;
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                trendDecayMin, walkLateDrop,
+                alcDelayH, alcSpreadH,
+                fatCarbEquiv, driftDawn,
+                carbSizeMag, carbSizeSlow, value);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -430,7 +465,7 @@ public record EmpiricalTwinParams(
                 d.trendDecayMin(), d.walkLateDrop(),
                 d.alcDelayH(), d.alcSpreadH(),
                 d.fatCarbEquiv(), d.driftDawn(),
-                d.carbSizeMag(), d.carbSizeSlow());
+                d.carbSizeMag(), d.carbSizeSlow(), d.alcScale());
     }
 
     /**

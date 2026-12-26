@@ -252,7 +252,7 @@ public final class EmpiricalTwinEngine {
                         double k = p.kFast() * Math.pow(gr, p.giPow());
                         g += p.csf() * e.amount() * Math.pow(1 / gr, p.giMag()) * (carbAbs(xB, k) - carbAbs(xA, k));
                     }
-                    case ALCOHOL -> g -= p.alcDrop() * e.amount()
+                    case ALCOHOL -> g -= p.alcDrop() * p.alcScale() * e.amount()
                             * (alcCurve(xB, p) - alcCurve(xA, p));
                     default -> { }
                 }
