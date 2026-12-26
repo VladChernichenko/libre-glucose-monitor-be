@@ -24,7 +24,12 @@ public record FactsPayload(String language, String now, State state, ForecastAcc
      * {@code windowDays} days, as a rounded {@code percent}.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record ForecastAccuracy(Integer percent, Integer hits, Integer checks, Integer windowDays) {}
+    /** {@code percent} is null while fewer than {@code minChecks} checks are scored: too few to judge. */
+    public record ForecastAccuracy(Integer percent, Integer hits, Integer checks, Integer windowDays, Integer minChecks) {
+        public ForecastAccuracy(Integer percent, Integer hits, Integer checks, Integer windowDays) {
+            this(percent, hits, checks, windowDays, che.glucosemonitorbe.assistant.snapshot.HitRateService.MIN_CHECKS);
+        }
+    }
 
     /**
      * Current state on the assistant clock. {@code glucose} is null without a fresh CGM reading; the
