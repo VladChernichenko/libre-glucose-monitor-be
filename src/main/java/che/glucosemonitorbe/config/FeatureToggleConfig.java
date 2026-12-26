@@ -67,6 +67,12 @@ public class FeatureToggleConfig {
     // nothing currently maps a note onto its ALCOHOL event.
     private boolean alcoholMorningWindowEnabled = true;
 
+    // A fatty meal in the empirical twin carries extra glucose on its slow curve, not only a delay.
+    // v2.4 leaves a pizza's forecast with the same area under the curve as a lean meal of the same
+    // carbs; the literature's predominant finding for dietary fat is late postprandial
+    // hyperglycaemia. Only acts where the meal records a weight of fat.
+    private boolean fatMagnitudeEnabled = true;
+
     // The empirical twin's walk term stops forcing the insulin boost to 1. Walking makes insulin act
     // more strongly, which is why a walk after a meal lowers glucose far more than the same walk
     // fasted; the twin fitted it to 1.0 on a single walk confounded by a fatty meal. Needs

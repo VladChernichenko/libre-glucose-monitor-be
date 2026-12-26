@@ -214,6 +214,13 @@ public final class EmpiricalTwinEngine {
                         g += (p.isf() / cr) * e.amount() * Math.pow(1 / gr, p.giMag())
                                 * ((1 - slow) * (carbAbs(xB, k) - carbAbs(xA, k))
                                 + slow * (carbAbs(xB, p.kSlow()) - carbAbs(xA, p.kSlow())));
+                        // Glucose the fat itself carries, beyond the meal's carbs: all of it on the
+                        // slow curve, which is where the late hyperglycaemia sits.
+                        double fatCarbs = fatCarbEquivalent(e, p);
+                        if (fatCarbs > 0) {
+                            g += (p.isf() / cr) * fatCarbs
+                                    * (carbAbs(xB, p.kSlow()) - carbAbs(xA, p.kSlow()));
+                        }
                     }
                     case FAST -> {
                         double gr = giRatio(GI_REF_FAST, e.gi());
@@ -275,6 +282,16 @@ public final class EmpiricalTwinEngine {
         double a = 2 * tau / td;
         double s = 1 / (1 - a + (1 + a) * Math.exp(-td / tau));
         return 1 - s * (1 - a) * ((t * t / (tau * td * (1 - a)) - t / tau - 1) * Math.exp(-t / tau) + 1);
+    }
+
+    /**
+     * The carb equivalent of a meal's fat [g], 0 when the meal records no fat weight or the term is
+     * off. The fatty flag alone only splits the carbs onto the slow curve; it is the weight of fat
+     * that says how much extra glucose arrives.
+     */
+    public static double fatCarbEquivalent(EmpiricalEvent e, EmpiricalTwinParams p) {
+        if (e.fatGrams() == null || !Double.isFinite(e.fatGrams()) || e.fatGrams() <= 0) return 0;
+        return e.fatGrams() * p.fatCarbEquiv();
     }
 
     /** Gamma(2) carb absorption: fraction absorbed by {@code x} min, absorption rate peaking at {@code k}. */

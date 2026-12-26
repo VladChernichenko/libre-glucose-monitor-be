@@ -22,15 +22,16 @@ public final class EmpiricalEventMapper {
     private EmpiricalEventMapper() {}
 
     /**
-     * A carb entry: a rescue carb (hypo treatment) is fast sugar, anything else a meal. GI and the
-     * fatty / fruit flags pass through; absent ones stay null, the model's neutral value.
+     * A carb entry: a rescue carb (hypo treatment) is fast sugar, anything else a meal. GI, the
+     * fatty / fruit flags and the weight of fat pass through; absent ones stay null, the model's
+     * neutral value.
      */
     public static EmpiricalEvent carbs(CarbsEntry entry) {
         EmpiricalEvent.Type type = RescueCarbProfile.isRescue(entry.getAbsorptionMode())
                 ? EmpiricalEvent.Type.FAST : EmpiricalEvent.Type.MEAL;
         return new EmpiricalEvent(type, epochMs(entry.getTimestamp()), null,
                 entry.getCarbs() != null ? entry.getCarbs() : 0.0, localHour(entry.getTimestamp()),
-                entry.getFattyMeal(), entry.getFruit(), entry.getEstimatedGi());
+                entry.getFattyMeal(), entry.getFruit(), entry.getEstimatedGi(), entry.getFat());
     }
 
     /** A rapid-acting dose. */
