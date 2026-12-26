@@ -89,6 +89,13 @@ public class GlucoseCalculationsService {
 
     /** {@code absorptionMode} stamped on points forecast by the empirical twin. */
     private static final String EMPIRICAL_ABSORPTION_MODE = "EMPIRICAL_TWIN";
+
+    /**
+     * How far back activity notes are read for the forecast [h]: the late post-exercise window ends
+     * 11 h after a session, plus room for a long session, so a 4 h ride that ended 11 h ago is
+     * still complete. Model inputs only; the headline COB and IOB keep the 8 h window.
+     */
+    private static final int ACTIVITY_LOOKBACK_HOURS = 16;
     private final UserSettingsService userSettingsService;
     private final NoteToCarbsEntryMapper noteToCarbsEntryMapper;
 
@@ -305,7 +312,8 @@ public class GlucoseCalculationsService {
                 ? userSettings.getPredictionEngine() : PredictionEngine.HOVORKA;
         List<PredictionPointDTO> empiricalPath = engine == PredictionEngine.HOVORKA ? null
                 : buildEmpiricalPath(request.getCurrentGlucose(), currentTime,
-                        carbsEntries, insulinEntries, recentNotes, userSettings, rapidIob);
+                        carbsEntries, insulinEntries, recentNotes, userSettings, rapidIob,
+                        userUUID, request.getCurrentTrendMmolPerMin());
 
         // EMPIRICAL replaces the path (so the headline predictions below are read off it too);
         // BOTH keeps the Hovorka path primary and returns the empirical one beside it.
@@ -392,6 +400,9 @@ public class GlucoseCalculationsService {
                 .empiricalPredictionPath(engine == PredictionEngine.BOTH ? empiricalPath : null)
                 .lateProteinRise(ProteinGluconeogenesis.lateRise(
                         modelMealEntries(carbsEntries, recentNotes), currentTime, PREDICTION_PATH_MINUTES).orElse(null))
+                // Say so when the forecast had to stand in someone else's dosing settings for the
+                // user's own, rather than presenting it as if it were calibrated to them.
+                .uncalibratedDosingInputs(uncalibratedDosingInputs(userSettings, currentTime))
                 .build();
     }
 
@@ -495,6 +506,11 @@ public class GlucoseCalculationsService {
      * Forecast by the empirical twin from the same carb and insulin entries the Hovorka path is
      * given (prospective overlays included), plus logged activity. Emits the same grid as the
      * 4 h Hovorka path: one point every 5 min from +5 to +240.
+     *
+     * <p>The twin also carries the part of the measured CGM trend its logged events do not explain,
+     * measured from the same observed trend the Hovorka path uses, so a fall with nothing logged no
+     * longer reads flat. Switched off by {@code app.features.empirical-trend-carry-enabled=false},
+     * which leaves the v2.4 behaviour: a forecast from the single CGM value at the anchor.</p>
      */
     private List<PredictionPointDTO> buildEmpiricalPath(
             double currentGlucose,
@@ -503,27 +519,69 @@ public class GlucoseCalculationsService {
             List<InsulinDose> insulinEntries,
             List<Note> recentNotes,
             UserSettingsDTO userSettings,
-            RapidInsulinIobParameters rapidIob
+            RapidInsulinIobParameters rapidIob,
+            UUID userUUID,
+            Double currentTrendMmolPerMin
     ) {
         // The user's own ISF (for the meal window "now" falls in), carb ratio and insulin profile.
         EmpiricalTwinParams params = EmpiricalTwinParams.forUser(
                 userSettings.getEffectiveIsf(currentTime), userSettings.getEffectiveGramsPerUnit(currentTime),
                 userSettings.getEffectiveGramsPerUnitByWindow(currentTime),
                 rapidIob.diaHours(), rapidIob.peakMinutes());
+        if (featureToggleConfig.isEmpiricalTrendCarryEnabled()) {
+            params = params.withTrendDecayMin(EmpiricalTwinParams.LIVE_TREND_DECAY_MIN);
+        }
+        boolean latePhase = featureToggleConfig.isActivityLoggingEnabled()
+                && featureToggleConfig.isExerciseLatePhaseEnabled();
+        if (latePhase) {
+            params = params.withWalkLateDrop(EmpiricalTwinParams.LIVE_WALK_LATE_DROP);
+        }
+        if (featureToggleConfig.isActivityLoggingEnabled()
+                && featureToggleConfig.isWalkInsulinBoostEnabled()) {
+            params = params.withWalkBoost(EmpiricalTwinParams.LIVE_WALK_BOOST);
+        }
+        if (featureToggleConfig.isFatMagnitudeEnabled()) {
+            params = params.withFatCarbEquiv(EmpiricalTwinParams.LIVE_FAT_CARB_EQUIV);
+        }
+        if (featureToggleConfig.isAlcoholMorningWindowEnabled()) {
+            params = params.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H,
+                    EmpiricalTwinParams.LIVE_ALC_SPREAD_H);
+        }
+        if (featureToggleConfig.isAlcoholHalvedEnabled()) {
+            params = params.withAlcoholScale(EmpiricalTwinParams.LIVE_ALC_SCALE);
+        }
         List<EmpiricalEvent> events = new ArrayList<>();
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));
         if (featureToggleConfig.isActivityLoggingEnabled()) {
-            recentNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
+            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
+            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
+            List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime) : recentNotes;
+            activityNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
+        }
+        if (featureToggleConfig.isAlcoholFromNotesEnabled()) {
+            // Alcohol's window opens 11 h after the drink, so these come from the same long lookback.
+            getModelNotes(userUUID, currentTime)
+                    .forEach(n -> EmpiricalEventMapper.alcohol(n).ifPresent(events::add));
         }
 
         long anchor = EmpiricalEventMapper.epochMs(currentTime);
         List<PredictionReplayEngine.Reading> cgm =
                 List.of(new PredictionReplayEngine.Reading(anchor, currentGlucose));
+        // The same observed trend the Hovorka path measures its deviation from: the phone's own
+        // trend when it sent one, else the stored readings. deviationTrend takes the lower of the
+        // 15-min trend and the recent slope, i.e. the more hypo-cautious of the two rates, so a
+        // rise that has already levelled off is not carried at its earlier rate - but a fall that
+        // has levelled off still is. That errs toward forecasting low, which is the safer error
+        // here; worth re-checking once this engine has replayed forecasts of its own to fit on.
+        // NaN (unknown) carries nothing.
+        double anchorTrend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID);
+        double observedTrend = CgmDeviationModel.deviationTrend(
+                anchorTrend, storedRecentTrend(userUUID, anchorTrend));
         List<PredictionPointDTO> points = new ArrayList<>();
         // Full horizon look-ahead: prospective entries ahead of now count, as in the Hovorka path.
         for (EmpiricalTwinEngine.Point p : EmpiricalTwinEngine.forecast(anchor, cgm, events,
-                params, EmpiricalTwinEngine.HORIZON_MIN)) {
+                params, EmpiricalTwinEngine.HORIZON_MIN, observedTrend)) {
             if (p.minute() == 0) continue;
             // Likely-range cone: a point at the anchor, widening with the horizon.
             double half = EMPIRICAL_CONE.halfWidthMmol(p.minute());
@@ -620,9 +678,14 @@ public class GlucoseCalculationsService {
             int pathMinutes = resolvePathDurationMinutes(carbsEntries, pathMinutesOverride);
             log.debug("Using Hovorka ODE model for user={} pathMinutes={}", userUUID, pathMinutes);
             // Account for logged activity (inert when the feature is off or no activity is logged).
+            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
+            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
             che.glucosemonitorbe.hovorka.ActivityProvider activity =
                     featureToggleConfig.isActivityLoggingEnabled()
-                            ? che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes)
+                            ? (featureToggleConfig.isExerciseLatePhaseEnabled()
+                                    ? che.glucosemonitorbe.hovorka.NotesActivityProvider
+                                            .fromNotesWithLatePhase(getActivityNotes(userUUID, currentTime))
+                                    : che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes))
                             : che.glucosemonitorbe.hovorka.ActivityProvider.NONE;
             // Learned per-food factors (switch C): set before the predictor sees the entries.
             List<CarbsEntry> modelEntries = modelMealEntries(carbsEntries, recentNotes);
@@ -893,6 +956,49 @@ public class GlucoseCalculationsService {
      */
     private List<Note> getRecentNotes(UUID userId, LocalDateTime currentTime) {
         LocalDateTime startTime = currentTime.minusHours(8);
+        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
+    }
+
+    /**
+     * The user's own dosing settings the forecast had to substitute a default for, named for a
+     * person to read; empty when it is drawn entirely from their own numbers.
+     *
+     * <p>The empirical twin's defaults are one person's values - an ISF of 27 mg/dL per U and carb
+     * ratios of 7 and 10 g per U - and a carb ratio outside
+     * {@link EmpiricalTwinParams#MIN_PLAUSIBLE_CR} to {@link EmpiricalTwinParams#MAX_PLAUSIBLE_CR}
+     * is read as missing, so a saved 2.0 g per U falls back as silently as a blank one. The
+     * forecast is still returned, because a dashboard with no forecast helps nobody; what changes
+     * is that the response now says which part of it is not the user's own.</p>
+     *
+     * <p>Reported whichever engine drew the path: the Hovorka path reads the same settings through
+     * {@link #resolveIsf} and {@code DEFAULT_ISF}, so the same substitution happens there.</p>
+     */
+    private List<String> uncalibratedDosingInputs(UserSettingsDTO userSettings, LocalDateTime currentTime) {
+        return EmpiricalTwinParams.uncalibratedDosingInputs(
+                userSettings.getEffectiveIsf(currentTime),
+                userSettings.getEffectiveGramsPerUnit(currentTime),
+                userSettings.getEffectiveGramsPerUnitByWindow(currentTime));
+    }
+
+    /**
+     * Activity notes over {@link #ACTIVITY_LOOKBACK_HOURS}, which reaches further back than the 8 h
+     * of {@link #getRecentNotes}: the late post-exercise phase opens 7 h after a session ends and
+     * closes at 11 h, so a session that ended 9 h ago still shapes the next four hours. Model
+     * inputs only - the headline COB and IOB keep reading the 8 h notes.
+     */
+    private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime) {
+        return getModelNotes(userId, currentTime).stream()
+                .filter(Note::isActivity)
+                .toList();
+    }
+
+    /**
+     * Notes over {@link #ACTIVITY_LOOKBACK_HOURS} for the model's long-tailed terms: the late
+     * post-exercise window and alcohol's morning window both open hours after the event that
+     * started them. Model inputs only; the headline COB and IOB keep the 8 h window.
+     */
+    private List<Note> getModelNotes(UUID userId, LocalDateTime currentTime) {
+        LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
         return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
     }
     

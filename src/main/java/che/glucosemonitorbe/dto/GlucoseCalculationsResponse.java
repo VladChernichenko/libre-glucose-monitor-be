@@ -65,4 +65,10 @@ public class GlucoseCalculationsResponse {
     // line, its 2 h / 4 h numbers and the late-protein note, and the watch strip carries no high
     // banner or correction. Null when the check is switched off or did not run (what-if requests).
     private che.glucosemonitorbe.forecast.ForecastReliability forecastReliability;
+
+    // The user's own dosing settings this forecast had to substitute a default for, named for a
+    // person to read ("insulin sensitivity", "carb ratio"); null or empty when it used only their
+    // own numbers. The defaults are one person's, so a forecast drawn with them is wrong by the
+    // ratio of the two sensitivities - the client should say so rather than show it as fact.
+    private List<String> uncalibratedDosingInputs;
 }
