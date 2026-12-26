@@ -484,6 +484,9 @@ public class GlucoseCalculationsService {
             params = params.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H,
                     EmpiricalTwinParams.LIVE_ALC_SPREAD_H);
         }
+        if (featureToggleConfig.isAlcoholHalvedEnabled()) {
+            params = params.withAlcoholScale(EmpiricalTwinParams.LIVE_ALC_SCALE);
+        }
         List<EmpiricalEvent> events = new ArrayList<>();
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));

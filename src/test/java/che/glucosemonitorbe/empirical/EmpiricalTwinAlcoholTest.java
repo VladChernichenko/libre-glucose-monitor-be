@@ -26,6 +26,9 @@ class EmpiricalTwinAlcoholTest {
     private static final EmpiricalTwinParams REFERENCE = EmpiricalTwinParams.defaults();
     private static final EmpiricalTwinParams MORNING = EmpiricalTwinParams.defaults()
             .withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H, EmpiricalTwinParams.LIVE_ALC_SPREAD_H);
+    /** The whole live configuration: the study's window, with the per-drink fall halved. */
+    private static final EmpiricalTwinParams LIVE = MORNING
+            .withAlcoholScale(EmpiricalTwinParams.LIVE_ALC_SCALE);
 
     /** One drink taken {@code hoursAgo} before the anchor. */
     private static List<EmpiricalEvent> drink(double hoursAgo) {
@@ -106,5 +109,63 @@ class EmpiricalTwinAlcoholTest {
         assertThat(MORNING.withAlcoholWindow(EmpiricalTwinParams.LIVE_ALC_DELAY_H, 0))
                 .as("a zero spread would divide the whole drop into one instant")
                 .isEqualTo(MORNING);
+    }
+
+    @Test
+    @DisplayName("the reference keeps the whole fitted fall per drink")
+    void theReferenceKeepsTheFittedFall() {
+        assertThat(REFERENCE.alcScale())
+                .as("1 keeps twin-reference.js the oracle")
+                .isEqualTo(1.0);
+        assertThat(fallMgdl(drink(12), REFERENCE, 240))
+                .as("a drink 12 h ago spent its 2 to 10 h window before the anchor")
+                .isEqualTo(0.0, within(1e-9));
+        assertThat(fallMgdl(drink(2), REFERENCE, 240))
+                .as("and the window's own 4 h inside the forecast still carry half the fitted fall")
+                .isEqualTo(REFERENCE.alcDrop() / 2, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("a live forecast halves every drink's fall, at every point of the window")
+    void theLiveFallIsHalvedThroughout() {
+        assertThat(EmpiricalTwinParams.LIVE_ALC_SCALE).isEqualTo(0.5);
+        for (int minute = 0; minute <= EmpiricalTwinEngine.HORIZON_MIN;
+             minute += EmpiricalTwinEngine.STEP_MIN) {
+            double full = fallMgdl(drink(11), MORNING, minute);
+            double halved = fallMgdl(drink(11), LIVE, minute);
+            assertThat(halved)
+                    .as("fall at +%d min", minute)
+                    .isEqualTo(full / 2, within(1e-9));
+        }
+    }
+
+    @Test
+    @DisplayName("the morning after a drink at 22:30 falls half as far")
+    void theMorningAfterFallsHalfAsFar() {
+        // 11 h after the drink its window opens, so a 4 h forecast from then covers all of it.
+        double full = fallMgdl(drink(11), MORNING, 240);
+        double halved = fallMgdl(drink(11), LIVE, 240);
+
+        assertThat(full)
+                .as("the whole fitted fall, over the live window's 4 h")
+                .isEqualTo(REFERENCE.alcDrop(), within(1e-9));
+        assertThat(halved).isEqualTo(REFERENCE.alcDrop() / 2, within(1e-9));
+        assertThat(halved - full)
+                .as("20 mg/dL less of a fall than before, which is 1.11 mmol/L")
+                .isEqualTo(-20.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("an unusable scale keeps the one in force, and two drinks still count twice")
+    void anUnusableScaleIsIgnored() {
+        assertThat(LIVE.withAlcoholScale(Double.NaN).alcScale()).isEqualTo(0.5);
+        assertThat(LIVE.withAlcoholScale(-1).alcScale()).isEqualTo(0.5);
+        assertThat(LIVE.withAlcoholScale(0).alcScale()).as("0 switches the term off").isEqualTo(0.0);
+
+        List<EmpiricalEvent> two = List.of(new EmpiricalEvent(EmpiricalEvent.Type.ALCOHOL,
+                ANCHOR - 11 * 3_600_000L, null, 2, 21.0, null, null, null));
+        assertThat(fallMgdl(two, LIVE, 240))
+                .as("two drinks fall twice as far as one, halved")
+                .isEqualTo(REFERENCE.alcDrop(), within(1e-9));
     }
 }

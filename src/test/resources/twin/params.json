@@ -208,5 +208,12 @@
   "label": "Meal size: slower arrival for a very large meal",
   "source": "c-def / off in the reference",
   "notes": "Off here AND in a live forecast. In the same trial the 150 g breakfast's lowest excursion was 0\u20132 h and its highest 3.5\u20135 h, unlike every smaller meal (Cordon 2022, doi:10.1111/dme.14675), and a 35-minute peak cannot make that shape. But stretching the peak ALONE is unsafe: with 150 g dosed at crBreakfast 7, a stretch of 0.5 takes the forecast to 2.66 mmol/L and 1.0 takes it below zero, because the delay leaves 21 U unopposed, while that arm of the trial had the second-LOWEST rate of hypoglycaemia. Adding carbSizeMag does not rescue it either: at slow 0.5 with mag 0.2 the forecast is still climbing at 7 h. The paper's own remedy for 150 g and over is a dual-wave bolus, which is a dosing change. Fit the two coefficients together against real meals this size; these anchors hold none. Only the main curve is stretched: a fatty meal's slow share is kSlow's, and liquid sugar (kFast) is untouched."
+ },
+ "alcScale": {
+  "value": 1,
+  "unit": "fraction of alcDrop",
+  "label": "Alcohol: scale on the per-drink fall",
+  "source": "c-def / 1 drink, 1 evening",
+  "notes": "1 here, so twin-reference.js stays the oracle and the fitted 40 mg/dL per drink stands. A live forecast uses EmpiricalTwinParams.LIVE_ALC_SCALE (0.5), halving every drink's fall to 20 mg/dL. alcDrop was fitted on ONE lager on ONE evening, and nothing read a tagged note onto the model until Dec 2026, so the figure had never run in a forecast; the first time it did, a drink tagged at 22:30 took the next morning from 7.0 to 4.78 mmol/L by 13:30. The halving is on the magnitude only: the 11\u201315 h window is where the one controlled study put the effect (Turner 2001, doi:10.2337/diacare.24.11.1888), while the size rests on that single evening. Refit alcDrop on more evenings and set this back to 1."
  }
 }

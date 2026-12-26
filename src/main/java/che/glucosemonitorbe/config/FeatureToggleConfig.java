@@ -78,6 +78,10 @@ public class FeatureToggleConfig {
     // carries no count, so one per note under-states an evening of several.
     private boolean alcoholFromNotesEnabled = true;
 
+    // Every drink's fall is halved from the figure params.json fitted on one lager on one evening.
+    // Switching this off restores the full 40 mg/dL per drink; it does not touch the 11-15 h window.
+    private boolean alcoholHalvedEnabled = true;
+
     // The empirical twin's walk term stops forcing the insulin boost to 1. Walking makes insulin act
     // more strongly, which is why a walk after a meal lowers glucose far more than the same walk
     // fasted; the twin fitted it to 1.0 on a single walk confounded by a fatty meal. Needs
