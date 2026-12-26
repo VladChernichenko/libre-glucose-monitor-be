@@ -191,6 +191,29 @@ class AssistantServiceTest {
     }
 
     @Test
+    void questionPrompt_tooFewChecks_omitsThePercentAndSaysTheTwinIsLearning() {
+        // 2026-12-26: a new user's first two checks both landed and the chat called the forecast
+        // "reliable at 100%". With too few checks the percent is left out and the prompt says what to say.
+        llmReplies("ok");
+        when(hitRate.hitRate(eq(user), any()))
+                .thenReturn(new che.glucosemonitorbe.assistant.snapshot.HitRateService.HitRate(2, 2, null));
+        when(freshness.freshReading(eq(user), any(Instant.class))).thenReturn(Optional.of(
+                new che.glucosemonitorbe.assistant.common.CgmReadingDTO(7.6, NOW, null, null)));
+        che.glucosemonitorbe.domain.User u = new che.glucosemonitorbe.domain.User();
+        u.setUsername("sergusson");
+        when(userService.getUserById(user)).thenReturn(u);
+        when(calculations.calculateGlucoseData(any()))
+                .thenReturn(che.glucosemonitorbe.dto.GlucoseCalculationsResponse.builder()
+                        .predictionPath(List.of(point(NOW.plusMinutes(120), 11.7))).build());
+
+        service.handle(user, text("How the things going?"), sink);
+
+        verify(llm).streamPromptReply(and(
+                contains("\"forecastAccuracy\":{\"hits\":2,\"checks\":2,\"windowDays\":14,\"minChecks\":20}"),
+                contains("never call the forecast reliable or accurate")), eq("en"), any());
+    }
+
+    @Test
     void unparsedTextGoesToQuestionPath() {
         llmReplies("Hello there");
 

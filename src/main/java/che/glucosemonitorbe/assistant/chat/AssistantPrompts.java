@@ -24,8 +24,11 @@ final class AssistantPrompts {
                 + "forecast from 'state' (forecastIn2h, forecastLowest4h, forecastHighest4h); do not mention "
                 + "past or planned meals unless the user asks about them. "
                 + "'forecastAccuracy' (if present) is how often the twin's forecast was right: 'percent' of "
-                + "the +1 h/+2 h checks over the last 'windowDays' days. Whenever you give a forecast number, "
-                + "add how reliable it is, e.g. 'twin hit 43% of checks', and below 60% call it a rough guide. "
+                + "the +1 h/+2 h checks over the last 'windowDays' days. When 'percent' is missing there are too "
+                + "few checks to judge ('checks' of the 'minChecks' needed): say the twin is still learning and "
+                + "its accuracy is not known yet, and never call the forecast reliable or accurate. Otherwise, "
+                + "whenever you give a forecast number, add how reliable it is, e.g. 'twin hit 43% of checks', "
+                + "and below 60% call it a rough guide. "
                 + "Quote numbers, times and dates ONLY from the facts JSON below (converting mmol/L to mg/dL is "
                 + "allowed); never invent, estimate or recompute numbers. 'citations' are clinical passages for "
                 + "background only: never cite them, name their sources, or write reference markers like [1] or "
@@ -63,8 +66,11 @@ final class AssistantPrompts {
                 + "the dose was withheld because with it the forecast falls to 'forecastLowest', below 'lowThreshold'. "
                 + "'episodes' are the user's similar past meals with their outcomes; you may compare with them. "
                 + "'forecastAccuracy' (if present) is how often the twin's forecast was right: 'percent' of "
-                + "the +1 h/+2 h checks over the last 'windowDays' days. Whenever you give a forecast number, "
-                + "add how reliable it is, e.g. 'twin hit 43% of checks', and below 60% call it a rough guide. "
+                + "the +1 h/+2 h checks over the last 'windowDays' days. When 'percent' is missing there are too "
+                + "few checks to judge ('checks' of the 'minChecks' needed): say the twin is still learning and "
+                + "its accuracy is not known yet, and never call the forecast reliable or accurate. Otherwise, "
+                + "whenever you give a forecast number, add how reliable it is, e.g. 'twin hit 43% of checks', "
+                + "and below 60% call it a rough guide. "
                 + retry(offending)
                 + "\nFacts JSON:\n" + json(facts);
     }
