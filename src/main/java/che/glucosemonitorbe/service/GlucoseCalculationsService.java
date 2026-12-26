@@ -299,7 +299,8 @@ public class GlucoseCalculationsService {
                 ? userSettings.getPredictionEngine() : PredictionEngine.HOVORKA;
         List<PredictionPointDTO> empiricalPath = engine == PredictionEngine.HOVORKA ? null
                 : buildEmpiricalPath(request.getCurrentGlucose(), currentTime,
-                        carbsEntries, insulinEntries, recentNotes, userSettings, rapidIob);
+                        carbsEntries, insulinEntries, recentNotes, userSettings, rapidIob,
+                        userUUID, request.getCurrentTrendMmolPerMin());
 
         // EMPIRICAL replaces the path (so the headline predictions below are read off it too);
         // BOTH keeps the Hovorka path primary and returns the empirical one beside it.
@@ -432,6 +433,11 @@ public class GlucoseCalculationsService {
      * Forecast by the empirical twin from the same carb and insulin entries the Hovorka path is
      * given (prospective overlays included), plus logged activity. Emits the same grid as the
      * 4 h Hovorka path: one point every 5 min from +5 to +240.
+     *
+     * <p>The twin also carries the part of the measured CGM trend its logged events do not explain,
+     * measured from the same observed trend the Hovorka path uses, so a fall with nothing logged no
+     * longer reads flat. Switched off by {@code app.features.empirical-trend-carry-enabled=false},
+     * which leaves the v2.4 behaviour: a forecast from the single CGM value at the anchor.</p>
      */
     private List<PredictionPointDTO> buildEmpiricalPath(
             double currentGlucose,
@@ -440,13 +446,18 @@ public class GlucoseCalculationsService {
             List<InsulinDose> insulinEntries,
             List<Note> recentNotes,
             UserSettingsDTO userSettings,
-            RapidInsulinIobParameters rapidIob
+            RapidInsulinIobParameters rapidIob,
+            UUID userUUID,
+            Double currentTrendMmolPerMin
     ) {
         // The user's own ISF (for the meal window "now" falls in), carb ratio and insulin profile.
         EmpiricalTwinParams params = EmpiricalTwinParams.forUser(
                 userSettings.getEffectiveIsf(currentTime), userSettings.getEffectiveGramsPerUnit(currentTime),
                 userSettings.getEffectiveGramsPerUnitByWindow(currentTime),
                 rapidIob.diaHours(), rapidIob.peakMinutes());
+        if (featureToggleConfig.isEmpiricalTrendCarryEnabled()) {
+            params = params.withTrendDecayMin(EmpiricalTwinParams.LIVE_TREND_DECAY_MIN);
+        }
         List<EmpiricalEvent> events = new ArrayList<>();
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));
@@ -457,10 +468,20 @@ public class GlucoseCalculationsService {
         long anchor = EmpiricalEventMapper.epochMs(currentTime);
         List<PredictionReplayEngine.Reading> cgm =
                 List.of(new PredictionReplayEngine.Reading(anchor, currentGlucose));
+        // The same observed trend the Hovorka path measures its deviation from: the phone's own
+        // trend when it sent one, else the stored readings. deviationTrend takes the lower of the
+        // 15-min trend and the recent slope, i.e. the more hypo-cautious of the two rates, so a
+        // rise that has already levelled off is not carried at its earlier rate - but a fall that
+        // has levelled off still is. That errs toward forecasting low, which is the safer error
+        // here; worth re-checking once this engine has replayed forecasts of its own to fit on.
+        // NaN (unknown) carries nothing.
+        double anchorTrend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID);
+        double observedTrend = CgmDeviationModel.deviationTrend(
+                anchorTrend, storedRecentTrend(userUUID, anchorTrend));
         List<PredictionPointDTO> points = new ArrayList<>();
         // Full horizon look-ahead: prospective entries ahead of now count, as in the Hovorka path.
         for (EmpiricalTwinEngine.Point p : EmpiricalTwinEngine.forecast(anchor, cgm, events,
-                params, EmpiricalTwinEngine.HORIZON_MIN)) {
+                params, EmpiricalTwinEngine.HORIZON_MIN, observedTrend)) {
             if (p.minute() == 0) continue;
             // Likely-range cone: a point at the anchor, widening with the horizon.
             double half = EMPIRICAL_CONE.halfWidthMmol(p.minute());

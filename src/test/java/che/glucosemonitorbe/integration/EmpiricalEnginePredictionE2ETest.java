@@ -277,6 +277,49 @@ class EmpiricalEnginePredictionE2ETest {
     }
 
     // ---
+    // CGM trend
+    // ---
+
+    @Test
+    @DisplayName("falling with nothing logged - the forecast follows the CGM down instead of flat")
+    void fallingTrend_bendsTheForecastDown() throws Exception {
+        double current = 8.0;
+
+        JsonNode falling = calculate(current, authHeaders, -0.10).path("predictionPath");
+
+        assertTrue(glucoseAt(falling, 30) < current - 1.5,
+                "A 0.10 mmol/L per min fall must carry into the first half hour - got: "
+                        + glucoseAt(falling, 30) + " from " + current);
+        // 0.10 mmol/L per min faded linearly to 0 at 60 min: 0.10 x 60 / 2 = 3.0 mmol/L.
+        assertEquals(current - 3.0, glucoseAt(falling, 60), 0.1,
+                "The whole carried fall must land within the hour");
+        assertEquals(glucoseAt(falling, 60), glucoseAt(falling, 240), 0.1,
+                "Past the fade the forecast must be flat again - nothing is logged");
+        assertTrue(glucoseAt(falling, 60) > 1.0,
+                "A carried fall must stay physiological - got: " + glucoseAt(falling, 60));
+    }
+
+    @Test
+    @DisplayName("a rise the logged meal explains is not counted twice")
+    void aTrendTheMealExplains_doesNotMoveTheForecast() throws Exception {
+        double current = 6.0;
+        postNote(30.0, 0.0, "Snack", null, 1);
+
+        JsonNode noTrend = calculate(current).path("predictionPath");
+        // The twin's own slope over its first 10 min, which the meal alone already produces.
+        double modelSlope = (glucoseAt(noTrend, 10) - current) / 10.0;
+        JsonNode withTrend = calculate(current, authHeaders, modelSlope).path("predictionPath");
+
+        assertTrue(modelSlope > 0, "The meal alone must already have glucose rising");
+        // The slope is read back off a path rounded to 0.1 mmol/L, so it matches the twin's own
+        // only to about 0.005 mmol/L per min, which the 60-min fade can turn into 0.15 mmol/L.
+        for (int minute = 30; minute <= 240; minute += 30) {
+            assertEquals(glucoseAt(noTrend, minute), glucoseAt(withTrend, minute), 0.25,
+                    "A measured rise the meal explains must add nothing at +" + minute);
+        }
+    }
+
+    // ---
     // Helpers
     // ---
 
@@ -353,14 +396,23 @@ class EmpiricalEnginePredictionE2ETest {
     }
 
     private JsonNode calculate(double currentGlucose, HttpHeaders headers) throws Exception {
-        Map<String, Object> body = Map.of(
+        return calculate(currentGlucose, headers, null);
+    }
+
+    /** As {@link #calculate(double, HttpHeaders)}, with the CGM trend the phone would send. */
+    private JsonNode calculate(double currentGlucose, HttpHeaders headers,
+                               Double currentTrendMmolPerMin) throws Exception {
+        Map<String, Object> body = new java.util.HashMap<>(Map.of(
                 "currentGlucose", currentGlucose,
                 "clientTimeInfo", Map.of(
                         "timestamp", testNow.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
                         "timezone", "UTC",
                         "locale", "en-US",
                         "timezoneOffset", 0),
-                "includePredictionFactors", true);
+                "includePredictionFactors", true));
+        if (currentTrendMmolPerMin != null) {
+            body.put("currentTrendMmolPerMin", currentTrendMmolPerMin);
+        }
         ResponseEntity<String> resp = rest.exchange("/api/glucose-calculations/", HttpMethod.POST,
                 new HttpEntity<>(body, headers), String.class);
 

@@ -35,6 +35,8 @@ import java.util.Map;
  * @param walkTail     linear fade of the insulin boost after a walk ends [h]
  * @param alcDrop      glucose drop per drink, spread from +2 h to +10 h [mg/dL per drink]
  * @param drift        background drift [mg/dL per h]
+ * @param trendDecayMin fade-out of the carried CGM trend deviation [min]; 0 = off (the v2.4
+ *                      reference). A live forecast uses {@link #LIVE_TREND_DECAY_MIN}.
  */
 public record EmpiricalTwinParams(
         double isf,
@@ -58,8 +60,23 @@ public record EmpiricalTwinParams(
         double walkDropTail,
         double walkTail,
         double alcDrop,
-        double drift
+        double drift,
+        double trendDecayMin
 ) {
+    /**
+     * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
+     * enters at full weight at the anchor and falls linearly to 0 at 60 min.
+     *
+     * <p>Short-horizon forecast accuracy is dominated by the current rate of change, which is why
+     * naive trend extrapolation is the baseline glucose-prediction models are measured against
+     * (Mosquera-Lopez &amp; Jacobs, J Diabetes Sci Technol 2022, doi:10.1177/19322968211042621);
+     * beyond an hour the logged events carry the forecast. The Hovorka path fades its own
+     * deviation over 120 min ({@code CgmDeviationModel.DEFAULT_DECAY_MIN}), fitted on replayed
+     * forecasts; 60 min is the cautious starting point here until the same replay has been run for
+     * this engine.</p>
+     */
+    public static final double LIVE_TREND_DECAY_MIN = 60;
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -69,7 +86,21 @@ public record EmpiricalTwinParams(
                 0.5, 0, 1,
                 90, 0.3,
                 1, 20, 1, 3,
-                40, 0);
+                40, 0,
+                0);
+    }
+
+    /** These parameters with the CGM trend deviation carried and faded over {@code decayMin} min. */
+    public EmpiricalTwinParams withTrendDecayMin(double decayMin) {
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                Double.isFinite(decayMin) && decayMin > 0 ? decayMin : 0);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -130,7 +161,8 @@ public record EmpiricalTwinParams(
                 d.giPow(), d.giMag(), d.oneU(),
                 d.kSlow(), d.fatSlow(),
                 d.walkBoost(), d.walkDrop(), d.walkDropTail(), d.walkTail(),
-                d.alcDrop(), d.drift());
+                d.alcDrop(), d.drift(),
+                d.trendDecayMin());
     }
 
     private static boolean plausibleCr(Double v) {

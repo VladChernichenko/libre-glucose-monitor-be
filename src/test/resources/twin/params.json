@@ -152,5 +152,12 @@
   "label": "Background drift",
   "source": "c-def / unknown",
   "notes": "Tresiba off-schedule Oct 8–12. Set once a clean fasting stretch is logged."
+ },
+ "trendDecayMin": {
+  "value": 0,
+  "unit": "min to fade",
+  "label": "CGM trend: carried deviation",
+  "source": "c-def / off in the reference",
+  "notes": "The part of the measured CGM trend the logged events do not explain, carried into the forecast and faded linearly to 0 over this many minutes. 0 here keeps twin-reference.js the oracle: the reference forecasts from logged events alone. A live forecast uses EmpiricalTwinParams.LIVE_TREND_DECAY_MIN (60), chosen because short-horizon accuracy is dominated by the current rate of change (Mosquera-Lopez & Jacobs 2022, doi:10.1177/19322968211042621); the Hovorka path fades its own deviation over 120 min. Re-fit on replayed forecasts once there are enough of them."
  }
 }
