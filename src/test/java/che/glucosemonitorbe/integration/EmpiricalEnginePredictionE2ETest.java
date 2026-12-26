@@ -276,6 +276,26 @@ class EmpiricalEnginePredictionE2ETest {
                 "Once the after-effect has faded the forecast must be flat again");
     }
 
+    @Test
+    @DisplayName("a session that ended 8 h ago lowers the forecast through its delayed window")
+    void latePhase_dipsTheForecastHoursLater() throws Exception {
+        double current = 8.0;
+        // A 45-min session starting 8 h 45 min ago, so it ended 8 h ago: its delayed window runs
+        // from +7 h to +11 h after it, which is now until +3 h.
+        postActivity("WALKING", "LOW", 45, 525);
+
+        JsonNode path = calculate(current).path("predictionPath");
+
+        // 10 mg/dL per hour over the 3 h of the window inside this forecast: 30 mg/dL, 1.67 mmol/L.
+        assertEquals(current - 1.67, glucoseAt(path, 180), 0.15,
+                "The delayed phase must lower the forecast by about 1.67 mmol/L by +3 h - got: "
+                        + glucoseAt(path, 180));
+        assertEquals(glucoseAt(path, 180), glucoseAt(path, 240), 0.1,
+                "Once the window closes at +11 h the forecast must be flat again");
+        assertTrue(glucoseAt(path, 5) > current - 0.2,
+                "The session itself is long over, so nothing acute may be taken at +5 min");
+    }
+
     // ---
     // CGM trend
     // ---

@@ -54,6 +54,13 @@ public class FeatureToggleConfig {
     // Off by default: on the repo's own 86 anchors this adds 12.0 mg/dL of MAE at +60 min and 9.9 at +120. Every fade and variant tried was worse than leaving it off, though a 30 min fade carrying rises only was close (+1.0 / +0.3) and a 60 min fade carrying rises only cut the bias at +120 from -11.7 to -0.7 mg/dL. Needs a replay on 5-minute CGM before it goes on: that log's median gap is 15 min, so the trend is one difference of two readings.
     private boolean empiricalTrendCarryEnabled = false;
 
+    // The delayed second phase after exercise, 7-11 h after a session ends, which neither engine's
+    // single decaying tail can represent: glucose use in the empirical twin, raised insulin
+    // sensitivity in the Hovorka path. Needs activity-logging-enabled too, so it is inert for any
+    // user who logs no activity, and it also widens the forecast's activity lookback to 16 h.
+    // Off by default: on the 22 of 86 anchors it moves, this raises MAE at +120 from 19.6 to 25.7 mg/dL, with a largest shift of 33.3. Five walks is thin evidence either way, so it wants more logged sessions rather than a different coefficient.
+    private boolean exerciseLatePhaseEnabled = false;
+
     // History dose and the 20% banner on the chat meal card (spec 2026-10-30 6.6): median units/gram of
     // similar past meals vs the calculator. Advisory only, never changes settings. Default on.
     private boolean historyDoseEnabled = true;

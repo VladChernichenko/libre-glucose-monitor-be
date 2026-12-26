@@ -159,5 +159,12 @@
   "label": "CGM trend: carried deviation",
   "source": "c-def / off in the reference",
   "notes": "The part of the measured CGM trend the logged events do not explain, carried into the forecast and faded linearly to 0 over this many minutes. 0 here keeps twin-reference.js the oracle: the reference forecasts from logged events alone. A live forecast uses EmpiricalTwinParams.LIVE_TREND_DECAY_MIN (60), chosen because short-horizon accuracy is dominated by the current rate of change (Mosquera-Lopez & Jacobs 2022, doi:10.1177/19322968211042621); the Hovorka path fades its own deviation over 120 min. Re-fit on replayed forecasts once there are enough of them."
+ },
+ "walkLateDrop": {
+  "value": 0,
+  "unit": "mg/dL per h",
+  "label": "Walking: delayed second phase",
+  "source": "c-def / off in the reference",
+  "notes": "Glucose use in the late post-exercise window, 7–11 h after the session ends (McMahon 2007, doi:10.1210/jc.2006-2263: glucose requirement rises during and just after exercise and again from 7–11 h, with the 2–6 h gap back at rest levels). 0 here keeps twin-reference.js the oracle. A live forecast uses EmpiricalTwinParams.LIVE_WALK_LATE_DROP (10), derived from Taplin 2010 (doi:10.1016/j.jpeds.2010.06.004): overnight nadir 127 mg/dL untreated vs 172 with a 20% basal cut for 6 h, so about 45 mg/dL over a 4 h window. Quoted for a 45-min session and scaled by session length. Taplin studied children on pumps; re-fit on replayed forecasts."
  }
 }

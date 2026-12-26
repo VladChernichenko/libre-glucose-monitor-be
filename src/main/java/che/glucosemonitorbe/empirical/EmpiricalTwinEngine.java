@@ -55,6 +55,25 @@ public final class EmpiricalTwinEngine {
     public static final double MAX_TREND_DEVIATION_MMOL_PER_MIN = 0.15;
     /** Minutes over which the model's own slope at the anchor is measured, for the deviation. */
     public static final int SLOPE_WINDOW_MIN = 10;
+    /**
+     * Start of the late post-exercise window, measured from the end of the activity [h]. Glucose
+     * requirement after 45 min of afternoon exercise rises in two phases: during and just after it,
+     * and again from 7 to 11 h afterwards (McMahon et al., J Clin Endocrinol Metab 2007,
+     * doi:10.1210/jc.2006-2263, 9 adolescents, clamped for 18 h). A single decaying tail cannot
+     * represent that, and extending its half-life would wrongly raise the effect through the 2-6 h
+     * gap where the same study found requirement back at rest levels.
+     */
+    public static final double WALK_LATE_START_H = 7;
+    /** End of the late post-exercise window, measured from the end of the activity [h]. */
+    public static final double WALK_LATE_END_H = 11;
+    /** Session length the late-window rate is quoted for [min]: the length both studies used. */
+    public static final double WALK_LATE_REFERENCE_MIN = 45;
+    /**
+     * Most the late window may be scaled up for a long session. The evidence covers 45-60 min
+     * sessions only, so the term grows with session length but stops at twice the studied one
+     * rather than extrapolating a three-hour ride.
+     */
+    public static final double WALK_LATE_MAX_SCALE = 2.0;
 
     private EmpiricalTwinEngine() {}
 
@@ -175,6 +194,8 @@ public final class EmpiricalTwinEngine {
             g += deviationMgdlPerMin * trendWeight(dt, p.trendDecayMin()) * STEP_MIN;
             // muscles using glucose directly while walking, fading over walkDropTail h afterwards
             g -= p.walkDrop() * walkFactor(mid, walks, p.walkDropTail()) * STEP_MIN / 60.0;
+            // the second, delayed phase: 7-11 h after the session ended
+            g -= p.walkLateDrop() * lateWalkFactor(mid, walks) * STEP_MIN / 60.0;
 
             for (EmpiricalEvent e : known) {
                 double te = minutes(e.epochMs());
@@ -277,6 +298,29 @@ public final class EmpiricalTwinEngine {
             double end = minutes(w.endEpochMs());
             double f = t <= end ? 1 : Math.max(0, 1 - (t - end) / 60 / Math.max(0.01, tailHours));
             factor = Math.max(factor, f);
+        }
+        return factor;
+    }
+
+    /**
+     * Weight of the late post-exercise phase at {@code t}: the session-length scale of any walk
+     * whose late window ({@link #WALK_LATE_START_H} to {@link #WALK_LATE_END_H} hours after it
+     * ended) contains {@code t}, and 0 outside every such window.
+     *
+     * <p>The scale is the session's length over {@link #WALK_LATE_REFERENCE_MIN}, capped at
+     * {@link #WALK_LATE_MAX_SCALE}, so a 20-minute stroll carries less of the late phase than the
+     * 45-minute session the studies measured. Type and intensity are not read: the model has one
+     * activity term, fitted on walks, and every logged activity maps to it.</p>
+     */
+    public static double lateWalkFactor(double t, List<EmpiricalEvent> walks) {
+        double factor = 0;
+        for (EmpiricalEvent w : walks) {
+            if (w.endEpochMs() == null) continue;
+            double start = minutes(w.epochMs()), end = minutes(w.endEpochMs());
+            double since = t - end;
+            if (since < WALK_LATE_START_H * 60 || since > WALK_LATE_END_H * 60) continue;
+            double scale = Math.min(WALK_LATE_MAX_SCALE, Math.max(0, end - start) / WALK_LATE_REFERENCE_MIN);
+            factor = Math.max(factor, scale);
         }
         return factor;
     }
