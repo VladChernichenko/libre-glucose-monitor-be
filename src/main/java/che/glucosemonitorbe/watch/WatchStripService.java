@@ -3,6 +3,7 @@ package che.glucosemonitorbe.watch;
 import che.glucosemonitorbe.assistant.advice.CarbAdvice;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.assistant.common.CgmReadingDTO;
+import che.glucosemonitorbe.config.ForecastReliabilityProperties;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
 import che.glucosemonitorbe.dto.HypoEventDTO;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -10,6 +11,7 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.DosingRefusedException;
+import che.glucosemonitorbe.forecast.ForecastReliability;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.DigitalTwinService;
 import che.glucosemonitorbe.service.HypoEventService;
@@ -36,6 +38,12 @@ import java.util.UUID;
  * Decides the dashboard watch strip (spec §6.2-§6.3) from the forecast response just computed.
  * Rules run in order, the first match wins; the client's own glucose is never used, only the
  * fresh stored CGM reading.
+ *
+ * <p>When the response says the forecast isn't reliable ({@link ForecastReliability#shown()} false),
+ * nothing priced off the forecast is shown: no high banner, no correction and no landing. Lows from
+ * the current reading always show; the forecast-based low warnings (fast carbs advised, a dip ahead)
+ * show unless {@code app.forecast-reliability.keep-low-warnings} is false. The no-flicker hold is
+ * bypassed while the forecast is hidden, so an earlier high banner cannot stay on screen.</p>
  */
 @Service
 public class WatchStripService {
@@ -71,6 +79,14 @@ public class WatchStripService {
     private final DigitalTwinService digitalTwin;
     private final WatchStateHold hold;
     private final Clock clock;
+
+    /** Optional: null keeps the forecast-based low warnings while a forecast is hidden. */
+    private ForecastReliabilityProperties reliabilityProperties;
+
+    @Autowired(required = false)
+    void setReliabilityProperties(ForecastReliabilityProperties reliabilityProperties) {
+        this.reliabilityProperties = reliabilityProperties;
+    }
 
     @Autowired
     public WatchStripService(CgmFreshnessService cgmFreshness, HypoEventService hypoEvents,
@@ -111,6 +127,12 @@ public class WatchStripService {
                         st.iob(), st.cob(), st.nextCheckAt(), estimate))
                 .orElse(null);
         Optional<WatchStrip> shown = hold.apply(userId, fresh.get().timestamp(), resp.getCalculatedAt(), candidate);
+        if (forecastHidden(resp) && shown.isPresent() && shown.get() != candidate) {
+            // A held strip was decided from an earlier forecast; with this one hidden, show only what
+            // the rules produce now.
+            hold.clear(userId);
+            return Optional.ofNullable(candidate);
+        }
         return reconcileHighWithForecast(userId, resp, candidate, shown);
     }
 
@@ -148,8 +170,19 @@ public class WatchStripService {
         return twoHour != null && twoHour > HIGH_MMOL && fourHour != null && fourHour > HIGH_MMOL;
     }
 
+    /** The forecast isn't reliable enough to show (see {@link ForecastReliability}). */
+    static boolean forecastHidden(GlucoseCalculationsResponse resp) {
+        ForecastReliability r = resp.getForecastReliability();
+        return r != null && !r.shown();
+    }
+
+    private boolean keepLowWarnings() {
+        return reliabilityProperties == null || reliabilityProperties.isKeepLowWarnings();
+    }
+
     private Optional<WatchStrip> decide(UUID userId, GlucoseCalculationsResponse resp, double reading) {
         LocalDateTime now = resp.getCalculatedAt();
+        boolean hidden = forecastHidden(resp);
         List<PredictionPointDTO> forecast = resp.getPredictionPath();
         Double iob = resp.getActiveInsulinOnBoard();
         Double cob = resp.getActiveCarbsOnBoard();
@@ -177,7 +210,7 @@ public class WatchStripService {
 
         // 4. Fast carbs advised, or still landing.
         CarbAdvice advice = resp.getCarbAdvice();
-        if (advice != null) {
+        if (advice != null && (!hidden || keepLowWarnings())) {
             GlucosePoint lowPoint = new GlucosePoint(advice.minWithoutAt(), advice.minWithout());
             if (advice.state() == CarbAdvice.State.TAKE_NOW) {
                 return Optional.of(low(Reason.FORECAST_LOW,
@@ -192,14 +225,22 @@ public class WatchStripService {
         // 5. High and staying high: both the 2 h and the 4 h forecast above the high threshold.
         Double twoHour = resp.getTwoHourPrediction();
         Double fourHour = resp.getFourHourPrediction();
-        if (twoHour != null && twoHour > HIGH_MMOL && fourHour != null && fourHour > HIGH_MMOL) {
+        if (!hidden && twoHour != null && twoHour > HIGH_MMOL && fourHour != null && fourHour > HIGH_MMOL) {
             return Optional.of(high(userId, now, reading, resp.getCurrentGlucose(), fourHour, iob, cob));
         }
 
         // 6. Calm: a recent dose, meal or activity that is still acting.
         boolean acting = (iob != null && iob >= CALM_MIN_IOB) || (cob != null && cob >= CALM_MIN_COB);
         if (acting && hasRecentTrigger(userId, now)) {
-            return Optional.of(calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob));
+            WatchStrip calm = calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob);
+            if (hidden && !(calm.reason() == Reason.DIP_AHEAD && keepLowWarnings())) {
+                // What is acting, without the landing or a correction priced off the hidden forecast.
+                return Optional.of(calmStrip(Reason.WATCHING, null, null, now.plusMinutes(CHECK_MINUTES), iob, cob));
+            }
+            return Optional.of(calm);
+        }
+        if (hidden) {
+            return Optional.empty();
         }
 
         // 7. Nothing acting, but the forecast still lands above target by a dose worth taking: the goal

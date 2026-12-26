@@ -96,6 +96,22 @@ class WatchGlanceServiceTest {
     }
 
     @Test
+    void forecastHiddenAsUnreliable_noForecastOnTheWrist() {
+        libreUser(true);
+        reading(164, NOW.minusSeconds(120), 5, null);
+        when(calculations.calculateDashboard(any())).thenReturn(GlucoseCalculationsResponse.builder()
+                .twoHourPrediction(12.3)
+                .forecastReliability(new che.glucosemonitorbe.forecast.ForecastReliability(false, 0.0,
+                        java.util.List.of(che.glucosemonitorbe.forecast.ForecastReliability.Reason.UNEXPLAINED_CHANGE)))
+                .build());
+
+        WatchGlance glance = service.glance(USERNAME, BERLIN);
+
+        assertNull(glance.twoHourPredictionMmol());
+        assertNotNull(glance.reading());
+    }
+
+    @Test
     void libreUpstreamDown_isUpstreamDown() {
         libreUser(true);
         upstreamAvailable(false);

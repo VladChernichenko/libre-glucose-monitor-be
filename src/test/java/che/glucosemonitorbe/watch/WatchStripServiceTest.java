@@ -3,6 +3,7 @@ package che.glucosemonitorbe.watch;
 import che.glucosemonitorbe.assistant.advice.CarbAdvice;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.assistant.common.CgmReadingDTO;
+import che.glucosemonitorbe.config.ForecastReliabilityProperties;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
 import che.glucosemonitorbe.dto.HypoEventDTO;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
@@ -11,6 +12,7 @@ import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.exception.DosingRefusedException;
+import che.glucosemonitorbe.forecast.ForecastReliability;
 import che.glucosemonitorbe.hovorka.ActivityGains;
 import che.glucosemonitorbe.service.DigitalTwinService;
 import che.glucosemonitorbe.service.HypoEventService;
@@ -744,5 +746,98 @@ class WatchStripServiceTest {
         WatchStrip held = service.evaluate(USER, high(10.5, 11.1)).orElseThrow();
         assertThat(held.state()).isEqualTo(State.URGENT_HIGH);
         assertThat(held.landing().mmol()).isEqualTo(11.1);
+    }
+
+    // -- forecast hidden as unreliable ---------------------------------------------------------
+
+    private static final ForecastReliability HIDDEN = new ForecastReliability(false, 0.0,
+            List.of(ForecastReliability.Reason.UNEXPLAINED_CHANGE));
+
+    private static GlucoseCalculationsResponse hiddenForecast(GlucoseCalculationsResponse r) {
+        r.setForecastReliability(HIDDEN);
+        return r;
+    }
+
+    @Test
+    void hidden_highForecast_noBannerAndNoCorrectionPriced() {
+        assertThat(service.evaluate(USER, hiddenForecast(high(12.3, 11.8)))).isEmpty();
+        verify(calculator, never()).calculateForecastCorrection(anyString(), anyDouble(), anyDouble(),
+                anyDouble(), anyDouble(), anyDouble(), any());
+    }
+
+    @Test
+    void shownReliability_highForecastUnchanged() {
+        when(calculator.calculateForecastCorrection(USER.toString(), 6.0, 11.0, 5.55, 2.0, 0.0, NOW)).thenReturn(2.75);
+        GlucoseCalculationsResponse r = high(10.5, 11.0);
+        r.setForecastReliability(new ForecastReliability(true, 1.0, List.of()));
+        WatchStrip strip = service.evaluate(USER, r).orElseThrow();
+        assertThat(strip.reason()).isEqualTo(Reason.HIGH_FORECAST);
+        assertThat(strip.suggestion().units()).isEqualTo(2.5);
+    }
+
+    @Test
+    void hidden_idleLandingAboveTarget_noGreenCorrection() {
+        assertThat(service.evaluate(USER, hiddenForecast(resp(path(m -> m == 240 ? 9.8 : 8.0), 0.0, 0.0)))).isEmpty();
+        verify(calculator, never()).calculateForecastCorrection(anyString(), anyDouble(), anyDouble(),
+                anyDouble(), anyDouble(), anyDouble(), any());
+    }
+
+    @Test
+    void hidden_lowNowStillShown() {
+        reading(3.6);
+        WatchStrip strip = service.evaluate(USER, hiddenForecast(flat())).orElseThrow();
+        assertThat(strip.reason()).isEqualTo(Reason.LOW_NOW);
+    }
+
+    @Test
+    void hidden_carbAdviceKeptByDefault() {
+        CarbAdvice advice = new CarbAdvice(CarbAdvice.State.TAKE_NOW, 15, 3.8, NOW.plusMinutes(50), 5.2,
+                List.of(), List.of(), NOW.plusMinutes(15), null);
+        GlucoseCalculationsResponse r = hiddenForecast(flat());
+        r.setCarbAdvice(advice);
+        assertThat(service.evaluate(USER, r).orElseThrow().reason()).isEqualTo(Reason.FORECAST_LOW);
+    }
+
+    @Test
+    void hidden_carbAdviceDropped_whenLowWarningsAreNotKept() {
+        ForecastReliabilityProperties props = new ForecastReliabilityProperties();
+        props.setKeepLowWarnings(false);
+        service.setReliabilityProperties(props);
+        CarbAdvice advice = new CarbAdvice(CarbAdvice.State.TAKE_NOW, 15, 3.8, NOW.plusMinutes(50), 5.2,
+                List.of(), List.of(), NOW.plusMinutes(15), null);
+        GlucoseCalculationsResponse r = hiddenForecast(flat());
+        r.setCarbAdvice(advice);
+        assertThat(service.evaluate(USER, r)).isEmpty();
+    }
+
+    @Test
+    void hidden_whileSomethingActs_watchingWithoutLandingOrCorrection() {
+        notesAre(note(24, 2.0, Note.TYPE_NORMAL, 50));
+        WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 240 ? 9.8 : 8.0), 2.6, 11.0)))
+                .orElseThrow();
+        assertThat(strip.state()).isEqualTo(State.CALM);
+        assertThat(strip.reason()).isEqualTo(Reason.WATCHING);
+        assertThat(strip.landing()).isNull();
+        assertThat(strip.suggestion().kind()).isEqualTo(Kind.NO_ACTION);
+        assertThat(strip.nextCheckAt()).isEqualTo(NOW.plusMinutes(15));
+    }
+
+    @Test
+    void hidden_dipAheadKept() {
+        notesAre(note(0, 4.0, Note.TYPE_NORMAL, 60));
+        WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 90 ? 4.2 : 5.5), 1.5, 0.0)))
+                .orElseThrow();
+        assertThat(strip.reason()).isEqualTo(Reason.DIP_AHEAD);
+    }
+
+    @Test
+    void hidden_heldHighBannerDropsAtOnce() {
+        // A high strip without a dose is held for anti-flicker (the readings disagree, so it is refused).
+        notesAre(note(0, 4.0, Note.TYPE_NORMAL, 30));
+        readingStoredAt(9.7, 2);
+        assertThat(service.evaluate(USER, high(11.0, 12.2)).orElseThrow().state()).isEqualTo(State.URGENT_HIGH);
+
+        readingStoredAt(9.7, -3);
+        assertThat(service.evaluate(USER, hiddenForecast(high(11.0, 12.2)))).isEmpty();
     }
 }

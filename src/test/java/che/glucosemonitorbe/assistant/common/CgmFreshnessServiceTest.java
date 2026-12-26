@@ -196,4 +196,26 @@ class CgmFreshnessServiceTest {
         assertThat(CgmFreshnessService.isStale(Optional.of(sixteen), NOW)).isTrue();
         assertThat(CgmFreshnessService.isStale(Optional.empty(), NOW)).isTrue();
     }
+
+    @Test
+    @DisplayName("recent low: the lowest reading in the lookback before the fresh newest one")
+    void recentLow_lowestInWindow() {
+        newestReadingAgeMinutes(2);
+        long newestMs = NOW.minus(Duration.ofMinutes(2)).toEpochMilli();
+        long fromMs = newestMs - Duration.ofMinutes(120).toMillis();
+        when(readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(userId, fromMs, newestMs)).thenReturn(List.of(
+                CgmReading.builder().userId(userId).sgv(140).dateTimestamp(fromMs + 60_000).build(),
+                CgmReading.builder().userId(userId).sgv(77).dateTimestamp(newestMs - 50 * 60_000).build(),
+                CgmReading.builder().userId(userId).sgv(null).dateTimestamp(newestMs - 40 * 60_000).build(),
+                CgmReading.builder().userId(userId).sgv(164).dateTimestamp(newestMs).build()));
+        assertThat(service.recentLowMmol(userId, NOW, Duration.ofMinutes(120)).getAsDouble())
+                .isCloseTo(77 / 18.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("recent low: empty when the newest reading is stale")
+    void recentLow_emptyWhenStale() {
+        newestReadingAgeMinutes(16);
+        assertThat(service.recentLowMmol(userId, NOW, Duration.ofMinutes(120))).isEmpty();
+    }
 }

@@ -3,6 +3,7 @@ package che.glucosemonitorbe.service;
 import che.glucosemonitorbe.assistant.advice.CarbAdviceService;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
+import che.glucosemonitorbe.config.ForecastReliabilityProperties;
 import che.glucosemonitorbe.domain.CarbsEntry;
 import che.glucosemonitorbe.domain.InsulinDose;
 import che.glucosemonitorbe.domain.PredictionEngine;
@@ -14,6 +15,7 @@ import che.glucosemonitorbe.empirical.EmpiricalForecastCone;
 import che.glucosemonitorbe.empirical.EmpiricalTwinEngine;
 import che.glucosemonitorbe.empirical.EmpiricalTwinParams;
 import che.glucosemonitorbe.entity.Note;
+import che.glucosemonitorbe.forecast.ForecastReliability;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.CgmDeviationModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
@@ -122,6 +124,10 @@ public class GlucoseCalculationsService {
     @Lazy
     @Autowired(required = false)
     private SickModeService sickModeService;
+
+    /** Optional: hides a forecast that isn't reliable (null = never hidden). */
+    @Autowired(required = false)
+    private ForecastReliabilityProperties forecastReliabilityProperties;
 
     /** Lazy and optional: the stored CGM trend, for requests that carry none (web, alerts, chat). */
     @Lazy
@@ -369,7 +375,13 @@ public class GlucoseCalculationsService {
             }
         }
 
+        boolean whatIf = request.getProspectiveNotes() != null && !request.getProspectiveNotes().isEmpty();
+        ForecastReliability reliability = whatIf ? null : assessReliability(userUUID, request, currentTime,
+                recentNotes, activeCOB, activeIOB, predictedGlucose, engine == PredictionEngine.BOTH
+                        ? twoHourOf(empiricalPath, twoHourIndex) : null);
+
         return GlucoseCalculationsResponse.builder()
+                .forecastReliability(reliability)
                 .activeCarbsOnBoard(Math.round(activeCOB * 10.0) / 10.0)
                 .activeCarbsUnit("g")
                 .activeInsulinOnBoard(Math.round(activeIOB * 100.0) / 100.0)
@@ -392,6 +404,57 @@ public class GlucoseCalculationsService {
                 // user's own, rather than presenting it as if it were calibrated to them.
                 .uncalibratedDosingInputs(uncalibratedDosingInputs(userSettings, currentTime))
                 .build();
+    }
+
+    /**
+     * Whether this forecast is reliable enough to show ({@link ForecastReliability}). Null when the
+     * check is off. Never fails the forecast: a lookup error leaves that input unknown, and an
+     * unknown input never hides a forecast on its own.
+     *
+     * @param otherTwoHour the empirical engine's 2 h value when the user runs BOTH engines, else null
+     */
+    private ForecastReliability assessReliability(UUID userId, GlucoseCalculationsRequest request,
+                                                  LocalDateTime now, List<Note> recentNotes,
+                                                  double cob, double iob, double twoHour, Double otherTwoHour) {
+        ForecastReliabilityProperties props = forecastReliabilityProperties;
+        if (props == null || !props.isEnabled() || request.getCurrentGlucose() == null) {
+            return null;
+        }
+        LocalDateTime inputsSince = now.minusMinutes(props.getInputLookbackMinutes());
+        LocalDateTime reboundSince = now.minusMinutes(props.getReboundLookbackMinutes());
+        boolean inputsLogged = false;
+        boolean carbsSinceLow = false;
+        for (Note n : recentNotes) {
+            LocalDateTime t = n.getTimestamp();
+            if (t == null || t.isAfter(now)) continue;
+            boolean carbs = n.getCarbs() != null && n.getCarbs() > 0;
+            boolean rapid = n.getInsulin() != null && n.getInsulin() > 0 && !n.isLongActing();
+            if (!t.isBefore(inputsSince) && (carbs || rapid || n.isActivity())) inputsLogged = true;
+            if (!t.isBefore(reboundSince) && carbs) carbsSinceLow = true;
+        }
+        Double recentLow = null;
+        if (cgmFreshnessService != null) {
+            try {
+                java.util.OptionalDouble low = cgmFreshnessService.recentLowMmol(userId, Instant.now(),
+                        Duration.ofMinutes(props.getReboundLookbackMinutes()));
+                if (low.isPresent()) recentLow = low.getAsDouble();
+            } catch (RuntimeException e) {
+                log.warn("Recent CGM low unavailable for user={}: {}", userId, e.getMessage(), e);
+            }
+        }
+        ForecastReliability.Inputs in = new ForecastReliability.Inputs(request.getCurrentTrendMmolPerMin(),
+                request.getCurrentGlucose(), recentLow, inputsLogged, carbsSinceLow, cob, iob, twoHour, otherTwoHour);
+        ForecastReliability verdict = ForecastReliability.assess(in, props.thresholds());
+        if (!verdict.shown()) {
+            log.info("Forecast hidden for user={}: score={} reasons={} trend={} low={} logged={}",
+                    userId, verdict.score(), verdict.reasons(), request.getCurrentTrendMmolPerMin(), recentLow, inputsLogged);
+        }
+        return verdict;
+    }
+
+    private static Double twoHourOf(List<PredictionPointDTO> path, int twoHourIndex) {
+        if (path == null || path.isEmpty()) return null;
+        return path.get(Math.max(0, Math.min(twoHourIndex, path.size() - 1))).getPredictedGlucose();
     }
 
     // ---
