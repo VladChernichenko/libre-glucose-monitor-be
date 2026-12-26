@@ -217,6 +217,40 @@ class GlucoseCalculationsServiceTest {
         assertThat(r.getForecastReliability().reasons()).isEmpty();
     }
 
+    private void scoredChecks(int checks) throws Exception {
+        che.glucosemonitorbe.assistant.snapshot.HitRateService rates =
+                mock(che.glucosemonitorbe.assistant.snapshot.HitRateService.class);
+        when(rates.hitRate(any(), any())).thenReturn(
+                new che.glucosemonitorbe.assistant.snapshot.HitRateService.HitRate(checks, checks, null));
+        Field f = GlucoseCalculationsService.class.getDeclaredField("hitRateService");
+        f.setAccessible(true);
+        f.set(service, rates);
+    }
+
+    @Test
+    void reliability_newUserWithTwoCheckedForecasts_isHiddenAsLearning() throws Exception {
+        stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        scoredChecks(2);
+
+        GlucoseCalculationsResponse r = service.calculateGlucoseData(risingAt(7.6, 0.0));
+
+        assertThat(r.getForecastReliability().shown()).isFalse();
+        assertThat(r.getForecastReliability().reasons())
+                .containsExactly(che.glucosemonitorbe.forecast.ForecastReliability.Reason.LEARNING);
+        // Still computed, so snapshots keep being frozen and checked while the app learns.
+        assertThat(r.getPredictionPath()).isNotEmpty();
+    }
+
+    @Test
+    void reliability_twentyCheckedForecasts_learningGateOpen() throws Exception {
+        stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
+        reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
+        scoredChecks(20);
+
+        assertThat(service.calculateGlucoseData(risingAt(7.6, 0.0)).getForecastReliability().shown()).isTrue();
+    }
+
     @Test
     void reliability_switchedOffOrWhatIf_notAssessed() throws Exception {
         stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);

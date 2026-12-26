@@ -75,6 +75,14 @@ public class TwinForecastHistoryService {
     private final ForecastSnapshotRepository snapshotRepository;
     private final ObjectMapper objectMapper;
 
+    /** Optional: the learning gate's check count (null = never gated). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private che.glucosemonitorbe.assistant.snapshot.HitRateService hitRateService;
+
+    /** Optional: the learning gate's threshold (null = never gated). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private che.glucosemonitorbe.config.ForecastReliabilityProperties reliabilityProperties;
+
     /** Notes with a live snapshot, logged in the last {@code days} days, oldest first. */
     public List<ForecastAnchorDTO> anchors(UUID userId, int days) {
         int d = Math.max(1, Math.min(MAX_DAYS, days));
@@ -93,8 +101,21 @@ public class TwinForecastHistoryService {
                 .toList();
     }
 
-    /** The frozen forecast of one of the user's notes; 404 when it has no live snapshot. */
+    /**
+     * The frozen forecast of one of the user's notes; 404 when it has no live snapshot. While too few
+     * of the user's forecasts are checked (the learning gate of {@code app.forecast-reliability}) the
+     * forecast is left out and only the CGM, the markers and the actuals are returned.
+     */
     public AnchorForecastDTO forecast(UUID userId, UUID noteId) {
+        AnchorForecastDTO full = frozenForecast(userId, noteId);
+        if (reliabilityProperties == null || hitRateService == null || !reliabilityProperties.isEnabled()) return full;
+        int needed = reliabilityProperties.getMinChecksToForecast();
+        if (needed <= 0) return full;
+        int checks = hitRateService.hitRate(userId, java.time.Instant.now()).checks();
+        return checks < needed ? full.learning(checks, needed) : full;
+    }
+
+    private AnchorForecastDTO frozenForecast(UUID userId, UUID noteId) {
         ZoneId zone = zone(userId);
         LocalDateTime now = LocalDateTime.now(zone);
         Note anchor = noteRepository.findByIdAndUserId(noteId, userId)

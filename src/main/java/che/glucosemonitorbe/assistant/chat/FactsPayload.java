@@ -19,6 +19,31 @@ public record FactsPayload(String language, String now, State state, ForecastAcc
                            List<TurnFacts> turns) {
 
     /**
+     * Too few of the user's forecasts are checked to know how well the app forecasts them:
+     * {@code forecastAccuracy} is present with no percent.
+     */
+    public boolean learning() {
+        return forecastAccuracy != null && forecastAccuracy.percent() == null;
+    }
+
+    /**
+     * These facts with no forecast numbers while {@link #learning()}: the app doesn't know the user well
+     * enough to forecast them yet. The lowest point stays only where it explains a dose withheld for a
+     * low (the calculator's refusal), which is a low warning rather than a forecast to plan around.
+     */
+    public FactsPayload withoutForecastWhileLearning() {
+        if (!learning()) return this;
+        State s = state == null ? null
+                : state.toBuilder().forecastIn2h(null).forecastLowest4h(null).forecastHighest4h(null).build();
+        PlanFacts p = plan == null ? null : plan.toBuilder()
+                .forecastPeak(null)
+                .forecastLowest(plan.calculatorRefused() != null ? plan.forecastLowest() : null)
+                .forecastHours(plan.calculatorRefused() != null ? plan.forecastHours() : null)
+                .build();
+        return new FactsPayload(language, now, s, forecastAccuracy, p, history, episodes, banner, citations, turns);
+    }
+
+    /**
      * How often the digital twin's forecast has been right (the "Twin N%" pill): {@code hits} of
      * {@code checks} +1 h/+2 h forecast checks within 2 mmol/L-ish tolerance over the last
      * {@code windowDays} days, as a rounded {@code percent}.
@@ -41,7 +66,7 @@ public record FactsPayload(String language, String now, State state, ForecastAcc
                         Double forecastIn2h, Double forecastLowest4h, Double forecastHighest4h) {}
 
     /** The meal plan being explained; dose/pause fields are null when stale or refused. */
-    @Builder
+    @Builder(toBuilder = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PlanFacts(String meal, Double carbs, Double carbsLow, Double carbsHigh, Double fat, Double protein,
                             Double fiber, Double massG, Double gi, String pattern, Boolean noFreshCgmReading,

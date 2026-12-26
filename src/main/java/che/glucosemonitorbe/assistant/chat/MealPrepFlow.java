@@ -136,7 +136,8 @@ public class MealPrepFlow {
                     .forecastAccuracy(accuracy)
                     .plan(FactsService.plan(plan, description))
                     .episodes(episodes)
-                    .build();
+                    .build()
+                    .withoutForecastWhileLearning();
             GuardedReplyService.Result r = guardedReply.reply(userId, facts,
                     offending -> AssistantPrompts.plan(facts, offending),
                     () -> AssistantPrompts.planTemplate(facts), language, tracked::gone, true);

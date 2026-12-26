@@ -192,8 +192,9 @@ app:
     personal-food-response-enabled: ${APP_FEATURES_PERSONAL_FOOD_RESPONSE_ENABLED:true}
 
   # Hide the forecast, its 2 h number, the high-ahead banner and any correction when the forecast
-  # isn't reliable (ForecastReliability): glucose moving fast with nothing logged, or rising out of a
-  # low with no carbs logged. Lows from the current reading always show. All keys optional.
+  # isn't reliable (ForecastReliability): glucose moving fast with nothing logged, rising out of a
+  # low with no carbs logged, or too few past forecasts checked to know the user yet. Lows from the
+  # current reading always show. All keys optional.
   forecast-reliability:
     enabled: ${APP_FORECAST_RELIABILITY_ENABLED:true}
     # While hidden, keep the forecast-based low warnings (fast carbs advised, dip ahead).
@@ -204,6 +205,8 @@ app:
     input-lookback-minutes: 180
     rebound-lookback-minutes: 120
     low-mmol: 4.5
+    # No forecast until this many of the user's forecasts were checked against the CGM (0 = off).
+    min-checks-to-forecast: ${APP_FORECAST_RELIABILITY_MIN_CHECKS_TO_FORECAST:20}
 
   # Glycemic event engine (spec 2026-09-30). All keys optional - defaults live in GlycemicEventProperties.
   glycemic-events:

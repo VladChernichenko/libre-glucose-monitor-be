@@ -250,4 +250,46 @@ class UserSettingsServiceTest {
         assertEquals(2.0, row.getCsfNight());
         assertEquals(2.0, new UserSettings().getCsfLunch());
     }
+
+    @Test
+    void recordClientZone_newUserWithoutASettingsRow_getsARowWithTheZoneAndTheDefaults() {
+        // 2026-12-26: a new user's zone was dropped, so forecasts frozen at a log ran on UTC wall time.
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.empty());
+
+        service.recordClientZone(userId, "Asia/Tbilisi", 240);
+
+        org.mockito.ArgumentCaptor<che.glucosemonitorbe.entity.UserSettings> saved =
+                org.mockito.ArgumentCaptor.forClass(che.glucosemonitorbe.entity.UserSettings.class);
+        verify(repository).save(saved.capture());
+        assertEquals(userId, saved.getValue().getUserId());
+        assertEquals("Asia/Tbilisi", saved.getValue().getTimezone());
+        assertEquals(240, saved.getValue().getUtcOffsetMinutes());
+        // The same values getUserSettings served without a row, so nothing about dosing changes.
+        assertEquals(1.0, saved.getValue().getIsf());
+        assertEquals(che.glucosemonitorbe.entity.UserSettings.DEFAULT_CSF, saved.getValue().getCsfLunch());
+        assertEquals(45, saved.getValue().getCarbHalfLife());
+        assertEquals(240, saved.getValue().getMaxCOBDuration());
+    }
+
+    @Test
+    void recordClientZone_existingRow_keepsItsSettings() {
+        UUID userId = UUID.randomUUID();
+        che.glucosemonitorbe.entity.UserSettings row = new che.glucosemonitorbe.entity.UserSettings();
+        row.setUserId(userId);
+        row.setIsf(2.4);
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(row));
+
+        service.recordClientZone(userId, "Asia/Tbilisi", null);
+
+        verify(repository).save(row);
+        assertEquals("Asia/Tbilisi", row.getTimezone());
+        assertEquals(2.4, row.getIsf());
+    }
+
+    @Test
+    void recordClientZone_nothingToRecord_writesNothing() {
+        service.recordClientZone(UUID.randomUUID(), null, null);
+        verify(repository, never()).save(any());
+    }
 }

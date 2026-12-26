@@ -139,4 +139,39 @@ class ForecastReliabilityTest {
         assertThat(ForecastReliability.ramp(1.0, 2.0, 2.0)).isEqualTo(0.0);
         assertThat(ForecastReliability.ramp(2.0, 2.0, 2.0)).isEqualTo(1.0);
     }
+
+    // -- learning: too few of the user's forecasts checked ---------------------------------------
+
+    private static Inputs steadyWithChecks(Integer checks) {
+        return new Inputs(0.0, 7.0, null, true, false, 20, 1.0, 8.0, null, checks);
+    }
+
+    @Test
+    void newUserWithTwoCheckedForecasts_isHidden_evenWhenEverythingElseLooksFine() {
+        ForecastReliability r = assess(steadyWithChecks(2));
+        assertThat(r.shown()).isFalse();
+        assertThat(r.score()).isEqualTo(0.0);
+        assertThat(r.reasons()).containsExactly(Reason.LEARNING);
+    }
+
+    @Test
+    void learningGate_opensAtExactlyTwentyChecks() {
+        assertThat(assess(steadyWithChecks(19)).shown()).isFalse();
+        assertThat(assess(steadyWithChecks(20)).shown()).isTrue();
+        assertThat(assess(steadyWithChecks(20)).reasons()).isEmpty();
+    }
+
+    @Test
+    void unknownCheckCount_orGateOff_neverHides() {
+        assertThat(assess(steadyWithChecks(null)).shown()).isTrue();
+        Thresholds off = new Thresholds(0.5, 0.04, 0.09, 5, 0.3, 4.5, 1, 3, 2, 4, 0);
+        assertThat(ForecastReliability.assess(steadyWithChecks(0), off).shown()).isTrue();
+    }
+
+    @Test
+    void learningListedBesideOtherReasons() {
+        ForecastReliability r = assess(new Inputs(0.100, 9.1, 4.3, false, false, 0, 0, 12.3, null, 2));
+        assertThat(r.reasons()).containsExactlyInAnyOrder(
+                Reason.UNEXPLAINED_CHANGE, Reason.REBOUND_AFTER_LOW, Reason.LEARNING);
+    }
 }
