@@ -19,7 +19,8 @@ import java.util.TreeSet;
  *
  * <h3>Known limits (by design of the model, not of the port)</h3>
  * <ul>
- *   <li>Basal is assumed to hold glucose flat; dawn rise and afternoon creep are unmodelled.</li>
+ *   <li>Basal is assumed to hold glucose flat. The dawn window carries {@code driftDawn} once that
+ *       has been fitted for the user; afternoon creep is still unmodelled.</li>
  *   <li>Heat exposure is logged but not modelled.</li>
  * </ul>
  */
@@ -74,6 +75,10 @@ public final class EmpiricalTwinEngine {
      * rather than extrapolating a three-hour ride.
      */
     public static final double WALK_LATE_MAX_SCALE = 2.0;
+    /** Start of the dawn window on the user's own clock [hour of day]. */
+    public static final int DAWN_START_H = 0;
+    /** End of the dawn window on the user's own clock [hour of day]. */
+    public static final int DAWN_END_H = 10;
 
     private EmpiricalTwinEngine() {}
 
@@ -189,7 +194,7 @@ public final class EmpiricalTwinEngine {
             // insulin-sensitivity multiplier during/after walks (walkBoost = 1 -> off)
             double sens = 1 + (p.walkBoost() - 1) * walkFactor(mid, walks, p.walkTail());
 
-            g += p.drift() * STEP_MIN / 60.0;
+            g += (p.drift() + p.driftDawn() * dawnFactor(mid)) * STEP_MIN / 60.0;
             // whatever the logged events do not explain, fading out over trendDecayMin
             g += deviationMgdlPerMin * trendWeight(dt, p.trendDecayMin()) * STEP_MIN;
             // muscles using glucose directly while walking, fading over walkDropTail h afterwards
@@ -282,6 +287,25 @@ public final class EmpiricalTwinEngine {
         double a = 2 * tau / td;
         double s = 1 / (1 - a + (1 + a) * Math.exp(-td / tau));
         return 1 - s * (1 - a) * ((t * t / (tau * td * (1 - a)) - t / tau - 1) * Math.exp(-t / tau) + 1);
+    }
+
+    /**
+     * 1 inside the dawn window, 0 outside it, for a time in minutes on the model's clock.
+     *
+     * <p>Over 4193 days of closed-loop data, basal insulin need was high between
+     * {@value #DAWN_START_H}:00 and {@value #DAWN_END_H}:00 and low for the rest of the day
+     * (Karakus et al., J Diabetes Sci Technol 2024, doi:10.1177/19322968221106194), consistent with
+     * the dawn and reverse-dawn phenomena. The empirical twin otherwise assumes basal holds glucose
+     * flat, so an overnight forecast reads flat through the hours when need is highest.</p>
+     *
+     * <p>The model's clock is the user's own wall clock: {@code EmpiricalEventMapper.epochMs} puts
+     * local wall time onto a UTC clock, so the hour read off it is the local hour. A caller that
+     * passes true UTC epochs instead - the golden fixtures do - gets the wrong hour here, which is
+     * harmless only while {@code driftDawn} is 0.</p>
+     */
+    public static double dawnFactor(double minutesOnTheModelClock) {
+        double hour = Math.floorMod((long) Math.floor(minutesOnTheModelClock / 60), 24L);
+        return hour >= DAWN_START_H && hour < DAWN_END_H ? 1 : 0;
     }
 
     /**
