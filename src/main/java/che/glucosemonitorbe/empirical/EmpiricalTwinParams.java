@@ -81,7 +81,9 @@ public record EmpiricalTwinParams(
         double alcDelayH,
         double alcSpreadH,
         double fatCarbEquiv,
-        double driftDawn
+        double driftDawn,
+        double carbSizeMag,
+        double carbSizeSlow
 ) {
     /**
      * Fade-out of the carried CGM trend deviation used by a live forecast [min]: the deviation
@@ -177,6 +179,7 @@ public record EmpiricalTwinParams(
      */
     public static final double LIVE_FAT_CARB_EQUIV = 0.2;
 
+
     /** The v2.4 values of {@code params.json}. */
     public static EmpiricalTwinParams defaults() {
         return new EmpiricalTwinParams(
@@ -189,6 +192,7 @@ public record EmpiricalTwinParams(
                 40, 0,
                 0, 0,
                 2, 8,
+                0, 0,
                 0, 0);
     }
 
@@ -249,7 +253,8 @@ public record EmpiricalTwinParams(
                 alcDrop, drift,
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
-                fatCarbEquiv, Double.isFinite(mgdlPerHour) ? mgdlPerHour : driftDawn);
+                fatCarbEquiv, Double.isFinite(mgdlPerHour) ? mgdlPerHour : driftDawn,
+                carbSizeMag, carbSizeSlow);
     }
 
     /**
@@ -269,12 +274,81 @@ public record EmpiricalTwinParams(
                 alcDrop, drift,
                 trendDecayMin, walkLateDrop,
                 alcDelayH, alcSpreadH,
-                value, driftDawn);
+                value, driftDawn,
+                carbSizeMag, carbSizeSlow);
     }
 
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
                                               double newAlcDelayH, double newAlcSpreadH) {
         return withLiveTerms(newTrendDecayMin, newWalkLateDrop, newAlcDelayH, newAlcSpreadH, walkBoost);
+    }
+
+    /**
+     * These parameters with a very large meal's carbs arriving more slowly, its absorption peak
+     * stretched by up to {@code fraction} on the ramp from
+     * {@code EmpiricalTwinEngine.CARB_LARGE_REF_G} to {@code EmpiricalTwinEngine.CARB_LARGE_G}.
+     * An unusable or negative value keeps the one in force; 0 restores the v2.4 timing.
+     *
+     * <p>In the trial behind {@code EmpiricalTwinEngine.CARB_SMALL_G}, the 150 g breakfast's
+     * excursion pattern differed from every smaller meal: its lowest excursion was 0 to 2 h and its
+     * highest 3.5 to 5 h (Cordon et al., <i>Diabet Med</i> 2022, doi:10.1111/dme.14675). A
+     * 35-minute absorption peak cannot make that shape, which is why this parameter exists.</p>
+     *
+     * <p><strong>It cannot be used on its own.</strong> With a 150 g meal dosed at this user's
+     * breakfast ratio, stretching the peak by half takes the forecast to 2.66 mmol/L and doubling
+     * it to below zero, because the delay leaves a 21 U dose unopposed; the trial's 150 g arm had
+     * the second-lowest rate of hypoglycaemia of its four. Raising {@link #carbSizeMag} alongside
+     * it does not rescue the shape either: at a stretch of half and a magnitude of 0.2 the forecast
+     * is still climbing at 7 h. Reproducing that curve needs the meal's insulin spread out too,
+     * which is a dosing change and the remedy the paper itself proposes, so fit the two
+     * coefficients together against real meals of this size and not from the paper.</p>
+     *
+     * <p>Only the main curve is stretched. A fatty meal's slow share is governed by
+     * {@link #kSlow}, which is about the fat rather than the size, and liquid sugar is left
+     * alone: the trial used solid breakfasts.</p>
+     */
+    public EmpiricalTwinParams withCarbSizeSlow(double fraction) {
+        double value = Double.isFinite(fraction) && fraction >= 0 ? fraction : carbSizeSlow;
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                trendDecayMin, walkLateDrop,
+                alcDelayH, alcSpreadH,
+                fatCarbEquiv, driftDawn,
+                carbSizeMag, value);
+    }
+
+    /**
+     * These parameters with the smallest and largest meals raising glucose by up to
+     * {@code fraction} more per gram than the middle of the range. An unusable or negative value
+     * keeps the one in force; 0 keeps the carb term linear in quantity.
+     *
+     * <p>There is deliberately no population value to pass here, only the shape. The trial that
+     * found the non-linearity reported which meal sizes needed a stronger ratio, not by how much
+     * (Cordon et al., <i>Diabet Med</i> 2022, doi:10.1111/dme.14675), and a figure invented here
+     * would move suggested doses for this user's smallest snacks. Fit it from his own anchors: group
+     * them into 20 g and under, 50 to 100 g, and 150 g and over, and read off how much the forecast
+     * under-reads at the two ends relative to the middle.</p>
+     */
+    public EmpiricalTwinParams withCarbSizeMag(double fraction) {
+        double value = Double.isFinite(fraction) && fraction >= 0 ? fraction : carbSizeMag;
+        return new EmpiricalTwinParams(
+                isf, crBreakfast, crLunch, crDinner, crNight, csf,
+                dia, peak,
+                kMeal, kFast, kFruit,
+                giPow, giMag, oneU,
+                kSlow, fatSlow,
+                walkBoost, walkDrop, walkDropTail, walkTail,
+                alcDrop, drift,
+                trendDecayMin, walkLateDrop,
+                alcDelayH, alcSpreadH,
+                fatCarbEquiv, driftDawn,
+                value, carbSizeSlow);
     }
 
     private EmpiricalTwinParams withLiveTerms(double newTrendDecayMin, double newWalkLateDrop,
@@ -290,7 +364,8 @@ public record EmpiricalTwinParams(
                 alcDrop, drift,
                 newTrendDecayMin, newWalkLateDrop,
                 newAlcDelayH, newAlcSpreadH,
-                fatCarbEquiv, driftDawn);
+                fatCarbEquiv, driftDawn,
+                carbSizeMag, carbSizeSlow);
     }
 
     /** The carb ratio for a meal at {@code localHour}: that clock hour's meal window, lunch's if none. */
@@ -354,7 +429,8 @@ public record EmpiricalTwinParams(
                 d.alcDrop(), d.drift(),
                 d.trendDecayMin(), d.walkLateDrop(),
                 d.alcDelayH(), d.alcSpreadH(),
-                d.fatCarbEquiv(), d.driftDawn());
+                d.fatCarbEquiv(), d.driftDawn(),
+                d.carbSizeMag(), d.carbSizeSlow());
     }
 
     /**
