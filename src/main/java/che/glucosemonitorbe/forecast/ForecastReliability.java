@@ -25,8 +25,17 @@ import java.util.List;
  *
  * <p>Pure: no clock, no I/O. A check that lacks its input (an unknown trend, no recent low, no
  * second engine) gives 1, so missing data never hides a forecast on its own.</p>
+ *
+ * @param goodMeals       meals the forecast got right so far, so the app can show the learning progress;
+ *                        null when unknown or there is no learning gate
+ * @param goodMealsNeeded how many the learning gate asks for; null together with {@code goodMeals}
  */
-public record ForecastReliability(boolean shown, double score, List<Reason> reasons) {
+public record ForecastReliability(boolean shown, double score, List<Reason> reasons,
+                                  Integer goodMeals, Integer goodMealsNeeded) {
+
+    public ForecastReliability(boolean shown, double score, List<Reason> reasons) {
+        this(shown, score, reasons, null, null);
+    }
 
     public enum Reason { UNEXPLAINED_CHANGE, REBOUND_AFTER_LOW, MODELS_DISAGREE, LEARNING }
 
@@ -104,7 +113,9 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
         List<Reason> reasons = below.stream().map(Factor::reason).toList();
 
         double rounded = Math.round(score * 100.0) / 100.0;
-        return new ForecastReliability(score >= t.minScore() - EPS, rounded, reasons);
+        boolean counted = in.goodMeals() != null && t.minGoodMealsToForecast() > 0;
+        return new ForecastReliability(score >= t.minScore() - EPS, rounded, reasons,
+                counted ? in.goodMeals() : null, counted ? t.minGoodMealsToForecast() : null);
     }
 
     private record Factor(Reason reason, double value) {}

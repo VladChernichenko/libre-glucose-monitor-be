@@ -174,4 +174,18 @@ class ForecastReliabilityTest {
         assertThat(r.reasons()).containsExactlyInAnyOrder(
                 Reason.UNEXPLAINED_CHANGE, Reason.REBOUND_AFTER_LOW, Reason.LEARNING);
     }
+
+    @Test
+    void verdictCarriesTheLearningProgress() {
+        ForecastReliability r = assess(steadyWithGoodMeals(3));
+        assertThat(r.goodMeals()).isEqualTo(3);
+        assertThat(r.goodMealsNeeded()).isEqualTo(10);
+    }
+
+    @Test
+    void noProgress_whenTheCountIsUnknown() {
+        ForecastReliability r = assess(steadyWithGoodMeals(null));
+        assertThat(r.goodMeals()).isNull();
+        assertThat(r.goodMealsNeeded()).isNull();
+    }
 }
