@@ -34,9 +34,6 @@ public class MealNutritionResolver {
     /** Up to this weight an oat item is the dry portion (a cooked bowl weighs 200 g or more). */
     static final double DRY_OATS_MAX_G = 120.0;
     static final double ASSUMED_PORTION_CONFIDENCE = 0.3;
-    /** A baked pizza with toppings per cm² (about 500 g at 30 cm), and the slices it is usually cut into. */
-    static final double PIZZA_G_PER_CM2 = 0.7;
-    static final int PIZZA_SLICES = 8;
     /** Assumed when neither a diameter nor the model's weight is there. */
     static final double PIZZA_DIAMETER_CM = 30.0;
 
@@ -87,8 +84,9 @@ public class MealNutritionResolver {
 
     private List<FoodPortion> recognize(byte[] data, String contentType, String description,
                                         NotePhotoStorageService.PhotoObject second) {
-        return recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType, description,
-                second == null ? null : second.data(), second == null ? null : second.contentType());
+        return PizzaSlices.apply(recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType,
+                description, second == null ? null : second.data(),
+                second == null ? null : second.contentType()), description);
     }
 
     private NutritionSnapshot fromPhoto(String photoKey, String description,
@@ -123,8 +121,7 @@ public class MealNutritionResolver {
         boolean pizza = i.name().toLowerCase(java.util.Locale.ROOT).contains("pizza");
         if (pizza && (i.diameterCm() != null || i.piecesGrams() == null)) {
             double diameter = i.diameterCm() != null ? i.diameterCm() : PIZZA_DIAMETER_CM;
-            double area = Math.PI * diameter * diameter / 4.0;
-            return i.pieces() * area * PIZZA_G_PER_CM2 / PIZZA_SLICES;
+            return PizzaSlices.grams(i.pieces(), diameter);
         }
         OptionalDouble uniform = recognizer.uniformPieceGrams(label(i), i.pieces());
         if (uniform.isPresent()) return uniform.getAsDouble();
