@@ -208,8 +208,8 @@ app:
     input-lookback-minutes: 180
     rebound-lookback-minutes: 120
     low-mmol: 4.5
-    # No forecast until this many of the user's forecasts were checked against the CGM (0 = off).
-    min-checks-to-forecast: ${APP_FORECAST_RELIABILITY_MIN_CHECKS_TO_FORECAST:20}
+    # No forecast until this many of the user's meals were forecast right, at 1 h and 2 h (0 = off).
+    min-good-meals-to-forecast: ${APP_FORECAST_RELIABILITY_MIN_GOOD_MEALS_TO_FORECAST:10}
 
   # Glycemic event engine (spec 2026-09-30). All keys optional - defaults live in GlycemicEventProperties.
   glycemic-events:

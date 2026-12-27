@@ -38,14 +38,14 @@ public class ForecastReliabilityProperties {
     private double disagreeStartMmol = 2.0;
     private double disagreeFullMmol = 4.0;
     /**
-     * No forecast until this many of the user's forecast checks are scored (the Twin hit rate's count):
-     * a new user, or one with little data, is not known well enough to forecast. 0 turns the gate off.
+     * No forecast until this many of the user's meals were forecast right, at both 1 h and 2 h: until then
+     * the app has not shown it can forecast this user. 0 turns the gate off.
      */
-    private int minChecksToForecast = 20;
+    private int minGoodMealsToForecast = 10;
 
     public ForecastReliability.Thresholds thresholds() {
         return new ForecastReliability.Thresholds(minScore, calmTrendMmolPerMin, unexplainedTrendMmolPerMin,
                 idleCobGrams, idleIobUnits, lowMmol, reboundRiseStartMmol, reboundRiseFullMmol,
-                disagreeStartMmol, disagreeFullMmol, minChecksToForecast);
+                disagreeStartMmol, disagreeFullMmol, minGoodMealsToForecast);
     }
 }

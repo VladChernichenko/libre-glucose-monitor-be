@@ -37,6 +37,14 @@ public class HitRateService {
         }
     }
 
+    /**
+     * Meals forecast right over all time, for the learning gate. Not limited to {@link #WINDOW}: a forecast
+     * once earned must not disappear again because the user logged less for a while.
+     */
+    public int goodMeals(UUID userId) {
+        return repository.countGoodMeals(userId);
+    }
+
     public HitRate hitRate(UUID userId, Instant now) {
         int hits = 0;
         int checks = 0;

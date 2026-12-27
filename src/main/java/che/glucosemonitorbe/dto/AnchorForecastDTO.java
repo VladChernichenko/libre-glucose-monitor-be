@@ -20,7 +20,7 @@ import java.util.List;
  * @param pending      the +240 point is still in the future
  * @param learning     too few of the user's forecasts are checked yet to show one: the forecast is
  *                     then empty and the checks carry no forecast value
- * @param scoredChecks the user's forecast checks scored so far; null when unknown
+ * @param scoredChecks the user's meals forecast right so far (the name is kept for the apps); null when unknown
  * @param minChecks    checks needed before forecasts are shown; null when the gate is off
  */
 public record AnchorForecastDTO(

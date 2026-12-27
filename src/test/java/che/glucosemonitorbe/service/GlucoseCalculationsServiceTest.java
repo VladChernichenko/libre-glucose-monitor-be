@@ -217,21 +217,20 @@ class GlucoseCalculationsServiceTest {
         assertThat(r.getForecastReliability().reasons()).isEmpty();
     }
 
-    private void scoredChecks(int checks) throws Exception {
+    private void goodMeals(int meals) throws Exception {
         che.glucosemonitorbe.assistant.snapshot.HitRateService rates =
                 mock(che.glucosemonitorbe.assistant.snapshot.HitRateService.class);
-        when(rates.hitRate(any(), any())).thenReturn(
-                new che.glucosemonitorbe.assistant.snapshot.HitRateService.HitRate(checks, checks, null));
+        when(rates.goodMeals(any())).thenReturn(meals);
         Field f = GlucoseCalculationsService.class.getDeclaredField("hitRateService");
         f.setAccessible(true);
         f.set(service, rates);
     }
 
     @Test
-    void reliability_newUserWithTwoCheckedForecasts_isHiddenAsLearning() throws Exception {
+    void reliability_nineGoodMeals_isHiddenAsLearning() throws Exception {
         stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
         reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
-        scoredChecks(2);
+        goodMeals(9);
 
         GlucoseCalculationsResponse r = service.calculateGlucoseData(risingAt(7.6, 0.0));
 
@@ -243,10 +242,10 @@ class GlucoseCalculationsServiceTest {
     }
 
     @Test
-    void reliability_twentyCheckedForecasts_learningGateOpen() throws Exception {
+    void reliability_tenGoodMeals_learningGateOpen() throws Exception {
         stubDashboardCall(UUID.randomUUID(), "alice", "Asia/Tbilisi", 240);
         reliabilityOn(new che.glucosemonitorbe.config.ForecastReliabilityProperties());
-        scoredChecks(20);
+        goodMeals(10);
 
         assertThat(service.calculateGlucoseData(risingAt(7.6, 0.0)).getForecastReliability().shown()).isTrue();
     }

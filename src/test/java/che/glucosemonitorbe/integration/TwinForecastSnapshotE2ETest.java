@@ -22,8 +22,12 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.TestPropertySource;
 
 /** The twin view and the hit rate are served from the forecast frozen when the note was saved. */
+// The learning gate is off: a new test user has no correctly forecast meals, and the gate would hide the
+// frozen points these tests are about. The gate itself is covered by the unit tests.
+@TestPropertySource(properties = "app.forecast-reliability.min-good-meals-to-forecast=0")
 class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
 
     @Autowired private ForecastSnapshotRepository snapshots;
@@ -123,7 +127,30 @@ class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
         JsonNode rate = get("/api/assistant/hit-rate");
         assertEquals(1, rate.get("hits").asInt());
         assertEquals(2, rate.get("checks").asInt());
-        assertEquals(50.0, rate.get("percent").asDouble(), 1e-9);
+        // Two checks are too few to quote a percent.
+        assertTrue(rate.get("percent").isNull());
+        assertEquals(20, rate.get("minChecks").asInt());
+    }
+
+    @Test
+    @DisplayName("Only meals that hit at both 1 h and 2 h count towards showing a forecast")
+    void goodMealsNeedBothChecksAndRealFood() {
+        UUID userId = userId();
+        check(userId, 40.0, "normal", true, true);          // counts
+        check(userId, 40.0, "normal", true, false);         // missed at 2 h
+        check(userId, 40.0, "normal", true, null);          // 2 h not checked yet
+        check(userId, 0.0, "normal", true, true);           // a dose, not a meal
+        check(userId, 15.0, "hypo_treatment", true, true);  // rescue carbs, not a meal
+
+        assertEquals(1, snapshots.countGoodMeals(userId));
+    }
+
+    private void check(UUID userId, double carbs, String type, Boolean hit60, Boolean hit120) {
+        var n = note(userId, LocalDateTime.now(ZoneOffset.UTC).minusHours(5), carbs, 1.0, type);
+        ForecastSnapshot s = snapshot(userId, n.getId(), Instant.now().minus(5, ChronoUnit.HOURS), false);
+        s.setCheck60Hit(hit60);
+        s.setCheck120Hit(hit120);
+        snapshots.save(s);
     }
 
     private ForecastSnapshot snapshot(UUID userId, UUID noteId, Instant madeAt, boolean saveNow) {

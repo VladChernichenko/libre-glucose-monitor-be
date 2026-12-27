@@ -102,17 +102,17 @@ public class TwinForecastHistoryService {
     }
 
     /**
-     * The frozen forecast of one of the user's notes; 404 when it has no live snapshot. While too few
-     * of the user's forecasts are checked (the learning gate of {@code app.forecast-reliability}) the
+     * The frozen forecast of one of the user's notes; 404 when it has no live snapshot. While the forecast has got too few
+     * of the user's meals right (the learning gate of {@code app.forecast-reliability}) the
      * forecast is left out and only the CGM, the markers and the actuals are returned.
      */
     public AnchorForecastDTO forecast(UUID userId, UUID noteId) {
         AnchorForecastDTO full = frozenForecast(userId, noteId);
         if (reliabilityProperties == null || hitRateService == null || !reliabilityProperties.isEnabled()) return full;
-        int needed = reliabilityProperties.getMinChecksToForecast();
+        int needed = reliabilityProperties.getMinGoodMealsToForecast();
         if (needed <= 0) return full;
-        int checks = hitRateService.hitRate(userId, java.time.Instant.now()).checks();
-        return checks < needed ? full.learning(checks, needed) : full;
+        int goodMeals = hitRateService.goodMeals(userId);
+        return goodMeals < needed ? full.learning(goodMeals, needed) : full;
     }
 
     private AnchorForecastDTO frozenForecast(UUID userId, UUID noteId) {
