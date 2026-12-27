@@ -35,7 +35,16 @@ public class IntentClassifier {
 
     public enum Intent { MEAL_PREP, EVENT, REMOVE, QUESTION, SICK_MODE }
 
-    public record FoodItem(String name, Double grams) {}
+    /**
+     * @param grams       the weight the user stated, or null
+     * @param pieces      the number of pieces or slices the user stated, or null
+     * @param piecesGrams the model's typical weight of that many pieces, or null
+     */
+    public record FoodItem(String name, Double grams, Double pieces, Double piecesGrams) {
+        public FoodItem(String name, Double grams) {
+            this(name, grams, null, null);
+        }
+    }
 
     /** The kind of past episode a question asks about. */
     public enum EventKind { MEAL, CORRECTION, ACTIVITY, LOW }
@@ -78,6 +87,7 @@ public class IntentClassifier {
     static final int MAX_NAME_LENGTH = 80;
     static final int MAX_ITEMS = 12;
     static final double MAX_GRAMS = 2000.0;
+    static final double MAX_PIECES = 50.0;
     static final int MAX_FOOD_WORDS = 10;
     static final int MAX_FOOD_WORD_LENGTH = 40;
     static final int MAX_RANGE_DAYS = 90;
@@ -111,7 +121,9 @@ public class IntentClassifier {
     static String prompt(String text, LocalDate today) {
         return "Classify a message a person with type 1 diabetes sent to their assistant. "
                 + "Return ONLY a JSON object: {\"intent\": \"MEAL_PREP\" | \"EVENT\" | \"REMOVE\" | \"SICK_MODE\" | \"QUESTION\", "
-                + "\"items\": [{\"name\": string, \"grams\": number (only if the user stated a weight)}], "
+                + "\"items\": [{\"name\": string, \"grams\": number (only if the user stated a weight), "
+                + "\"pieces\": number (only if the user stated a number of pieces or slices), "
+                + "\"piecesGrams\": number (your typical weight in grams of that many pieces)}], "
                 + "\"tags\": [string], "
                 + "\"filters\": {\"fromDate\": \"YYYY-MM-DD\", \"toDate\": \"YYYY-MM-DD\", \"foodWords\": [string], "
                 + "\"eventKind\": \"MEAL\" | \"CORRECTION\" | \"ACTIVITY\" | \"LOW\"}, "
@@ -253,13 +265,9 @@ public class IntentClassifier {
             String name = item.path("name").asText().strip().replaceAll("\\p{Cntrl}", " ");
             if (name.isBlank()) continue;
             if (name.length() > MAX_NAME_LENGTH) name = name.substring(0, MAX_NAME_LENGTH);
-            JsonNode g = item.path("grams");
-            Double grams = null;
-            if (g.isNumber()) {
-                double v = g.asDouble();
-                if (Double.isFinite(v) && v > 0 && v <= MAX_GRAMS) grams = v;
-            }
-            out.add(new FoodItem(name, grams));
+            Double pieces = positive(item.path("pieces"), MAX_PIECES);
+            out.add(new FoodItem(name, positive(item.path("grams"), MAX_GRAMS), pieces,
+                    pieces == null ? null : positive(item.path("piecesGrams"), MAX_GRAMS)));
         }
         return out;
     }

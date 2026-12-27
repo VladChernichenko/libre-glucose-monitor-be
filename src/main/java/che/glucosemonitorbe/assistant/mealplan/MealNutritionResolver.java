@@ -8,6 +8,7 @@ import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import che.glucosemonitorbe.storage.NotePhotoStorageService;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalDouble;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -97,10 +98,10 @@ public class MealNutritionResolver {
     }
 
     private NutritionSnapshot fromItems(List<IntentClassifier.FoodItem> items) {
-        boolean anyAssumed = items.stream().anyMatch(i -> i.grams() == null);
+        boolean anyAssumed = items.stream().anyMatch(i -> i.grams() == null && i.pieces() == null);
         List<FoodPortion> portions = items.stream().map(i -> {
             boolean assumed = i.grams() == null;
-            double grams = assumed ? DEFAULT_PORTION_G : i.grams();
+            double grams = assumed ? estimatedGrams(i) : i.grams();
             return new FoodPortion(label(i), grams, assumed);
         }).toList();
         NutritionSnapshot n = composition.compose(portions);
@@ -108,6 +109,14 @@ public class MealNutritionResolver {
             n.setConfidence(Math.min(n.getConfidence(), ASSUMED_PORTION_CONFIDENCE));
         }
         return n;
+    }
+
+    /** No weight stated: the catalog's piece for uniform pieces, the estimate for the pieces, else a portion. */
+    private double estimatedGrams(IntentClassifier.FoodItem i) {
+        if (i.pieces() == null) return DEFAULT_PORTION_G;
+        OptionalDouble uniform = recognizer.uniformPieceGrams(label(i), i.pieces());
+        if (uniform.isPresent()) return uniform.getAsDouble();
+        return i.piecesGrams() != null ? i.piecesGrams() : DEFAULT_PORTION_G;
     }
 
     /** "60 g porridge" in chat is the dry oats weighed out, not 60 g of cooked porridge. */
