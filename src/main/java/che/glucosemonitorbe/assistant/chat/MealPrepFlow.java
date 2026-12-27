@@ -84,7 +84,8 @@ public class MealPrepFlow {
             return;
         }
 
-        MealPlan plan = planService.plan(userId, n.get(), msg.clientNow());
+        MealPlan planned = planService.plan(userId, n.get(), msg.clientNow());
+        MealPlan plan = msg.diary() ? planned.diaryOnly() : planned;
         String description = description(msg, items, n.get());
         ObjectNode payload = history.newPayload()
                 .put("userMessageId", userMessage.getId().toString())
@@ -116,6 +117,12 @@ public class MealPrepFlow {
         sink.accept(new AssistantEvent.Plan(reply.getId(), plan, payload.get("plannedAt").asText(),
                 payload.get("doseValidUntil").asText()));
         if (banner != null) sink.accept(new AssistantEvent.Banner(reply.getId(), banner));
+
+        // The diary build gets the card alone: the explanation is about the dose and the forecast.
+        if (msg.diary()) {
+            sink.accept(new AssistantEvent.Done(userMessage.getId(), reply.getId(), MealActionService.INTENT_MEAL_PLAN));
+            return;
+        }
 
         FactsPayload.State state = null;
         FactsPayload.ForecastAccuracy accuracy = null;

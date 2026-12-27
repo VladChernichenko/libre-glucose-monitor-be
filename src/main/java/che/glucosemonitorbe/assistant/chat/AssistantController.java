@@ -32,6 +32,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,6 +48,10 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 @Slf4j
 @RequiredArgsConstructor
 public class AssistantController {
+
+    /** Sent by the App Store build, which keeps a diary and gives no forecasts or dose advice. */
+    static final String APP_FLAVOR_HEADER = "X-App-Flavor";
+    static final String DIARY_FLAVOR = "appstore";
 
     static final int MAX_TEXT_LENGTH = 4000;
     /** The client's clock may run at most this far ahead of the server clock in the user's zone. */
@@ -72,7 +77,8 @@ public class AssistantController {
             @RequestPart(value = "photo", required = false) MultipartFile photo,
             @RequestPart(value = "photo2", required = false) MultipartFile secondPhoto,
             @RequestParam("clientTime") String clientTime,
-            @RequestParam("timezone") String timezone
+            @RequestParam("timezone") String timezone,
+            @RequestHeader(value = APP_FLAVOR_HEADER, required = false) String appFlavor
     ) {
         UUID userId = userId(authentication);
         ZoneId zone = parseZone(timezone);
@@ -103,7 +109,8 @@ public class AssistantController {
         NotePhotoStorageService.PhotoObject second = hasPhoto && secondPhoto != null && !secondPhoto.isEmpty()
                 ? photoStorage.read(secondPhoto) : null;
         IncomingMessage msg = new IncomingMessage(hasText ? text : null, photoKey, clientNow, zone,
-                photoBytes, photoContentType, second);
+                photoBytes, photoContentType, second,
+                DIARY_FLAVOR.equals(appFlavor));
 
         StreamingResponseBody body = out -> {
             try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
