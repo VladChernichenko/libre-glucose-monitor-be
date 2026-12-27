@@ -573,9 +573,9 @@ class AssistantServiceTest {
     }
 
     @Test
-    void diaryQuickLogReportsOnlyWhatWasLogged() {
+    void diaryQuickLogReportsInsulinOnBoardAndNoForecast() {
         assertThat(AssistantService.summary(new QuickLogParser().parse("5u", NOW).orElseThrow(), NOW,
-                null, null, "en")).isEqualTo("Logged 5 U.");
+                5.0, null, "en")).isEqualTo("Logged 5 U. IOB 5 U.");
     }
 
     @Test

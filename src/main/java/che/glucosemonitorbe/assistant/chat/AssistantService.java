@@ -187,11 +187,11 @@ public class AssistantService {
         }
         history.save(userMessage);
 
-        // The diary build reports what was logged and nothing computed from it.
-        double iob = msg.diary() ? 0 : currentIob(userId, clientNow);
+        // The diary build reports what was logged and the insulin on board, never a forecast or advice.
+        double iob = currentIob(userId, clientNow);
         Forecast forecast = msg.diary() ? null : forecast(userId, clientNow);
         Double forecastMin = forecast == null ? null : forecast.lowest();
-        String summary = summary(cmd, clientNow, msg.diary() ? null : iob, forecastMin, language);
+        String summary = summary(cmd, clientNow, iob, forecastMin, language);
         AssistantEvent.Logged logged = new AssistantEvent.Logged(result.noteIds(), summary, iob, forecastMin,
                 msg.diary() ? null
                         : dosePurpose.followUp(userId, text, cmd, clientNow, result.noteIds(), forecastMin));
@@ -410,7 +410,7 @@ public class AssistantService {
         return Math.round(v * 10.0) / 10.0;
     }
 
-    static String summary(QuickLogCommand cmd, LocalDateTime clientNow, Double iob, Double forecastMin, String lang) {
+    static String summary(QuickLogCommand cmd, LocalDateTime clientNow, double iob, Double forecastMin, String lang) {
         boolean ru = "ru".equals(lang);
         String u = ru ? " ЕД" : " U";
         String g = ru ? " г" : " g";
@@ -426,7 +426,7 @@ public class AssistantService {
         if (cmd.at() != null && cmd.at().isBefore(clientNow.minusMinutes(1))) {
             sb.append(ru ? " в " : " at ").append(cmd.at().format(HH_MM));
         }
-        if (iob != null) sb.append(". IOB ").append(fmt(iob)).append(u);
+        sb.append(". IOB ").append(fmt(iob)).append(u);
         if (forecastMin != null) {
             sb.append(ru ? ", минимум " : ", lowest ").append(fmt(forecastMin))
                     .append(ru ? " в ближайшие 4 ч" : " in the next 4 h");
