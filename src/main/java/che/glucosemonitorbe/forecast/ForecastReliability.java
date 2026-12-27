@@ -19,8 +19,8 @@ import java.util.List;
  *   <li>{@link Reason#UNEXPLAINED_CHANGE}: nothing logged or acting, yet the CGM moves fast.</li>
  *   <li>{@link Reason#REBOUND_AFTER_LOW}: rising out of a recent low with no carbs logged since.</li>
  *   <li>{@link Reason#MODELS_DISAGREE}: the two engines' 2 h forecasts are far apart (BOTH only).</li>
- *   <li>{@link Reason#LEARNING}: too few of this user's past forecasts have been checked against the
- *       CGM for the app to know how well it forecasts them (a new user, or one with little data).</li>
+ *   <li>{@link Reason#LEARNING}: the forecast has not yet got enough of this user's meals right
+ *       (a new user, or one with little data).</li>
  * </ul>
  *
  * <p>Pure: no clock, no I/O. A check that lacks its input (an unknown trend, no recent low, no
@@ -42,12 +42,12 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
      * @param iobUnits         rapid insulin on board now
      * @param twoHourMmol      the shown engine's 2 h forecast; null when none
      * @param otherTwoHourMmol the second engine's 2 h forecast (prediction engine BOTH); null otherwise
-     * @param scoredChecks     this user's forecast checks scored against the CGM (the Twin hit rate's
-     *                         count); null when unknown
+     * @param goodMeals        this user's meals the forecast got right, at both 1 h and 2 h; null when
+     *                         unknown
      */
     public record Inputs(Double trendMmolPerMin, double currentMmol, Double recentLowMmol,
                          boolean inputsLogged, boolean carbsSinceLow, double cobGrams, double iobUnits,
-                         Double twoHourMmol, Double otherTwoHourMmol, Integer scoredChecks) {
+                         Double twoHourMmol, Double otherTwoHourMmol, Integer goodMeals) {
         public Inputs(Double trendMmolPerMin, double currentMmol, Double recentLowMmol,
                       boolean inputsLogged, boolean carbsSinceLow, double cobGrams, double iobUnits,
                       Double twoHourMmol, Double otherTwoHourMmol) {
@@ -64,7 +64,7 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
                              double calmTrendMmolPerMin, double unexplainedTrendMmolPerMin,
                              double idleCobGrams, double idleIobUnits,
                              double lowMmol, double reboundRiseStartMmol, double reboundRiseFullMmol,
-                             double disagreeStartMmol, double disagreeFullMmol, int minChecksToForecast) {
+                             double disagreeStartMmol, double disagreeFullMmol, int minGoodMealsToForecast) {
 
         /** As the canonical constructor, with no learning gate (0 checks needed). */
         public Thresholds(double minScore, double calmTrendMmolPerMin, double unexplainedTrendMmolPerMin,
@@ -77,11 +77,11 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
         /**
          * Defaults. The phone sends its trend from the arrow (0.033 / 0.067 / 0.100 mmol/L per min for
          * one, two or three steps up), so 0.04 to 0.09 leaves a 45-degree arrow alone, flags a
-         * single arrow (0.46) and gives a double arrow 0. No forecast until 20 checks are scored, the
-         * same count the Twin hit rate waits for.
+         * single arrow (0.46) and gives a double arrow 0. No forecast until 10 of the
+         * user's meals were forecast right.
          */
         public static Thresholds defaults() {
-            return new Thresholds(0.5, 0.04, 0.09, 5.0, 0.3, 4.5, 1.0, 3.0, 2.0, 4.0, 20);
+            return new Thresholds(0.5, 0.04, 0.09, 5.0, 0.3, 4.5, 1.0, 3.0, 2.0, 4.0, 10);
         }
     }
 
@@ -134,14 +134,14 @@ public record ForecastReliability(boolean shown, double score, List<Reason> reas
     }
 
     /**
-     * Too few of this user's forecasts have been checked to know how well the app forecasts them: 0
-     * until {@code minChecksToForecast} are scored, then 1. A step, not a ramp: a forecast shown at
+     * The app has not yet forecast enough of this user's meals right: 0 until
+     * {@code minGoodMealsToForecast} of them, then 1. A step, not a ramp: a forecast shown at
      * "half confidence" to someone the app has never checked would still be a guess.
      */
     static double learning(Inputs in, Thresholds t) {
-        Integer checks = in.scoredChecks();
-        if (checks == null || t.minChecksToForecast() <= 0) return 1;
-        return checks >= t.minChecksToForecast() ? 1 : 0;
+        Integer meals = in.goodMeals();
+        if (meals == null || t.minGoodMealsToForecast() <= 0) return 1;
+        return meals >= t.minGoodMealsToForecast() ? 1 : 0;
     }
 
     /** 0 at or below {@code start}, 1 at or above {@code full}, linear between. */

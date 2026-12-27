@@ -23,6 +23,15 @@ public interface ForecastSnapshotRepository extends JpaRepository<ForecastSnapsh
 
     List<ForecastSnapshot> findByUserIdAndExcludedFalseAndMadeAtGreaterThanEqual(UUID userId, Instant since);
 
+    /**
+     * The user's meals the forecast got right: a live snapshot of a note with carbs (rescue carbs are not a
+     * meal) whose +60 and +120 checks both hit.
+     */
+    @Query("SELECT COUNT(s) FROM ForecastSnapshot s, Note n WHERE n.id = s.noteId AND s.userId = :userId "
+            + "AND s.excluded = false AND s.check60Hit = true AND s.check120Hit = true AND n.carbs > 0 "
+            + "AND n.type <> 'hypo_treatment'")
+    int countGoodMeals(@Param("userId") UUID userId);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM ForecastSnapshot s WHERE s.noteId = :noteId")
