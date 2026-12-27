@@ -72,6 +72,31 @@ class MealPhotoRecognizerTest {
     }
 
     @Test
+    void piecesThatDifferInSizeKeepTheModelWeight() {
+        FoodCatalog catalog = org.mockito.Mockito.mock(FoodCatalog.class);
+        MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(), catalog);
+        var foods = r.parse("""
+                {"foods":[{"name":"chicken breast","grams":220,"count":1},
+                          {"name":"khachapuri adjaruli","grams":550,"count":1},
+                          {"name":"egg noodles","grams":180,"count":1}]}
+                """);
+        assertEquals(220, foods.get(0).grams(), 0.01);
+        assertEquals(550, foods.get(1).grams(), 0.01);
+        assertEquals(180, foods.get(2).grams(), 0.01);
+        org.mockito.Mockito.verifyNoInteractions(catalog);
+    }
+
+    @Test
+    void uniformPiecesAreRecognisedByTheirHeadWord() {
+        for (String name : List.of("khinkali", "khinkali, meat", "pelmeni", "Dumplings", "boiled egg", "eggs", "manti")) {
+            assertTrue(MealPhotoRecognizer.uniformPieces(name), name);
+        }
+        for (String name : List.of("eggplant", "egg noodles", "bread", "pizza", "chicken breast", "apple")) {
+            org.junit.jupiter.api.Assertions.assertFalse(MealPhotoRecognizer.uniformPieces(name), name);
+        }
+    }
+
+    @Test
     void parseKeepsThePerItemGiEstimateAndDropsZero() {
         List<FoodPortion> foods = recognizer.parse("""
                 {"foods":[{"name":"spaghetti","grams":100,"gi":50},{"name":"bacon","grams":100,"gi":0},
@@ -111,7 +136,7 @@ class MealPhotoRecognizerTest {
         MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(),
                 org.mockito.Mockito.mock(FoodCatalog.class));
         org.assertj.core.api.Assertions.assertThat(r.prompt("rice 120 g"))
-                .contains("list the foods from this description").contains("wins over a scale reading").contains("set count to 0 and weighed to true:");
+                .contains("for exactly that many pieces").contains("list the foods from this description").contains("wins over a scale reading").contains("set count to 0 and weighed to true:");
     }
 
     @org.junit.jupiter.api.Test

@@ -99,7 +99,9 @@ public class MealPrepFlow {
         ArrayNode itemsNode = payload.putArray("items");
         for (IntentClassifier.FoodItem i : items) {
             ObjectNode item = itemsNode.addObject().put("name", i.name());
-            if (i.grams() != null) item.put("grams", i.grams());
+            // The weight of the stated pieces is kept too, or an edited plan would lose the number of them.
+            Double grams = i.grams() != null ? i.grams() : i.piecesGrams();
+            if (grams != null) item.put("grams", grams);
         }
         payload.set("plan", objectMapper.valueToTree(plan));
         // Both curves for the history banner; persisted so the chat history renders it too.
