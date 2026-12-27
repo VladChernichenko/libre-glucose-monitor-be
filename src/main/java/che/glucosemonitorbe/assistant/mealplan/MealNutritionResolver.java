@@ -48,11 +48,18 @@ public class MealNutritionResolver {
      */
     public Optional<NutritionSnapshot> resolve(String photoKey, byte[] photoBytes, String contentType,
                                                String description, List<IntentClassifier.FoodItem> items) {
+        return resolve(photoKey, photoBytes, contentType, description, items, null);
+    }
+
+    /** {@code second} is the same meal from another angle; it is only read, never stored. */
+    public Optional<NutritionSnapshot> resolve(String photoKey, byte[] photoBytes, String contentType,
+                                               String description, List<IntentClassifier.FoodItem> items,
+                                               NotePhotoStorageService.PhotoObject second) {
         NutritionSnapshot n;
         if (photoBytes != null && photoBytes.length > 0) {
-            n = fromBytes(photoBytes, contentType, description);
+            n = fromBytes(photoBytes, contentType, description, second);
         } else if (photoKey != null) {
-            n = fromPhoto(photoKey, description);
+            n = fromPhoto(photoKey, description, second);
         } else if (items != null && !items.isEmpty()) {
             n = fromItems(items);
         } else {
@@ -62,20 +69,27 @@ public class MealNutritionResolver {
         return Optional.of(n);
     }
 
-    private NutritionSnapshot fromBytes(byte[] data, String contentType, String description) {
+    private NutritionSnapshot fromBytes(byte[] data, String contentType, String description,
+                                        NotePhotoStorageService.PhotoObject second) {
         try {
-            return composition.compose(recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType,
-                    description));
+            return composition.compose(recognize(data, contentType, description, second));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo could not be analysed: {}", e.getMessage());
             return null;
         }
     }
 
-    private NutritionSnapshot fromPhoto(String photoKey, String description) {
+    private List<FoodPortion> recognize(byte[] data, String contentType, String description,
+                                        NotePhotoStorageService.PhotoObject second) {
+        return recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType, description,
+                second == null ? null : second.data(), second == null ? null : second.contentType());
+    }
+
+    private NutritionSnapshot fromPhoto(String photoKey, String description,
+                                        NotePhotoStorageService.PhotoObject second) {
         try {
             NotePhotoStorageService.PhotoObject photo = photoStorage.download(photoKey);
-            return composition.compose(recognizer.recognize(photo.data(), photo.contentType(), description));
+            return composition.compose(recognize(photo.data(), photo.contentType(), description, second));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo {} could not be analysed: {}", photoKey, e.getMessage());
             return null;

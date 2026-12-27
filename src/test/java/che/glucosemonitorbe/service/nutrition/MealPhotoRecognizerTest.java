@@ -105,4 +105,60 @@ class MealPhotoRecognizerTest {
                 .contains("described it as: \"Lobiani, 'half'\"");
         org.assertj.core.api.Assertions.assertThat(r.prompt("  ")).isEqualTo(r.prompt());
     }
+
+    @org.junit.jupiter.api.Test
+    void aWeightTypedByThePersonIsMeasuredAndBeatsTheScale() {
+        MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(),
+                org.mockito.Mockito.mock(FoodCatalog.class));
+        org.assertj.core.api.Assertions.assertThat(r.prompt("rice 120 g"))
+                .contains("list the foods from this description").contains("wins over a scale reading").contains("set count to 0 and weighed to true:");
+    }
+
+    @org.junit.jupiter.api.Test
+    void promptAsksToReadAKitchenScale() {
+        MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(),
+                org.mockito.Mockito.mock(FoodCatalog.class));
+        org.assertj.core.api.Assertions.assertThat(r.prompt())
+                .contains("kitchen scale").contains("\"weighed\":boolean")
+                .contains("still set count if items are countable whole pieces")
+                .contains("return {\"foods\":[]}").contains("visual scale cues");
+    }
+
+    @org.junit.jupiter.api.Test
+    void aWeightReadFromAScaleIsMeasuredAndNotReplacedByPieceWeights() {
+        FoodCatalog catalog = org.mockito.Mockito.mock(FoodCatalog.class);
+        MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(), catalog);
+        var foods = r.parse("""
+                {"foods":[{"name":"khinkali","grams":212,"count":3,"weighed":true},
+                          {"name":"salad","grams":80,"count":0,"weighed":false}]}
+                """);
+        assertEquals(212, foods.get(0).grams(), 0.01);
+        org.junit.jupiter.api.Assertions.assertFalse(foods.get(0).massEstimated());
+        org.junit.jupiter.api.Assertions.assertTrue(foods.get(1).massEstimated());
+        org.mockito.Mockito.verifyNoInteractions(catalog);
+    }
+
+    @org.junit.jupiter.api.Test
+    void twoPhotosGoToTheModelTogetherWithTheSameMealInstruction() throws Exception {
+        var gateway = org.mockito.Mockito.mock(che.glucosemonitorbe.ai.QwenGatewayService.class);
+        org.mockito.Mockito.when(gateway.isAvailable()).thenReturn(true);
+        MealPhotoRecognizer r = new MealPhotoRecognizer(gateway, new com.fasterxml.jackson.databind.ObjectMapper(),
+                org.mockito.Mockito.mock(FoodCatalog.class));
+
+        r.recognize(new byte[]{1}, "image/jpeg", null, new byte[]{2}, "image/png");
+        r.recognize(new byte[]{1}, "image/jpeg", null, null, null);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.List<String>> urls = org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+        var prompt = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(gateway).analyzeImagesSync(urls.capture(), prompt.capture());
+        org.assertj.core.api.Assertions.assertThat(urls.getValue())
+                .containsExactly("data:image/jpeg;base64,AQ==", "data:image/png;base64,Ag==");
+        org.assertj.core.api.Assertions.assertThat(prompt.getValue())
+                .contains("multiple photos of the SAME single meal").contains("do NOT double-count");
+        var single = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(gateway).analyzeImageSync(org.mockito.ArgumentMatchers.eq("AQ=="),
+                org.mockito.ArgumentMatchers.eq("image/jpeg"), single.capture());
+        org.assertj.core.api.Assertions.assertThat(single.getValue()).doesNotContain("multiple photos");
+    }
 }

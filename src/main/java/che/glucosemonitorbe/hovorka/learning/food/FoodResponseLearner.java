@@ -21,7 +21,8 @@ import java.util.function.Function;
  * forecast with a candidate factor for its food and the factor is fitted robustly to the CGM error.
  * Fitted factors are then rescaled so the person-wide mean stays neutral ({@link FoodFactorNormalizer}),
  * and each food is gated by leave-one-meal-out: APPLIED only when the personal factor beats the catalog
- * (neutral) one on meals it was not fitted on. Pure computation; the caller supplies the replay.
+ * (neutral) one on meals it was not fitted on. Strength needs {@code MIN_STRENGTH_MEALS} and is shrunk
+ * harder than speed; when the pair is refused, speed alone is tried. Pure computation; the caller supplies the replay.
  *
  * <p>Bounded (R24): at most {@link #MAX_MEALS_PER_FOOD} meals per food, the most recent, and each
  * leave-one-out refit starts from the full fit instead of neutral, which cuts the ~n² replays per food.</p>
@@ -29,6 +30,13 @@ import java.util.function.Function;
 public final class FoodResponseLearner {
 
     public static final int MIN_CLEAN_MEALS = 3;
+    /**
+     * Below this many clean meals only speed is learned: strength depends on the portion size, which is
+     * read from a photo and is the noisiest input, while the timing of the rise hardly depends on it.
+     */
+    public static final int MIN_STRENGTH_MEALS = 5;
+    /** The strength coordinate is stretched by this, so its ridge sd is 0.3 / 2 = 0.15 on ln strength. */
+    private static final double STRENGTH_STRETCH = 2.0;
     public static final double MIN_GAIN = 0.10;
     public static final int SAMPLES_PER_MEAL = 36;
     /** A food is fitted on at most this many clean meals, its most recent ones (R24). */
@@ -36,9 +44,9 @@ public final class FoodResponseLearner {
 
     /** Ridge sd 0.3 on ln factor, Huber 1.345 and 4 IRLS passes, as the twin. */
     private static final RobustFit.Config FIT_CONFIG = new RobustFit.Config(0.3, SAMPLES_PER_MEAL, 1.345, 4);
-    /** Fitted vector q = [1 + ln speed, 1 + ln strength]: RobustFit's ridge toward 1.0 is a ridge on ln toward 0. */
-    private static final double[] LOWER = {q(FoodFactor.MIN_SPEED), q(FoodFactor.MIN_STRENGTH)};
-    private static final double[] UPPER = {q(FoodFactor.MAX_SPEED), q(FoodFactor.MAX_STRENGTH)};
+    /** Fitted vector q = [1 + ln speed, 1 + 2 ln strength]: RobustFit's ridge toward 1.0 is a ridge on ln toward 0. */
+    private static final double[] LOWER = {q(FoodFactor.MIN_SPEED), qStrength(FoodFactor.MIN_STRENGTH)};
+    private static final double[] UPPER = {q(FoodFactor.MAX_SPEED), qStrength(FoodFactor.MAX_STRENGTH)};
 
     /** Replays the forecast anchored at one meal and scores it against CGM. */
     @FunctionalInterface
@@ -89,7 +97,8 @@ public final class FoodResponseLearner {
      * One food's work before normalization: its full fit, the leave-one-meal-out refit per meal (index-aligned
      * with the meals) and each meal's catalog-side (neutral) replay. All finite.
      */
-    private record Fitted(FoodFactor raw, List<FoodFactor> leaveOneOut, List<List<AnchorSample>> catalog) {}
+    private record Fitted(FoodFactor raw, List<FoodFactor> leaveOneOut, List<List<AnchorSample>> catalog,
+                          boolean speedOnly) {}
 
     /**
      * One entry per food with at least one clean meal, sorted by food key; unmodifiable. Each food fails
@@ -107,7 +116,7 @@ public final class FoodResponseLearner {
                 return;
             }
             try {
-                Fitted f = fit(food, list, in.fixedFactors());
+                Fitted f = fit(food, list, in.fixedFactors(), list.size() < MIN_STRENGTH_MEALS);
                 if (f != null) fitted.put(food, f);
                 else out.put(food, failed(food, list.size()));
             } catch (RuntimeException e) {   // e.g. an LM ConvergenceException on one food's replay
@@ -120,7 +129,7 @@ public final class FoodResponseLearner {
 
         fitted.forEach((food, f) -> {
             try {
-                out.put(food, gate(food, meals.get(food), f, norm, in.fixedFactors()));
+                out.put(food, pairOrSpeed(food, meals.get(food), f, norm, raw, in));
             } catch (RuntimeException e) {
                 out.put(food, failed(food, meals.get(food).size()));
             }
@@ -135,9 +144,20 @@ public final class FoodResponseLearner {
 
     /** As {@link #fitRaw(String, List, Map)}, started from {@code start} instead of neutral. */
     FoodFactor fitRaw(String food, List<Long> meals, Map<String, FoodFactor> fixed, FoodFactor start) {
-        double[] q0 = {q(start.speed()), q(start.strength())};
+        double[] q0 = {q(start.speed()), qStrength(start.strength())};
         double[] q = robustFit.fit(p -> replayAll(food, meals, fixed, factorOf(p)), q0, LOWER, UPPER, null);
         return factorOf(q);
+    }
+
+    /** Speed alone, strength held at the catalog's 1.0. */
+    private FoodFactor fitSpeed(String food, List<Long> meals, Map<String, FoodFactor> fixed, FoodFactor start) {
+        double[] q = robustFit.fit(p -> replayAll(food, meals, fixed, speedOf(p)), new double[]{q(start.speed())},
+                new double[]{LOWER[0]}, new double[]{UPPER[0]}, null);
+        return speedOf(q);
+    }
+
+    private static FoodFactor speedOf(double[] q) {
+        return new FoodFactor(Math.exp(q[0] - 1.0), 1.0).clamped();
     }
 
     /**
@@ -145,21 +165,38 @@ public final class FoodResponseLearner {
      * held-out meal's catalog replay. Null when any factor or catalog error is non-finite (the food then
      * fails alone).
      */
-    private Fitted fit(String food, List<Long> meals, Map<String, FoodFactor> fixed) {
-        FoodFactor raw = fitRaw(food, meals, fixed);
+    private Fitted fit(String food, List<Long> meals, Map<String, FoodFactor> fixed, boolean speedOnly) {
+        FoodFactor raw = speedOnly ? fitSpeed(food, meals, fixed, FoodFactor.NEUTRAL) : fitRaw(food, meals, fixed);
         if (!finite(raw)) return null;
         Map<String, FoodFactor> catalogFactors = with(fixed, food, FoodFactor.NEUTRAL);
         List<FoodFactor> loo = new ArrayList<>(meals.size());
         List<List<AnchorSample>> catalog = new ArrayList<>(meals.size());
         for (Long meal : meals) {
             List<Long> others = meals.stream().filter(m -> !m.equals(meal)).toList();
-            FoodFactor refit = fitRaw(food, others, fixed, raw);
+            FoodFactor refit = speedOnly ? fitSpeed(food, others, fixed, raw) : fitRaw(food, others, fixed, raw);
             List<AnchorSample> held = List.copyOf(samples(meal, catalogFactors));
             if (!finite(refit) || !finiteErrors(held)) return null;
             loo.add(refit);
             catalog.add(held);
         }
-        return new Fitted(raw, List.copyOf(loo), List.copyOf(catalog));
+        return new Fitted(raw, List.copyOf(loo), List.copyOf(catalog), speedOnly);
+    }
+
+    /**
+     * Speed and strength together when the pair passes the gate; otherwise speed alone when that passes, so a
+     * strength spoiled by misread portions does not throw the food's timing away with it.
+     */
+    private FoodFit pairOrSpeed(String food, List<Long> meals, Fitted f, Normalization norm,
+                                Map<String, FoodFactor> raw, Input in) {
+        Map<String, FoodFactor> fixed = in.fixedFactors();
+        FoodFit primary = gate(food, meals, f, norm, fixed);
+        if (primary.status() == FoodStatus.APPLIED || f.speedOnly()) return primary;
+        Fitted speed = fit(food, meals, fixed, true);
+        if (speed == null) return primary;
+        // The person-wide mean must see this food's speed-only fit, not the refused pair's.
+        Normalization own = FoodFactorNormalizer.of(with(raw, food, speed.raw()), in.carbs90ByFood(), in.totalCarbs90());
+        FoodFit alone = gate(food, meals, speed, own, fixed);
+        return alone.status() == FoodStatus.APPLIED ? alone : primary;
     }
 
     /**
@@ -171,7 +208,7 @@ public final class FoodResponseLearner {
         List<HeldOut> heldOut = new ArrayList<>(meals.size());
         for (int i = 0; i < meals.size(); i++) {
             long meal = meals.get(i);
-            List<AnchorSample> personal = List.copyOf(samples(meal, with(fixed, food, norm.apply(f.leaveOneOut().get(i)))));
+            List<AnchorSample> personal = List.copyOf(samples(meal, with(fixed, food, rescaled(f.leaveOneOut().get(i), norm, f))));
             if (!finiteErrors(personal)) return failed(food, meals.size());
             heldOut.add(new HeldOut(meal, f.catalog().get(i), personal));
         }
@@ -182,12 +219,18 @@ public final class FoodResponseLearner {
             return new FoodFit(food, FoodFactor.NEUTRAL, meals.size(), maeCatalog, maePersonal,
                     FoodStatus.NOT_BETTER, heldOut);
         }
-        FoodFactor factor = norm.apply(f.raw());
+        FoodFactor factor = rescaled(f.raw(), norm, f);
         // A catalog already at 0 error leaves nothing to beat: 0 <= 0.9 x 0 must not apply the factor.
         boolean better = maeCatalog > 0 && maePersonal <= (1.0 - MIN_GAIN) * maeCatalog;
         boolean pinned = f.raw().pinned() || factor.pinned();   // a fit that wanted past a bound is not trusted
         FoodStatus status = better && !pinned ? FoodStatus.APPLIED : FoodStatus.NOT_BETTER;
         return new FoodFit(food, factor, meals.size(), maeCatalog, maePersonal, status, heldOut);
+    }
+
+    /** A speed-only fit keeps strength at exactly 1.0: the person-wide rescaling is for strengths it fitted. */
+    private static FoodFactor rescaled(FoodFactor fitted, Normalization norm, Fitted f) {
+        FoodFactor scaled = norm.apply(fitted);
+        return f.speedOnly() ? new FoodFactor(scaled.speed(), 1.0) : scaled;
     }
 
     /** A food that could not be fitted or scored: neutral, never applied, nothing held out. */
@@ -265,7 +308,11 @@ public final class FoodResponseLearner {
     }
 
     private static FoodFactor factorOf(double[] q) {
-        return new FoodFactor(Math.exp(q[0] - 1.0), Math.exp(q[1] - 1.0)).clamped();
+        return new FoodFactor(Math.exp(q[0] - 1.0), Math.exp((q[1] - 1.0) / STRENGTH_STRETCH)).clamped();
+    }
+
+    private static double qStrength(double factor) {
+        return 1.0 + STRENGTH_STRETCH * Math.log(factor);
     }
 
     private static double q(double factor) {

@@ -94,6 +94,55 @@ class FoodResponseLearnerTest {
     }
 
     @Test
+    void strengthNeedsFiveMealsButSpeedNeedsThree() {
+        var replay = new SyntheticReplay().food("7", TRUTH, meals(4, BASE_7));
+        var fit = new FoodResponseLearner(replay)
+                .learn(input(Map.of("7", meals(4, BASE_7)), CARBS_90, TOTAL_CARBS_90)).get("7");
+        assertThat(fit.status()).isEqualTo(FoodStatus.APPLIED);
+        assertThat(fit.factor().strength()).isEqualTo(1.0);
+        assertThat(fit.factor().speed()).isLessThan(0.9);
+    }
+
+    @Test
+    void strengthIsPulledTowardTheCatalogTwiceAsHardAsSpeed() {
+        // Each parameter acts on its own half of the curve with the same gain, so only the prior differs.
+        FoodResponseLearner.MealReplay symmetric = (meal, factors) -> {
+            FoodFactor f = factors.getOrDefault("7", FoodFactor.NEUTRAL);
+            Random noise = new Random(meal);
+            List<AnchorSample> out = new ArrayList<>();
+            for (int h = 5; h <= 180; h += 5) {
+                double miss = h <= 90 ? f.speed() - 1.3 : f.strength() - 1.3;
+                double error = 0.5 * miss + 0.8 * noise.nextGaussian();
+                out.add(new AnchorSample(h, 8.0 + error, 8.0, 8.0, Regime.MEAL, 12));
+            }
+            return out;
+        };
+        FoodFactor raw = new FoodResponseLearner(symmetric).fitRaw("7", meals(6, BASE_7), Map.of());
+        assertThat(Math.log(raw.strength())).isLessThan(0.75 * Math.log(raw.speed()));
+    }
+
+    @Test
+    void speedIsStillAppliedWhenThePairIsNotTrusted() {
+        // Only the last half hour follows strength and its truth (2.0) lies past the bound, so the pair is
+        // pinned and refused. The speed seen in the first 90 minutes must not be thrown away with it.
+        FoodResponseLearner.MealReplay replay = (meal, factors) -> {
+            FoodFactor f = factors.getOrDefault("7", FoodFactor.NEUTRAL);
+            List<AnchorSample> out = new ArrayList<>();
+            for (int h = 5; h <= 180; h += 5) {
+                double error = h <= 90 ? 8.0 * (f.speed() - 0.9) : h > 150 ? 4.0 * (f.strength() - 2.0) : 0.0;
+                out.add(new AnchorSample(h, 8.0 + error, 8.0, 8.0, Regime.MEAL, 12));
+            }
+            return out;
+        };
+        var learner = new FoodResponseLearner(replay);
+        assertThat(learner.fitRaw("7", meals(6, BASE_7), Map.of()).pinned()).isTrue();
+        var fit = learner.learn(input(Map.of("7", meals(6, BASE_7)), CARBS_90, TOTAL_CARBS_90)).get("7");
+        assertThat(fit.status()).isEqualTo(FoodStatus.APPLIED);
+        assertThat(fit.factor().strength()).isEqualTo(1.0);
+        assertThat(fit.factor().speed()).isBetween(0.88, 0.95);
+    }
+
+    @Test
     void twoMealsStayLearning() {
         var replay = new SyntheticReplay().food("7", TRUTH, meals(2, BASE_7));
         var fit = new FoodResponseLearner(replay)
@@ -117,21 +166,21 @@ class FoodResponseLearnerTest {
     }
 
     @Test
-    void pinnedFactorIsNotApplied() {   // truth strength 2.5; no 90-day carbs, so the stored factor sits on the bound
-        var replay = new SyntheticReplay().food("7", new FoodFactor(0.8, 2.5), meals(6, BASE_7));
-        var fit = new FoodResponseLearner(replay).learn(input(Map.of("7", meals(6, BASE_7)), Map.of(), 0)).get("7");
-        assertThat(fit.factor().strength()).isCloseTo(FoodFactor.MAX_STRENGTH, within(1e-3));
+    void pinnedFactorIsNotApplied() {   // truth speed 4.0; no 90-day carbs, so the stored factor sits on the bound
+        var replay = new SyntheticReplay().food("7", new FoodFactor(4.0, 1.0), meals(12, BASE_7));
+        var fit = new FoodResponseLearner(replay).learn(input(Map.of("7", meals(12, BASE_7)), Map.of(), 0)).get("7");
+        assertThat(fit.factor().speed()).isCloseTo(FoodFactor.MAX_SPEED, within(1e-3));
         assertThat(fit.maePersonal()).isLessThanOrEqualTo(0.9 * fit.maeCatalog());   // only the pin blocks it
         assertThat(fit.status()).isEqualTo(FoodStatus.NOT_BETTER);
     }
 
     @Test
     void rawFitOnABoundIsNotAppliedEvenWhenTheRescaledFactorIsInside() {   // R3
-        var replay = new SyntheticReplay().food("7", new FoodFactor(0.8, 2.5), meals(6, BASE_7));
+        var replay = new SyntheticReplay().food("7", new FoodFactor(4.0, 1.0), meals(12, BASE_7));
         var fit = new FoodResponseLearner(replay)
-                .learn(input(Map.of("7", meals(6, BASE_7)), Map.of("7", 660.0), TOTAL_CARBS_90)).get("7");
-        assertThat(fit.factor().pinned()).isFalse();   // 1.6 / 1.066 ≈ 1.50
-        assertThat(fit.factor().strength()).isLessThan(FoodFactor.MAX_STRENGTH - 0.05);
+                .learn(input(Map.of("7", meals(12, BASE_7)), Map.of("7", 660.0), TOTAL_CARBS_90)).get("7");
+        assertThat(fit.factor().pinned()).isFalse();   // 2.0 / 2^0.11 ≈ 1.85
+        assertThat(fit.factor().speed()).isLessThan(FoodFactor.MAX_SPEED - 0.05);
         assertThat(fit.maePersonal()).isLessThanOrEqualTo(0.9 * fit.maeCatalog());
         assertThat(fit.status()).isEqualTo(FoodStatus.NOT_BETTER);
     }
@@ -139,7 +188,7 @@ class FoodResponseLearnerTest {
     @Test
     void leaveOneOutUsesFullFitNormalization() {   // heldOut().size() == cleanMeals; each personal replay got the divided factor
         List<Long> meals7 = meals(5, BASE_7);
-        List<Long> meals8 = meals(4, BASE_8);
+        List<Long> meals8 = meals(5, BASE_8);
         var replay = new SyntheticReplay().food("7", TRUTH, meals7).food("8", new FoodFactor(1.5, 1.5), meals8);
         Map<String, FoodFactor> fixed = Map.of("9", new FoodFactor(1.2, 1.1));
         Map<String, Double> carbs90 = Map.of("7", 30.0, "8", 60.0);

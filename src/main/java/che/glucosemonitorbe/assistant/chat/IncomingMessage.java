@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.chat;
 
+import che.glucosemonitorbe.storage.NotePhotoStorageService;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 
@@ -10,11 +11,17 @@ import java.time.ZoneId;
  * already-uploaded photo, or null.
  */
 public record IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone,
-                              byte[] photoBytes, String photoContentType) {
+                              byte[] photoBytes, String photoContentType,
+                              NotePhotoStorageService.PhotoObject secondPhoto) {
+
+    public IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone,
+                           byte[] photoBytes, String photoContentType) {
+        this(text, photoKey, clientNow, zone, photoBytes, photoContentType, null);
+    }
 
     /** A message whose photo, if any, is already in object storage. */
     public IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone) {
-        this(text, photoKey, clientNow, zone, null, null);
+        this(text, photoKey, clientNow, zone, null, null, null);
     }
 
     public boolean hasText() {
