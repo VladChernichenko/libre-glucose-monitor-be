@@ -134,6 +134,11 @@ public class GlucoseCalculationsService {
     @Autowired(required = false)
     private che.glucosemonitorbe.assistant.snapshot.HitRateService hitRateService;
 
+    /** Lazy and optional: how far ahead the user's forecasts have been right. */
+    @Lazy
+    @Autowired(required = false)
+    private che.glucosemonitorbe.assistant.snapshot.HorizonAccuracyService horizonAccuracyService;
+
     /** Lazy and optional: the stored CGM trend, for requests that carry none (web, alerts, chat). */
     @Lazy
     @Autowired(required = false)
@@ -153,6 +158,8 @@ public class GlucoseCalculationsService {
     public GlucoseCalculationsResponse calculateDashboard(GlucoseCalculationsRequest request) {
         GlucoseCalculationsRequest resolved = withResolvedTrend(request);
         GlucoseCalculationsResponse response = calculateGlucoseData(resolved);
+        // Before anything reads the forecast: advice and the watch strip must not look past it either.
+        limitToReliableHorizon(request.getUserId(), response);
         boolean whatIf = request.getProspectiveNotes() != null && !request.getProspectiveNotes().isEmpty();
         if (whatIf) {
             return response;
@@ -198,6 +205,66 @@ public class GlucoseCalculationsService {
             latestDashboard.put(userUUID, new DashboardForecast(response, Instant.now()));
         }
         return response;
+    }
+
+    /**
+     * How far the live forecast can be trusted right now, for dosing.
+     *
+     * @param shown the dashboard would show it at all
+     * @param upTo4h it has also been right as far as 4 h ahead, where a dose's landing is read
+     */
+    public record ForecastTrust(boolean shown, boolean upTo4h) {}
+
+    /** Judged exactly as the dashboard judges it; anything that fails counts as not trusted. */
+    public ForecastTrust forecastTrust(UUID userId, LocalDateTime now, double glucose) {
+        try {
+            String username = userService.getUserById(userId).getUsername();
+            GlucoseCalculationsResponse response = calculateGlucoseData(withResolvedTrend(
+                    GlucoseCalculationsRequest.builder()
+                            .userId(username)
+                            .currentGlucose(glucose)
+                            // timestamp only: no timezone, so this read never rewrites the user's zone
+                            .clientTimeInfo(ClientTimeInfo.builder().timestamp(now.toString()).build())
+                            .build()));
+            limitToReliableHorizon(username, response);
+            ForecastReliability reliability = response.getForecastReliability();
+            Integer horizon = response.getForecastHorizonMinutes();
+            boolean shown = (reliability == null || reliability.shown()) && (horizon == null || horizon > 0);
+            return new ForecastTrust(shown, shown && (horizon == null || horizon >= 240));
+        } catch (RuntimeException e) {
+            log.warn("Forecast trust unavailable for user={}: {}", userId, e.getMessage(), e);
+            return new ForecastTrust(false, false);
+        }
+    }
+
+    /**
+     * Cuts the forecast at the horizon it has actually been right up to: the points after it, and the
+     * 2 h / 4 h numbers it does not reach, are left out. Only for a forecast that is otherwise shown, and
+     * only on the dashboard: snapshots keep the whole path, or the longer horizons could never be scored.
+     */
+    private void limitToReliableHorizon(String username, GlucoseCalculationsResponse response) {
+        ForecastReliabilityProperties props = forecastReliabilityProperties;
+        if (horizonAccuracyService == null || props == null || !props.isEnabled()
+                || props.getHorizonMinHitRate() <= 0
+                || response.getForecastReliability() == null || !response.getForecastReliability().shown()
+                || response.getPredictionPath() == null || response.getCalculatedAt() == null) {
+            return;
+        }
+        int minutes;
+        try {
+            minutes = horizonAccuracyService.reliableMinutes(userService.getUserByUsername(username).getId(),
+                    Instant.now(), props.getHorizonMinHitRate(), props.getHorizonMinChecks());
+        } catch (RuntimeException e) {
+            log.warn("Forecast horizon unavailable for user={}: {}", username, e.getMessage(), e);
+            minutes = 0;
+        }
+        LocalDateTime until = response.getCalculatedAt().plusMinutes(minutes);
+        response.setForecastHorizonMinutes(minutes);
+        response.setPredictionPath(minutes == 0 ? List.of() : response.getPredictionPath().stream()
+                .filter(p -> p.getTimestamp() != null && !p.getTimestamp().isAfter(until))
+                .toList());
+        if (minutes < 120) response.setTwoHourPrediction(null);
+        if (minutes < 240) response.setFourHourPrediction(null);
     }
 
     /** A dashboard forecast older than this is not reused by the CGM-cycle alerts. */

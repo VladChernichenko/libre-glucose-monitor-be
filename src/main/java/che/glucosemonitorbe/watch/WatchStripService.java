@@ -41,7 +41,7 @@ import java.util.UUID;
  *
  * <p>When the response says the forecast isn't reliable ({@link ForecastReliability#shown()} false),
  * nothing priced off the forecast is shown: no high banner, no correction, no landing and no
- * forecast-based low warning (fast carbs advised, a dip ahead), unless
+ * forecast-based low warning (fast carbs advised, a dip ahead) and no "Watching" banner, unless
  * {@code app.forecast-reliability.keep-low-warnings} is true. Lows from the current reading always
  * show. The no-flicker hold is
  * bypassed while the forecast is hidden, so an earlier high banner cannot stay on screen.</p>
@@ -171,10 +171,16 @@ public class WatchStripService {
         return twoHour != null && twoHour > HIGH_MMOL && fourHour != null && fourHour > HIGH_MMOL;
     }
 
+    /** False when the forecast was cut short of {@code minutes} ahead. */
+    private static boolean reaches(GlucoseCalculationsResponse resp, int minutes) {
+        Integer horizon = resp.getForecastHorizonMinutes();
+        return horizon == null || horizon >= minutes;
+    }
+
     /** The forecast isn't reliable enough to show (see {@link ForecastReliability}). */
     static boolean forecastHidden(GlucoseCalculationsResponse resp) {
         ForecastReliability r = resp.getForecastReliability();
-        return r != null && !r.shown();
+        return (r != null && !r.shown()) || Integer.valueOf(0).equals(resp.getForecastHorizonMinutes());
     }
 
     private boolean keepLowWarnings() {
@@ -204,6 +210,7 @@ public class WatchStripService {
         // 3. Treated, but not yet recovered and holding.
         Optional<HypoEventDTO> treated = hypoEvents.findUnrecoveredConfirmed(userId);
         if (treated.isPresent() && !(reading >= HypoThresholds.RECOVERY_MMOL
+                && reaches(resp, HOLDING_MINUTES)
                 && holdsAbove(forecast, now, HOLDING_MINUTES, HypoThresholds.RECOVERY_MMOL))) {
             return Optional.of(low(Reason.TREATING_LOW, noAction(), null,
                     now.plusMinutes(CHECK_MINUTES), iob, cob));
@@ -233,10 +240,11 @@ public class WatchStripService {
         // 6. Calm: a recent dose, meal or activity that is still acting.
         boolean acting = (iob != null && iob >= CALM_MIN_IOB) || (cob != null && cob >= CALM_MIN_COB);
         if (acting && hasRecentTrigger(userId, now)) {
-            WatchStrip calm = calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob);
+            WatchStrip calm = calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob,
+                    reaches(resp, HORIZON_MINUTES));
             if (hidden && !(calm.reason() == Reason.DIP_AHEAD && keepLowWarnings())) {
-                // What is acting, without the landing or a correction priced off the hidden forecast.
-                return Optional.of(calmStrip(Reason.WATCHING, null, null, now.plusMinutes(CHECK_MINUTES), iob, cob));
+                // No "Watching" banner without a forecast to watch with.
+                return Optional.empty();
             }
             return Optional.of(calm);
         }
@@ -246,7 +254,8 @@ public class WatchStripService {
 
         // 7. Nothing acting, but the forecast still lands above target by a dose worth taking: the goal
         // is always target, so the green banner appears with the correction. Otherwise nothing.
-        WatchStrip idle = calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob);
+        WatchStrip idle = calm(userId, forecast, now, reading, resp.getCurrentGlucose(), iob, cob,
+                reaches(resp, HORIZON_MINUTES));
         if (idle.reason() == Reason.WATCHING && idle.suggestion().kind() == Kind.INSULIN) {
             return Optional.of(new WatchStrip(idle.state(), Reason.ABOVE_TARGET, idle.suggestion(), idle.low(),
                     idle.landing(), iob, cob, idle.nextCheckAt(), idle.activityEstimate()));
@@ -350,10 +359,10 @@ public class WatchStripService {
     }
 
     private WatchStrip calm(UUID userId, List<PredictionPointDTO> forecast, LocalDateTime now, double reading,
-                            Double clientReading, Double iob, Double cob) {
+                            Double clientReading, Double iob, Double cob, boolean hasLanding) {
         LocalDateTime hourAhead = now.plusMinutes(CALM_CHECK_MINUTES);
         List<PredictionPointDTO> valid = valid(forecast);
-        GlucosePoint landing = valid.stream()
+        GlucosePoint landing = !hasLanding ? null : valid.stream()
                 .filter(p -> !p.getTimestamp().isAfter(now.plusMinutes(HORIZON_MINUTES)))
                 .max(Comparator.comparing(PredictionPointDTO::getTimestamp))
                 .or(() -> valid.stream().max(Comparator.comparing(PredictionPointDTO::getTimestamp)))

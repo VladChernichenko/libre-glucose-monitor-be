@@ -32,7 +32,8 @@ import java.util.stream.Collectors;
  * Builds the meal card: nutrition ranges, the dose (the calculator's, with target and IOB from the
  * user's own settings and logged insulin, then re-aimed so the card's own forecast lands on target at
  * meal + 4 h, raised by at most the carbs on board at the window's ratio) and the dashboard-forecast pause. Without a fresh CGM reading
- * only the nutrition is returned. A calculator refusal surfaces as {@code refusalCode} with no pause.
+ * only the nutrition is returned, and the same while the forecast is not reliable enough to show
+ * ({@link DosingRefusalReason#FORECAST_UNRELIABLE}). A calculator refusal surfaces as {@code refusalCode} with no pause.
  * A dose whose own forecast (insulin on board + the meal + this dose) goes below
  * {@link HypoThresholds#HYPO_MMOL} is withheld as {@link DosingRefusalReason#FORECAST_LOW}; the pause
  * stays on the plan so the card and the reply can show how low it goes.
@@ -130,6 +131,13 @@ public class MealPlanService {
         double target = s != null && s.getTargetGlucoseMmol() != null ? s.getTargetGlucoseMmol()
                 : UserSettingsDTO.DEFAULT_TARGET_GLUCOSE_MMOL;
 
+        // No dose, pause or history dose until the forecast behind them can be trusted.
+        GlucoseCalculationsService.ForecastTrust trust = calculations.forecastTrust(userId, now, glucose);
+        if (!trust.shown()) {
+            return new MealPlan(rc, rf, rp, rfi, n.getEstimatedGi(), label, null,
+                    DosingRefusalReason.FORECAST_UNRELIABLE.name(), null, false);
+        }
+
         GlucoseCalculationsService.ActiveCobIobInputs inputs = calculations.activeCobIobInputs(userId, now);
         double iob = calculator.calculateTotalActiveInsulin(inputs.insulinEntries(), now,
                 inputs.rapidIob().diaHours(), inputs.rapidIob().peakMinutes());
@@ -155,7 +163,8 @@ public class MealPlanService {
         PauseChoice pause = optimizer.choose(userId, now, glucose, dose, macros);
         Double isfNow = s == null ? null : s.getEffectiveIsf(now);
         if (s != null && isfNow != null && Double.isFinite(isfNow) && isfNow > 0) {
-            double cap = raiseCap(dose, inputs, s, now);
+            // The landing is 4 h out: raise the dose towards it only when the forecast is right that far.
+            double cap = trust.upTo4h() ? raiseCap(dose, inputs, s, now) : dose;
             for (int step = 0; step < LANDING_STEPS; step++) {
                 Double landing = reAimLanding(userId, now, glucose, dose, macros, pause);
                 if (landing == null) break;

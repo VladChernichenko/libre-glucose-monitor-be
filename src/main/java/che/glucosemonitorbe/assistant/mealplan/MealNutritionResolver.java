@@ -39,20 +39,20 @@ public class MealNutritionResolver {
     private final FoodCompositionService composition;
 
     public Optional<NutritionSnapshot> resolve(String photoKey, List<IntentClassifier.FoodItem> items) {
-        return resolve(photoKey, null, null, items);
+        return resolve(photoKey, null, null, null, items);
     }
 
     /**
      * {@code photoBytes} is the picture kept on the phone when object storage is off. A storage key
-     * is used only when the photo was uploaded.
+     * is used only when the photo was uploaded. {@code description} is the text sent with the photo.
      */
     public Optional<NutritionSnapshot> resolve(String photoKey, byte[] photoBytes, String contentType,
-                                               List<IntentClassifier.FoodItem> items) {
+                                               String description, List<IntentClassifier.FoodItem> items) {
         NutritionSnapshot n;
         if (photoBytes != null && photoBytes.length > 0) {
-            n = fromBytes(photoBytes, contentType);
+            n = fromBytes(photoBytes, contentType, description);
         } else if (photoKey != null) {
-            n = fromPhoto(photoKey);
+            n = fromPhoto(photoKey, description);
         } else if (items != null && !items.isEmpty()) {
             n = fromItems(items);
         } else {
@@ -62,19 +62,20 @@ public class MealNutritionResolver {
         return Optional.of(n);
     }
 
-    private NutritionSnapshot fromBytes(byte[] data, String contentType) {
+    private NutritionSnapshot fromBytes(byte[] data, String contentType, String description) {
         try {
-            return composition.compose(recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType));
+            return composition.compose(recognizer.recognize(data, contentType == null ? "image/jpeg" : contentType,
+                    description));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo could not be analysed: {}", e.getMessage());
             return null;
         }
     }
 
-    private NutritionSnapshot fromPhoto(String photoKey) {
+    private NutritionSnapshot fromPhoto(String photoKey, String description) {
         try {
             NotePhotoStorageService.PhotoObject photo = photoStorage.download(photoKey);
-            return composition.compose(recognizer.recognize(photo.data(), photo.contentType()));
+            return composition.compose(recognizer.recognize(photo.data(), photo.contentType(), description));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo {} could not be analysed: {}", photoKey, e.getMessage());
             return null;

@@ -765,6 +765,24 @@ class WatchStripServiceTest {
     }
 
     @Test
+    void shortHorizon_landingAndCorrectionAreNotTakenFromTheLastPoint() {
+        notesAre(note(24, 2.0, Note.TYPE_NORMAL, 50));
+        GlucoseCalculationsResponse r = resp(path(m -> 9.8), 2.6, 11.0);
+        r.setForecastHorizonMinutes(30);
+        r.setFourHourPrediction(null);
+        WatchStrip strip = service.evaluate(USER, r).orElseThrow();
+        assertThat(strip.landing()).isNull();
+        assertThat(strip.suggestion().kind()).isEqualTo(Kind.NO_ACTION);
+    }
+
+    @Test
+    void zeroHorizon_countsAsAHiddenForecast() {
+        GlucoseCalculationsResponse r = high(12.3, 11.8);
+        r.setForecastHorizonMinutes(0);
+        assertThat(service.evaluate(USER, r)).isEmpty();
+    }
+
+    @Test
     void hidden_highForecast_noBannerAndNoCorrectionPriced() {
         assertThat(service.evaluate(USER, hiddenForecast(high(12.3, 11.8)))).isEmpty();
         verify(calculator, never()).calculateForecastCorrection(anyString(), anyDouble(), anyDouble(),
@@ -816,24 +834,17 @@ class WatchStripServiceTest {
     }
 
     @Test
-    void hidden_whileSomethingActs_watchingWithoutLandingOrCorrection() {
+    void hidden_whileSomethingActs_noWatchingBanner() {
         notesAre(note(24, 2.0, Note.TYPE_NORMAL, 50));
-        WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 240 ? 9.8 : 8.0), 2.6, 11.0)))
-                .orElseThrow();
-        assertThat(strip.state()).isEqualTo(State.CALM);
-        assertThat(strip.reason()).isEqualTo(Reason.WATCHING);
-        assertThat(strip.landing()).isNull();
-        assertThat(strip.suggestion().kind()).isEqualTo(Kind.NO_ACTION);
-        assertThat(strip.nextCheckAt()).isEqualTo(NOW.plusMinutes(15));
+        assertThat(service.evaluate(USER, hiddenForecast(resp(path(m -> m == 240 ? 9.8 : 8.0), 2.6, 11.0))))
+                .isEmpty();
     }
 
     @Test
     void hidden_dipAheadDroppedByDefault() {
         notesAre(note(0, 4.0, Note.TYPE_NORMAL, 60));
-        WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 90 ? 4.2 : 5.5), 1.5, 0.0)))
-                .orElseThrow();
-        assertThat(strip.reason()).isEqualTo(Reason.WATCHING);
-        assertThat(strip.low()).isNull();
+        assertThat(service.evaluate(USER, hiddenForecast(resp(path(m -> m == 90 ? 4.2 : 5.5), 1.5, 0.0))))
+                .isEmpty();
     }
 
     @Test

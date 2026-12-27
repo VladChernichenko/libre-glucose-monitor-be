@@ -161,6 +161,29 @@ class MealPlanServiceTest extends MealPlanServiceTestBase {
     }
 
     @Test
+    void unreliableForecastMeansNoDoseAtAll() {
+        dose(4.0);
+        trust(false, false);
+
+        MealPlan plan = service.plan(USER, nutrition, NOW);
+
+        assertThat(plan.doseUnits()).isNull();
+        assertThat(plan.pause()).isNull();
+        assertThat(plan.refusalCode()).isEqualTo("FORECAST_UNRELIABLE");
+        verify(optimizer, never()).choose(any(), any(), anyDouble(), anyDouble(), any());
+    }
+
+    @Test
+    void forecastNotReliableFourHoursAheadNeverRaisesTheDose() {
+        dose(2.0);
+        landingFallsWithDose();
+        carbsOnBoard(60.0);
+        trust(true, false);
+
+        assertThat(service.plan(USER, nutrition, NOW).doseUnits()).isEqualTo(2.0);
+    }
+
+    @Test
     void noCarbsOnBoardMeansNoRaise() {
         dose(2.0);
         landingFallsWithDose();

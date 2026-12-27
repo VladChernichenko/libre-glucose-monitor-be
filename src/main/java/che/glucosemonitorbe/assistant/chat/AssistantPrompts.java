@@ -123,6 +123,10 @@ final class AssistantPrompts {
                     + (ru ? ". Сначала поешьте или купируйте, затем спросите снова." : ". Eat or treat first, then ask again.")
                     + carbs;
         }
+        if ("FORECAST_UNRELIABLE".equals(p.calculatorRefused())) {
+            return (ru ? "\u0414\u043e\u0437\u0443 \u043d\u0435 \u043f\u0440\u0435\u0434\u043b\u0430\u0433\u0430\u044e: \u043f\u0440\u043e\u0433\u043d\u043e\u0437 \u043f\u043e\u043a\u0430 \u043d\u0435\u043d\u0430\u0434\u0451\u0436\u0435\u043d, \u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0435 \u0435\u0449\u0451 \u043e\u0431\u0443\u0447\u0430\u0435\u0442\u0441\u044f."
+                    : "No dose suggested: the forecast isn't reliable yet, the app is still learning.") + carbs;
+        }
         if (p.calculatorRefused() != null) {
             return (ru ? "Калькулятор не предложил дозу (" : "The calculator did not suggest a dose (")
                     + p.calculatorRefused() + ")." + carbs;

@@ -71,6 +71,12 @@ abstract class MealPlanServiceTestBase {
                 .thenReturn(new PauseChoice(10, List.of(), 9.0, 5.0, "ok"));
         when(history.evaluate(any(), any(), anyDouble(), anyDouble(), anyDouble(), anyDouble()))
                 .thenReturn(Optional.empty());
+        trust(true, true);
+    }
+
+    void trust(boolean shown, boolean upTo4h) {
+        when(calcs.forecastTrust(eq(USER), eq(NOW), anyDouble()))
+                .thenReturn(new GlucoseCalculationsService.ForecastTrust(shown, upTo4h));
     }
 
     static CgmReadingDTO reading(double mmol) {
