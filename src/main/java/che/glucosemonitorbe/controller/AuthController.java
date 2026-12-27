@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -25,6 +27,10 @@ public class AuthController {
 
     private final AuthService authService;
 
+    /** Set when the server is reachable from the internet and no new accounts are wanted. */
+    @Value("${security.registration.closed:false}")
+    private boolean registrationClosed;
+
     @Operation(summary = "Login with username and password")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "JWT tokens returned"),
                     @ApiResponse(responseCode = "401", description = "Invalid credentials") })
@@ -39,6 +45,9 @@ public class AuthController {
                     @ApiResponse(responseCode = "400", description = "Username already taken") })
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
+        if (registrationClosed) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Registration is closed");
+        }
         AuthResponse response = authService.register(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }

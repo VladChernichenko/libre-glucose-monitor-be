@@ -106,4 +106,22 @@ class AuthRateLimitFilterTest {
         }
         assertEquals(5, chainCalls.get());
     }
+
+    @Test
+    void cloudflareClientIpBeatsSpoofedForwardedFor() throws Exception {
+        AuthRateLimitFilter filter = new AuthRateLimitFilter(true, 1, 300);
+        MockHttpServletRequest first = loginPost("127.0.0.1");
+        first.addHeader("CF-Connecting-IP", "203.0.113.7");
+        first.addHeader("X-Forwarded-For", "1.1.1.1, 203.0.113.7");
+        filter.doFilter(first, new MockHttpServletResponse(), (rq, rs) -> ((HttpServletResponse) rs).setStatus(401));
+
+        // Same real client, new made-up X-Forwarded-For.
+        MockHttpServletRequest second = loginPost("127.0.0.1");
+        second.addHeader("CF-Connecting-IP", "203.0.113.7");
+        second.addHeader("X-Forwarded-For", "2.2.2.2, 203.0.113.7");
+        MockHttpServletResponse blocked = new MockHttpServletResponse();
+        filter.doFilter(second, blocked, (rq, rs) -> { });
+
+        assertEquals(429, blocked.getStatus());
+    }
 }

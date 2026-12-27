@@ -93,6 +93,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
     }
 
     private static String clientIp(HttpServletRequest request) {
+        // Cloudflare overwrites CF-Connecting-IP; the first X-Forwarded-For hop is whatever the client sent.
+        String cloudflare = request.getHeader("CF-Connecting-IP");
+        if (cloudflare != null && !cloudflare.isBlank()) {
+            return cloudflare.trim();
+        }
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
             // First hop is the original client (Render/Railway/Cloud proxies prepend it).
