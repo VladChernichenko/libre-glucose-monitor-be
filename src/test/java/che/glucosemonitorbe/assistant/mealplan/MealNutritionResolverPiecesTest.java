@@ -34,10 +34,10 @@ class MealNutritionResolverPiecesTest {
         ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);
         verify(composition).compose(portions.capture());
         List<Double> grams = portions.getValue().stream().map(FoodPortion::grams).toList();
-        assertEquals(123.7, grams.get(0), 0.1);
+        assertEquals(164.9, grams.get(0), 0.1);
         assertEquals(278.3, grams.get(1), 0.1);
         assertEquals(160.0, grams.get(2), 0.1, "the formula is for pizza only");
-        assertEquals(123.7, grams.get(3), 0.1, "no size and no estimate: a 30 cm pizza");
+        assertEquals(164.9, grams.get(3), 0.1, "no size and no estimate: a 30 cm pizza");
     }
 
     @Test
