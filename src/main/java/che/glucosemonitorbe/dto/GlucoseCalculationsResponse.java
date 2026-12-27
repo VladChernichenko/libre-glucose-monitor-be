@@ -66,6 +66,10 @@ public class GlucoseCalculationsResponse {
     // banner or correction. Null when the check is switched off or did not run (what-if requests).
     private che.glucosemonitorbe.forecast.ForecastReliability forecastReliability;
 
+    // How far ahead the forecast goes, because that is as far as it has been right for this user; 0 when
+    // not even 30 min, null when not limited. The path and the 2 h / 4 h numbers are already cut to it.
+    private Integer forecastHorizonMinutes;
+
     // The user's own dosing settings this forecast had to substitute a default for, named for a
     // person to read ("insulin sensitivity", "carb ratio"); null or empty when it used only their
     // own numbers. The defaults are one person's, so a forecast drawn with them is wrong by the

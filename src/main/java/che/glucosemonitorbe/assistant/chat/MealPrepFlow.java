@@ -4,6 +4,7 @@ import che.glucosemonitorbe.assistant.common.ContextTag;
 import che.glucosemonitorbe.assistant.mealplan.HistoryBanner;
 import che.glucosemonitorbe.assistant.mealplan.HistoryBannerService;
 import che.glucosemonitorbe.assistant.mealplan.MealActionService;
+import che.glucosemonitorbe.exception.DosingRefusalReason;
 import che.glucosemonitorbe.assistant.mealplan.MealMacros;
 import che.glucosemonitorbe.assistant.mealplan.MealNutritionResolver;
 import che.glucosemonitorbe.assistant.mealplan.MealPlan;
@@ -57,7 +58,8 @@ public class MealPrepFlow {
         userMessage.setIntent(INTENT_MEAL_PREP);
         history.save(userMessage);
 
-        Optional<NutritionSnapshot> n = nutrition.resolve(msg.photoKey(), msg.photoBytes(), msg.photoContentType(), items);
+        Optional<NutritionSnapshot> n = nutrition.resolve(msg.photoKey(), msg.photoBytes(), msg.photoContentType(),
+                msg.text(), items);
         if (n.isEmpty()) {
             String text = ru
                     ? "Не удалось распознать блюдо. Напишите продукты с весом, например «хлеб 40 г»."
@@ -138,7 +140,12 @@ public class MealPrepFlow {
                     .episodes(episodes)
                     .build()
                     .withoutForecastWhileLearning();
-            GuardedReplyService.Result r = guardedReply.reply(userId, facts,
+            // With no trusted forecast there is nothing for a model to explain, and it must not
+            // fill the gap with a dose of its own: the fixed text goes out as it is.
+            boolean unreliable = DosingRefusalReason.FORECAST_UNRELIABLE.name().equals(plan.refusalCode());
+            GuardedReplyService.Result r = unreliable
+                    ? new GuardedReplyService.Result(AssistantPrompts.planTemplate(facts), null, 0, 1.0)
+                    : guardedReply.reply(userId, facts,
                     offending -> AssistantPrompts.plan(facts, offending),
                     () -> AssistantPrompts.planTemplate(facts), language, tracked::gone, true);
             modelId = r.modelId();

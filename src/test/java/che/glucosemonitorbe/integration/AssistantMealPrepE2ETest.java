@@ -50,6 +50,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
+// The dose is under test, and a new user gets none until the app has learned them.
+@org.springframework.test.context.TestPropertySource(properties = {
+        "app.forecast-reliability.min-good-meals-to-forecast=0", "app.forecast-reliability.horizon-min-hit-rate=0"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
 @SuppressWarnings({"resource", "null"})

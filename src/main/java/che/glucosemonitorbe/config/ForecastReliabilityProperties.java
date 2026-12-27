@@ -42,6 +42,10 @@ public class ForecastReliabilityProperties {
      * the app has not shown it can forecast this user. 0 turns the gate off.
      */
     private int minGoodMealsToForecast = 10;
+    /** The forecast reaches only as far as more than this share of past forecasts hit (0 = no limit). */
+    private double horizonMinHitRate = 0.6;
+    /** Past forecasts a horizon needs before its hit share counts. */
+    private int horizonMinChecks = 20;
 
     public ForecastReliability.Thresholds thresholds() {
         return new ForecastReliability.Thresholds(minScore, calmTrendMmolPerMin, unexplainedTrendMmolPerMin,

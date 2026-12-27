@@ -96,4 +96,13 @@ class MealPhotoRecognizerTest {
                 """);
         assertEquals(150, foods.get(0).grams(), 0.01);
     }
+
+    @org.junit.jupiter.api.Test
+    void theTextSentWithThePhotoGoesIntoThePrompt() {
+        MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(),
+                org.mockito.Mockito.mock(FoodCatalog.class));
+        org.assertj.core.api.Assertions.assertThat(r.prompt(" Lobiani,\n \"half\" "))
+                .contains("described it as: \"Lobiani, 'half'\"");
+        org.assertj.core.api.Assertions.assertThat(r.prompt("  ")).isEqualTo(r.prompt());
+    }
 }

@@ -50,7 +50,11 @@ public final class ResidualScanner {
                 j++;
             }
             ResidualRun run = ResidualRun.of(s, i, j - 1, threshold);
-            if (run.durationMinutes() >= persistenceMinutes && Math.abs(run.mean()) >= threshold) {
+            // A stretch that opens after a CGM gap can start with the whole difference already there
+            // (it arose while nothing was measured); it counts only if the difference then grows.
+            boolean afterGap = i > 0 && s.epochMs(i) - s.epochMs(i - 1) > maxGapMs;
+            boolean diverging = !afterGap || Math.abs(run.peak()) - Math.abs(s.smoothed(i)) >= threshold / 2;
+            if (diverging && run.durationMinutes() >= persistenceMinutes && Math.abs(run.mean()) >= threshold) {
                 out.add(run);
             }
             i = j;

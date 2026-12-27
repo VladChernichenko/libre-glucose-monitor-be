@@ -27,7 +27,10 @@ public enum DosingRefusalReason {
             "The calculated dose exceeds the maximum safe bolus. Please check the inputs."),
 
     FORECAST_LOW(
-            "With this dose the forecast drops below 3.9 mmol/L. Eat or treat first, then plan again.");
+            "With this dose the forecast drops below 3.9 mmol/L. Eat or treat first, then plan again."),
+
+    FORECAST_UNRELIABLE(
+            "No dose is suggested until the forecast is reliable: the app is still learning from your meals.");
 
     private final String message;
 

@@ -70,6 +70,23 @@ class ResidualScannerTest {
     }
 
     @Test
+    void anOffsetLeftOverAfterAGapIsNotANewFall() {
+        // 2026-12-27: glucose fell through a CGM gap, then held still while the forecast came down to it.
+        List<Double> closing = new ArrayList<>();
+        for (int i = 0; i < 26; i++) closing.add(-3.8 + i * 0.1);
+        ResidualSeries s = series(concat(noise(30), List.of(Double.NaN), closing));
+        assertThat(scanner.runs(s)).isEmpty();
+    }
+
+    @Test
+    void aFallThatKeepsGrowingAfterAGapStillCounts() {
+        List<Double> growing = new ArrayList<>();
+        for (int i = 0; i < 26; i++) growing.add(-1.0 - i * 0.15);
+        ResidualSeries s = series(concat(noise(30), List.of(Double.NaN), growing));
+        assertThat(scanner.runs(s)).hasSize(1);
+    }
+
+    @Test
     void tooFewPointsYieldNothing() {
         assertThat(scanner.runs(series(flat(10, 5.0)))).isEmpty();
     }
