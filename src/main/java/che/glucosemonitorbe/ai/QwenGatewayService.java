@@ -1,5 +1,7 @@
 package che.glucosemonitorbe.ai;
 
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import java.util.List;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -144,16 +146,19 @@ public class QwenGatewayService {
      * Returns the model's text response (expected JSON nutrition data).
      */
     public String analyzeImageSync(String base64Image, String mimeType, String prompt) throws Exception {
+        return analyzeImagesSync(List.of("data:" + mimeType + ";base64," + base64Image), prompt);
+    }
+
+    /** One vision request with every image ({@code data:} URLs) ahead of the prompt, in order. */
+    public String analyzeImagesSync(List<String> imageDataUrls, String prompt) throws Exception {
         String model = qwenVisionModel;
-        String contentArray = objectMapper.createArrayNode()
-                .add(objectMapper.createObjectNode()
-                        .put("type", "image_url")
-                        .set("image_url", objectMapper.createObjectNode()
-                                .put("url", "data:" + mimeType + ";base64," + base64Image)))
-                .add(objectMapper.createObjectNode()
-                        .put("type", "text")
-                        .put("text", prompt))
-                .toString();
+        ArrayNode parts = objectMapper.createArrayNode();
+        for (String url : imageDataUrls) {
+            parts.add(objectMapper.createObjectNode()
+                    .put("type", "image_url")
+                    .set("image_url", objectMapper.createObjectNode().put("url", url)));
+        }
+        parts.add(objectMapper.createObjectNode().put("type", "text").put("text", prompt));
 
         String payload = objectMapper.createObjectNode()
                 .put("model", model)
@@ -161,11 +166,11 @@ public class QwenGatewayService {
                 .set("messages", objectMapper.createArrayNode()
                         .add(objectMapper.createObjectNode()
                                 .put("role", "user")
-                                .set("content", objectMapper.readTree(contentArray))))
+                                .set("content", parts)))
                 .toString();
 
-        log.info("[QwenVision] REQUEST model={} url={}/chat/completions mimeType={}",
-                model, qwenBaseUrl, mimeType);
+        log.info("[QwenVision] REQUEST model={} url={}/chat/completions images={}",
+                model, qwenBaseUrl, imageDataUrls.size());
         HttpResponse<String> response = sendRequestSync(payload);
         log.info("[QwenVision] RESPONSE httpStatus={} bodyChars={}", response.statusCode(), response.body().length());
         log.debug("[QwenVision] RESPONSE BODY:\n{}", response.body());

@@ -14,6 +14,9 @@ public class CreateNoteRequest {
 
     @NotNull
     private Double carbs;
+    /** Bounds of an estimated carb value (g); null when the value is exact. */
+    private Double carbsLow;
+    private Double carbsHigh;
     private Double insulin;
     private String meal;
     private String comment;
@@ -74,6 +77,11 @@ public class CreateNoteRequest {
         this.timestamp = timestamp;
     }
     
+    public Double getCarbsLow() { return carbsLow; }
+    public void setCarbsLow(Double carbsLow) { this.carbsLow = carbsLow; }
+    public Double getCarbsHigh() { return carbsHigh; }
+    public void setCarbsHigh(Double carbsHigh) { this.carbsHigh = carbsHigh; }
+
     public Double getCarbs() {
         return carbs;
     }

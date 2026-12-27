@@ -59,7 +59,7 @@ public class MealPrepFlow {
         history.save(userMessage);
 
         Optional<NutritionSnapshot> n = nutrition.resolve(msg.photoKey(), msg.photoBytes(), msg.photoContentType(),
-                msg.text(), items);
+                msg.text(), items, msg.secondPhoto());
         if (n.isEmpty()) {
             String text = ru
                     ? "Не удалось распознать блюдо. Напишите продукты с весом, например «хлеб 40 г»."

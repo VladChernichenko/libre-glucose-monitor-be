@@ -63,7 +63,7 @@ class MealPrepFlowTest {
         flow = new MealPrepFlow(history, nutrition, planService, actions, objectMapper, facts, retrieval,
                 new GuardedReplyService(llm, traces, objectMapper), banners);
         userMessage = history.appendUser(user, "40 g rye bread", null, Instant.now());
-        when(nutrition.resolve(any(), any(), any(), any(), anyList()))
+        when(nutrition.resolve(any(), any(), any(), any(), anyList(), any()))
                 .thenReturn(Optional.of(NutritionSnapshot.builder().totalCarbs(40.0).build()));
         when(planService.plan(eq(user), any(), eq(NOW))).thenReturn(new MealPlan(
                 new NutritionRange(36, 40, 44), new NutritionRange(2, 2, 2), new NutritionRange(5, 5, 5),

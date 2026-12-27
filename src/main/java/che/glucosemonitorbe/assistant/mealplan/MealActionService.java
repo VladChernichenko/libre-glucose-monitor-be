@@ -172,6 +172,12 @@ public class MealActionService {
         CreateNoteRequest req = new CreateNoteRequest();
         req.setTimestamp(ate);
         req.setCarbs(meal.carbs());
+        // The photo's carb range belongs to the planned value: an edited number is the user's own.
+        JsonNode range = p.path("plan").path("carbs");
+        if (range.has("low") && range.has("high") && Math.abs(meal.carbs() - range.path("mid").asDouble()) < 0.05) {
+            req.setCarbsLow(range.get("low").asDouble());
+            req.setCarbsHigh(range.get("high").asDouble());
+        }
         req.setInsulin(0.0);
         // Notes list title: "buckwheat, grape, milk" from plan items (not the generic "Meal").
         req.setMeal(mealTitle(foods));

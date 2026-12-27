@@ -108,6 +108,8 @@ public class NotesService {
         );
         note.setType(request.getType() != null ? request.getType() : Note.TYPE_NORMAL);
         note.setChatMessageId(request.getChatMessageId());
+        note.setCarbsLow(request.getCarbsLow());
+        note.setCarbsHigh(request.getCarbsHigh());
         note.setContextTags(request.getContextTags());
         applyActivityFields(note, request.getActivityType(), request.getIntensity(), request.getDurationMin());
         applySiteZone(note, request.getSiteZone());

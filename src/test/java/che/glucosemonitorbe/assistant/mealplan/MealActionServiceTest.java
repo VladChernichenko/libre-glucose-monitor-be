@@ -188,6 +188,26 @@ class MealActionServiceTest {
     }
 
     @Test
+    void eatingKeepsThePhotoCarbRangeOnlyWhileTheCarbsAreUnedited() throws Exception {
+        for (double saved : new double[]{45.0, 50.0}) {
+            ChatMessage m = planMessage();
+            ObjectNode payload = (ObjectNode) objectMapper.readTree(m.getPayload());
+            ((ObjectNode) payload.get("plan")).putObject("carbs").put("low", 36.0).put("mid", 45.0).put("high", 54.0);
+            m.setPayload(payload.toString());
+            stubMealNote();
+
+            service.eating(user, m.getId(), new MealMacros(saved, 10.0, 28.0, 5.0, null), NOW.plusMinutes(5));
+        }
+
+        ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
+        verify(notesService, org.mockito.Mockito.times(2)).createNote(eq(user), req.capture());
+        assertEquals(36.0, req.getAllValues().get(0).getCarbsLow());
+        assertEquals(54.0, req.getAllValues().get(0).getCarbsHigh());
+        assertNull(req.getAllValues().get(1).getCarbsLow(), "an edited value is the user's, not the photo's");
+        assertNull(req.getAllValues().get(1).getCarbsHigh());
+    }
+
+    @Test
     void eatingSavesMealNoteAtTapTime() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();

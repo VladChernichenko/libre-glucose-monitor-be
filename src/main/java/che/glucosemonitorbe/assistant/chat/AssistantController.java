@@ -70,6 +70,7 @@ public class AssistantController {
             Authentication authentication,
             @RequestParam(value = "text", required = false) String text,
             @RequestPart(value = "photo", required = false) MultipartFile photo,
+            @RequestPart(value = "photo2", required = false) MultipartFile secondPhoto,
             @RequestParam("clientTime") String clientTime,
             @RequestParam("timezone") String timezone
     ) {
@@ -98,8 +99,11 @@ public class AssistantController {
                 photoContentType = inline.contentType();
             }
         }
+        // A second angle only helps recognise the first photo: it is read here and never stored.
+        NotePhotoStorageService.PhotoObject second = hasPhoto && secondPhoto != null && !secondPhoto.isEmpty()
+                ? photoStorage.read(secondPhoto) : null;
         IncomingMessage msg = new IncomingMessage(hasText ? text : null, photoKey, clientNow, zone,
-                photoBytes, photoContentType);
+                photoBytes, photoContentType, second);
 
         StreamingResponseBody body = out -> {
             try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8))) {
