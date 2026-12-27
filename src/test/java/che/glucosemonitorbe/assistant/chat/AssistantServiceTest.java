@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.chat;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.AdditionalMatchers.and;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -565,5 +566,26 @@ class AssistantServiceTest {
                 eq(new IntentClassifier.SickCommand(IntentClassifier.SickCommand.Action.START,
                         che.glucosemonitorbe.sick.SickSeverity.MILD)), eq("en"), any());
         verifyNoInteractions(mealPrepFlow);
+    }
+
+    private IncomingMessage diary(String t) {
+        return new IncomingMessage(t, null, NOW, ZONE, null, null, null, true);
+    }
+
+    @Test
+    void diaryQuickLogReportsOnlyWhatWasLogged() {
+        assertThat(AssistantService.summary(new QuickLogParser().parse("5u", NOW).orElseThrow(), NOW,
+                null, null, "en")).isEqualTo("Logged 5 U.");
+    }
+
+    @Test
+    void diaryAnswersNoQuestions() {
+        List<AssistantEvent> events = new ArrayList<>();
+        service.handle(user, diary("how much insulin for this?"), events::add);
+
+        assertThat(events).filteredOn(e -> e instanceof AssistantEvent.Token)
+                .singleElement()
+                .satisfies(e -> assertThat(((AssistantEvent.Token) e).text()).contains("only keep your diary"));
+        verifyNoInteractions(calculations);
     }
 }

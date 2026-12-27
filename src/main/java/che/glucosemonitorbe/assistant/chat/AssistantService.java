@@ -113,7 +113,7 @@ public class AssistantService {
         if (msg.hasText() && !msg.hasPhoto()) {
             Optional<QuickLogCommand> cmd = quickLogParser.parse(msg.text(), msg.clientNow());
             if (cmd.isPresent()) {
-                quickLog(userId, userMessage, cmd.get(), msg.text(), msg.clientNow(), language, sink);
+                quickLog(userId, userMessage, cmd.get(), msg, language, sink);
                 return;
             }
         }
@@ -131,6 +131,10 @@ public class AssistantService {
             noteRemovalFlow.propose(userId, userMessage, c.remove(), msg.clientNow(), language, sink);
             return;
         }
+        if (msg.diary() && c.intent() == IntentClassifier.Intent.SICK_MODE) {
+            diaryOnlyReply(userMessage, language, sink);
+            return;
+        }
         if (c.intent() == IntentClassifier.Intent.SICK_MODE && c.sick() != null) {
             sickModeFlow.propose(userId, userMessage, c.sick(), language, sink);
             return;
@@ -139,11 +143,30 @@ public class AssistantService {
             mealPrepFlow.proposeEvent(userMessage, msg.text(), c.tags(), language, sink);
             return;
         }
+        if (msg.diary()) {
+            diaryOnlyReply(userMessage, language, sink);
+            return;
+        }
         question(userId, userMessage, msg, c.filters(), language, sink);
     }
 
-    private void quickLog(UUID userId, ChatMessage userMessage, QuickLogCommand cmd, String text,
-                          LocalDateTime clientNow, String language, Consumer<AssistantEvent> sink) {
+    /** The diary build answers no questions: an answer could read as dosing or treatment advice. */
+    private void diaryOnlyReply(ChatMessage userMessage, String language, Consumer<AssistantEvent> sink) {
+        String text = "ru".equals(language)
+                ? "Здесь я веду только дневник: записываю еду, инсулин, глюкозу и активность. "
+                        + "По вопросам о лечении и дозах обратитесь к врачу."
+                : "I only keep your diary here: food, insulin, glucose and activity. "
+                        + "For questions about treatment or doses, ask your care team.";
+        ChatMessage reply = history.appendAssistant(userMessage, text, INTENT_QUESTION,
+                history.newPayload().put("userMessageId", userMessage.getId().toString()), null, 0L);
+        sink.accept(new AssistantEvent.Token(text));
+        sink.accept(new AssistantEvent.Done(userMessage.getId(), reply.getId(), INTENT_QUESTION));
+    }
+
+    private void quickLog(UUID userId, ChatMessage userMessage, QuickLogCommand cmd, IncomingMessage msg,
+                          String language, Consumer<AssistantEvent> sink) {
+        String text = msg.text();
+        LocalDateTime clientNow = msg.clientNow();
         long start = System.currentTimeMillis();
         AssistantNoteWriter.WriteResult result;
         try {
@@ -164,12 +187,14 @@ public class AssistantService {
         }
         history.save(userMessage);
 
-        double iob = currentIob(userId, clientNow);
-        Forecast forecast = forecast(userId, clientNow);
+        // The diary build reports what was logged and nothing computed from it.
+        double iob = msg.diary() ? 0 : currentIob(userId, clientNow);
+        Forecast forecast = msg.diary() ? null : forecast(userId, clientNow);
         Double forecastMin = forecast == null ? null : forecast.lowest();
-        String summary = summary(cmd, clientNow, iob, forecastMin, language);
+        String summary = summary(cmd, clientNow, msg.diary() ? null : iob, forecastMin, language);
         AssistantEvent.Logged logged = new AssistantEvent.Logged(result.noteIds(), summary, iob, forecastMin,
-                dosePurpose.followUp(userId, text, cmd, clientNow, result.noteIds(), forecastMin));
+                msg.diary() ? null
+                        : dosePurpose.followUp(userId, text, cmd, clientNow, result.noteIds(), forecastMin));
 
         ObjectNode payload = objectMapper.valueToTree(logged);
         payload.put("userMessageId", userMessage.getId().toString());
@@ -385,7 +410,7 @@ public class AssistantService {
         return Math.round(v * 10.0) / 10.0;
     }
 
-    static String summary(QuickLogCommand cmd, LocalDateTime clientNow, double iob, Double forecastMin, String lang) {
+    static String summary(QuickLogCommand cmd, LocalDateTime clientNow, Double iob, Double forecastMin, String lang) {
         boolean ru = "ru".equals(lang);
         String u = ru ? " ЕД" : " U";
         String g = ru ? " г" : " g";
@@ -401,7 +426,7 @@ public class AssistantService {
         if (cmd.at() != null && cmd.at().isBefore(clientNow.minusMinutes(1))) {
             sb.append(ru ? " в " : " at ").append(cmd.at().format(HH_MM));
         }
-        sb.append(". IOB ").append(fmt(iob)).append(u);
+        if (iob != null) sb.append(". IOB ").append(fmt(iob)).append(u);
         if (forecastMin != null) {
             sb.append(ru ? ", минимум " : ", lowest ").append(fmt(forecastMin))
                     .append(ru ? " в ближайшие 4 ч" : " in the next 4 h");

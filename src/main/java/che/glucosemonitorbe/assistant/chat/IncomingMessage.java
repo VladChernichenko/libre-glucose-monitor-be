@@ -12,7 +12,14 @@ import java.time.ZoneId;
  */
 public record IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone,
                               byte[] photoBytes, String photoContentType,
-                              NotePhotoStorageService.PhotoObject secondPhoto) {
+                              NotePhotoStorageService.PhotoObject secondPhoto, boolean diary) {
+
+    /** A message from the full app, not the diary-only build. */
+    public IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone,
+                           byte[] photoBytes, String photoContentType,
+                           NotePhotoStorageService.PhotoObject secondPhoto) {
+        this(text, photoKey, clientNow, zone, photoBytes, photoContentType, secondPhoto, false);
+    }
 
     public IncomingMessage(String text, String photoKey, LocalDateTime clientNow, ZoneId zone,
                            byte[] photoBytes, String photoContentType) {

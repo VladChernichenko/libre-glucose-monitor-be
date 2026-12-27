@@ -19,6 +19,12 @@ public record MealPlan(NutritionRange carbs, NutritionRange fat, NutritionRange 
         giBorrowedFoods = giBorrowedFoods == null ? List.of() : List.copyOf(giBorrowedFoods);
     }
 
+    /** The meal alone, for the diary build: no dose, pause or past-meal dosing. */
+    public MealPlan diaryOnly() {
+        return new MealPlan(carbs, fat, protein, fiber, gi, patternLabel, null, "DIARY_ONLY", null, stale, null,
+                giBorrowedFoods);
+    }
+
     /** A plan with no borrowed GI. */
     public MealPlan(NutritionRange carbs, NutritionRange fat, NutritionRange protein, NutritionRange fiber,
                     Double gi, String patternLabel, Double doseUnits, String refusalCode, PauseChoice pause,

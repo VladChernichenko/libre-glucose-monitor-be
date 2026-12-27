@@ -240,4 +240,19 @@ class MealPrepFlowTest {
         assertTrue(events.stream().noneMatch(e -> e instanceof AssistantEvent.Banner));
         verifyNoInteractions(banners);
     }
+
+    @Test
+    void diaryBuildGetsTheCardWithoutDosePauseOrExplanation() {
+        flow.mealPrep(user, userMessage, new IncomingMessage("40 g rye bread", null, NOW, ZONE, null, null, null, true),
+                List.of(new IntentClassifier.FoodItem("rye bread", 40.0)), "en", events::add);
+
+        assertEquals(List.of(AssistantEvent.Plan.class, AssistantEvent.Done.class),
+                events.stream().map(Object::getClass).toList());
+        MealPlan plan = ((AssistantEvent.Plan) events.get(0)).plan();
+        assertNull(plan.doseUnits());
+        assertNull(plan.pause());
+        assertEquals("DIARY_ONLY", plan.refusalCode());
+        assertEquals(40.0, plan.carbs().mid());
+        verifyNoInteractions(llm, banners);
+    }
 }
