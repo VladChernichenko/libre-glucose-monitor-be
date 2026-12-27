@@ -136,7 +136,7 @@ class MealPhotoRecognizerTest {
         MealPhotoRecognizer r = new MealPhotoRecognizer(null, new com.fasterxml.jackson.databind.ObjectMapper(),
                 org.mockito.Mockito.mock(FoodCatalog.class));
         org.assertj.core.api.Assertions.assertThat(r.prompt("rice 120 g"))
-                .contains("for exactly that many pieces").contains("list the foods from this description").contains("wins over a scale reading").contains("set count to 0 and weighed to true:");
+                .contains("for exactly that many pieces").contains("such as a pizza diameter").contains("list the foods from this description").contains("wins over a scale reading").contains("set count to 0 and weighed to true:");
     }
 
     @org.junit.jupiter.api.Test

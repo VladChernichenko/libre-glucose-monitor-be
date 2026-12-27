@@ -100,7 +100,8 @@ public class MealPrepFlow {
         for (IntentClassifier.FoodItem i : items) {
             ObjectNode item = itemsNode.addObject().put("name", i.name());
             // The weight of the stated pieces is kept too, or an edited plan would lose the number of them.
-            Double grams = i.grams() != null ? i.grams() : i.piecesGrams();
+            Double grams = i.grams() != null ? i.grams()
+                    : i.pieces() != null ? Double.valueOf(Math.round(nutrition.estimatedGrams(i))) : null;
             if (grams != null) item.put("grams", grams);
         }
         payload.set("plan", objectMapper.valueToTree(plan));

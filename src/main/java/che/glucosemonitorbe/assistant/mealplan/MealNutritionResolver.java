@@ -34,6 +34,11 @@ public class MealNutritionResolver {
     /** Up to this weight an oat item is the dry portion (a cooked bowl weighs 200 g or more). */
     static final double DRY_OATS_MAX_G = 120.0;
     static final double ASSUMED_PORTION_CONFIDENCE = 0.3;
+    /** A baked pizza with toppings per cm² (about 500 g at 30 cm), and the slices it is usually cut into. */
+    static final double PIZZA_G_PER_CM2 = 0.7;
+    static final int PIZZA_SLICES = 8;
+    /** Assumed when neither a diameter nor the model's weight is there. */
+    static final double PIZZA_DIAMETER_CM = 30.0;
 
     private final NotePhotoStorageService photoStorage;
     private final MealPhotoRecognizer recognizer;
@@ -112,8 +117,15 @@ public class MealNutritionResolver {
     }
 
     /** No weight stated: the catalog's piece for uniform pieces, the estimate for the pieces, else a portion. */
-    private double estimatedGrams(IntentClassifier.FoodItem i) {
+    public double estimatedGrams(IntentClassifier.FoodItem i) {
         if (i.pieces() == null) return DEFAULT_PORTION_G;
+        // The model's own guess ignores the size (200 g or 1500 g for two slices of 45 cm), so it is computed.
+        boolean pizza = i.name().toLowerCase(java.util.Locale.ROOT).contains("pizza");
+        if (pizza && (i.diameterCm() != null || i.piecesGrams() == null)) {
+            double diameter = i.diameterCm() != null ? i.diameterCm() : PIZZA_DIAMETER_CM;
+            double area = Math.PI * diameter * diameter / 4.0;
+            return i.pieces() * area * PIZZA_G_PER_CM2 / PIZZA_SLICES;
+        }
         OptionalDouble uniform = recognizer.uniformPieceGrams(label(i), i.pieces());
         if (uniform.isPresent()) return uniform.getAsDouble();
         return i.piecesGrams() != null ? i.piecesGrams() : DEFAULT_PORTION_G;
