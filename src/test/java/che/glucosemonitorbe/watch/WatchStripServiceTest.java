@@ -753,6 +753,12 @@ class WatchStripServiceTest {
     private static final ForecastReliability HIDDEN = new ForecastReliability(false, 0.0,
             List.of(ForecastReliability.Reason.UNEXPLAINED_CHANGE));
 
+    private void keepLowWarnings() {
+        ForecastReliabilityProperties props = new ForecastReliabilityProperties();
+        props.setKeepLowWarnings(true);
+        service.setReliabilityProperties(props);
+    }
+
     private static GlucoseCalculationsResponse hiddenForecast(GlucoseCalculationsResponse r) {
         r.setForecastReliability(HIDDEN);
         return r;
@@ -790,24 +796,23 @@ class WatchStripServiceTest {
     }
 
     @Test
-    void hidden_carbAdviceKeptByDefault() {
-        CarbAdvice advice = new CarbAdvice(CarbAdvice.State.TAKE_NOW, 15, 3.8, NOW.plusMinutes(50), 5.2,
-                List.of(), List.of(), NOW.plusMinutes(15), null);
-        GlucoseCalculationsResponse r = hiddenForecast(flat());
-        r.setCarbAdvice(advice);
-        assertThat(service.evaluate(USER, r).orElseThrow().reason()).isEqualTo(Reason.FORECAST_LOW);
-    }
-
-    @Test
-    void hidden_carbAdviceDropped_whenLowWarningsAreNotKept() {
-        ForecastReliabilityProperties props = new ForecastReliabilityProperties();
-        props.setKeepLowWarnings(false);
-        service.setReliabilityProperties(props);
+    void hidden_carbAdviceDroppedByDefault() {
+        service.setReliabilityProperties(new ForecastReliabilityProperties());
         CarbAdvice advice = new CarbAdvice(CarbAdvice.State.TAKE_NOW, 15, 3.8, NOW.plusMinutes(50), 5.2,
                 List.of(), List.of(), NOW.plusMinutes(15), null);
         GlucoseCalculationsResponse r = hiddenForecast(flat());
         r.setCarbAdvice(advice);
         assertThat(service.evaluate(USER, r)).isEmpty();
+    }
+
+    @Test
+    void hidden_carbAdviceKept_whenLowWarningsAreKept() {
+        keepLowWarnings();
+        CarbAdvice advice = new CarbAdvice(CarbAdvice.State.TAKE_NOW, 15, 3.8, NOW.plusMinutes(50), 5.2,
+                List.of(), List.of(), NOW.plusMinutes(15), null);
+        GlucoseCalculationsResponse r = hiddenForecast(flat());
+        r.setCarbAdvice(advice);
+        assertThat(service.evaluate(USER, r).orElseThrow().reason()).isEqualTo(Reason.FORECAST_LOW);
     }
 
     @Test
@@ -823,7 +828,17 @@ class WatchStripServiceTest {
     }
 
     @Test
-    void hidden_dipAheadKept() {
+    void hidden_dipAheadDroppedByDefault() {
+        notesAre(note(0, 4.0, Note.TYPE_NORMAL, 60));
+        WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 90 ? 4.2 : 5.5), 1.5, 0.0)))
+                .orElseThrow();
+        assertThat(strip.reason()).isEqualTo(Reason.WATCHING);
+        assertThat(strip.low()).isNull();
+    }
+
+    @Test
+    void hidden_dipAheadKept_whenLowWarningsAreKept() {
+        keepLowWarnings();
         notesAre(note(0, 4.0, Note.TYPE_NORMAL, 60));
         WatchStrip strip = service.evaluate(USER, hiddenForecast(resp(path(m -> m == 90 ? 4.2 : 5.5), 1.5, 0.0)))
                 .orElseThrow();

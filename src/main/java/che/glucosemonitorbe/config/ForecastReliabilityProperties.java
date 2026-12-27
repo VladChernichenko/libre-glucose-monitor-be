@@ -21,7 +21,7 @@ public class ForecastReliabilityProperties {
      * While a forecast is hidden, still show the forecast-based low warnings (fast carbs advised, a
      * dip ahead). Lows from the current reading (low now, treating a low) always show.
      */
-    private boolean keepLowWarnings = true;
+    private boolean keepLowWarnings = false;
     /** Carbs, rapid insulin or activity logged this recently count as "something logged". */
     private int inputLookbackMinutes = 180;
     /** How far back the lowest reading is looked for when judging a rebound. */

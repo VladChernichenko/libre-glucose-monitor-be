@@ -40,9 +40,10 @@ import java.util.UUID;
  * fresh stored CGM reading.
  *
  * <p>When the response says the forecast isn't reliable ({@link ForecastReliability#shown()} false),
- * nothing priced off the forecast is shown: no high banner, no correction and no landing. Lows from
- * the current reading always show; the forecast-based low warnings (fast carbs advised, a dip ahead)
- * show unless {@code app.forecast-reliability.keep-low-warnings} is false. The no-flicker hold is
+ * nothing priced off the forecast is shown: no high banner, no correction, no landing and no
+ * forecast-based low warning (fast carbs advised, a dip ahead), unless
+ * {@code app.forecast-reliability.keep-low-warnings} is true. Lows from the current reading always
+ * show. The no-flicker hold is
  * bypassed while the forecast is hidden, so an earlier high banner cannot stay on screen.</p>
  */
 @Service
@@ -80,7 +81,7 @@ public class WatchStripService {
     private final WatchStateHold hold;
     private final Clock clock;
 
-    /** Optional: null keeps the forecast-based low warnings while a forecast is hidden. */
+    /** Optional: null drops the forecast-based low warnings while a forecast is hidden. */
     private ForecastReliabilityProperties reliabilityProperties;
 
     @Autowired(required = false)
@@ -177,7 +178,7 @@ public class WatchStripService {
     }
 
     private boolean keepLowWarnings() {
-        return reliabilityProperties == null || reliabilityProperties.isKeepLowWarnings();
+        return reliabilityProperties != null && reliabilityProperties.isKeepLowWarnings();
     }
 
     private Optional<WatchStrip> decide(UUID userId, GlucoseCalculationsResponse resp, double reading) {
