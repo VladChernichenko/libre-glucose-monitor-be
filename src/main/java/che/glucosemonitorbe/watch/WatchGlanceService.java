@@ -19,10 +19,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,6 +41,8 @@ public class WatchGlanceService {
     /** The phone's mg/dL per mmol/L ({@code GlucoseUnit.mgdlPerMmol}), not the backend's 18.0. */
     static final double PHONE_MGDL_PER_MMOL = 18.018;
     private static final DateTimeFormatter WALL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    private static final Duration HISTORY = Duration.ofHours(4);
 
     private final UserService users;
     private final CgmReadingRepository readings;
@@ -89,21 +93,33 @@ public class WatchGlanceService {
         WatchGlance.Reading reading = new WatchGlance.Reading(row.getSgv() / PHONE_MGDL_PER_MMOL,
                 row.getDateTimestamp(), row.getTrend(), row.getDirection(), libreUser);
         WatchGlance.StaleCause stale = staleCause(userId, libreUser, row.getDateTimestamp(), now);
+        List<WatchGlance.Point> history = history(userId, libreUser, now);
         // Same switch as the phone's POST /api/glucose-calculations/, which then returns no data at all.
         if (!features.shouldUseBackend("glucose-calculations")) {
-            return new WatchGlance(reading, stale, null, null);
+            return new WatchGlance(reading, stale, null, null, history, null, null);
         }
 
         try {
             GlucoseCalculationsResponse dashboard = calculations.calculateDashboard(request(username, reading, zone, now));
             // A forecast the phone hides as unreliable is not shown on the wrist either.
             Double forecast = WatchStripService.forecastHidden(dashboard) ? null : dashboard.getTwoHourPrediction();
-            return new WatchGlance(reading, stale, forecast, dashboard.getWatch());
+            return new WatchGlance(reading, stale, forecast, dashboard.getWatch(), history,
+                    dashboard.getActiveInsulinOnBoard(), dashboard.getActiveCarbsOnBoard());
         } catch (RuntimeException e) {
             // The reading is still worth showing; never show a strip that was not computed now.
             log.warn("Watch glance calculation failed for user={}: {}", username, e.getMessage(), e);
-            return new WatchGlance(reading, stale, null, null);
+            return new WatchGlance(reading, stale, null, null, history, null, null);
         }
+    }
+
+    /** The last 4 h, as the phone's widget draws them; LibreLinkUp users get those rows only. */
+    private List<WatchGlance.Point> history(UUID userId, boolean libreUser, Instant now) {
+        return readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
+                        userId, now.minus(HISTORY).toEpochMilli(), now.toEpochMilli()).stream()
+                .filter(r -> r.getSgv() != null && r.getDateTimestamp() != null)
+                .filter(r -> !libreUser || r.getDataSource() == CgmReading.DataSource.LIBRE_LINK_UP)
+                .map(r -> new WatchGlance.Point(r.getSgv() / PHONE_MGDL_PER_MMOL, r.getDateTimestamp()))
+                .toList();
     }
 
     /**

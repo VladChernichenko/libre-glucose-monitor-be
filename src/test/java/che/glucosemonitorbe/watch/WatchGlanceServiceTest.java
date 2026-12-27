@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,6 +94,31 @@ class WatchGlanceServiceTest {
         assertEquals(WatchGlance.StaleCause.NONE, glance.staleCause());
         assertEquals(6.2, glance.twoHourPredictionMmol());
         assertSame(strip, glance.watch());
+    }
+
+    @Test
+    void historyIobAndCob_goToTheWrist_libreRowsOnly() {
+        libreUser(true);
+        reading(126, NOW.minusSeconds(120), 3, null);
+        CgmReading old = new CgmReading();
+        old.setSgv(180);
+        old.setDateTimestamp(NOW.minusSeconds(3600).toEpochMilli());
+        old.setDataSource(CgmReading.DataSource.LIBRE_LINK_UP);
+        CgmReading other = new CgmReading();
+        other.setSgv(90);
+        other.setDateTimestamp(NOW.minusSeconds(1800).toEpochMilli());
+        other.setDataSource(CgmReading.DataSource.NIGHTSCOUT);
+        when(readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(USER_ID,
+                NOW.minusSeconds(4 * 3600).toEpochMilli(), NOW.toEpochMilli())).thenReturn(List.of(old, other));
+        when(calculations.calculateDashboard(any())).thenReturn(GlucoseCalculationsResponse.builder()
+                .activeCarbsOnBoard(12.0).activeInsulinOnBoard(0.94).build());
+
+        WatchGlance glance = service.glance(USERNAME, BERLIN);
+
+        assertEquals(List.of(new WatchGlance.Point(180 / 18.018, NOW.minusSeconds(3600).toEpochMilli())),
+                glance.history());
+        assertEquals(12.0, glance.cob());
+        assertEquals(0.94, glance.iob());
     }
 
     @Test
