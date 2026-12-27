@@ -56,13 +56,14 @@ class IntentClassifierTest {
     @Test
     void parsesAStatedNumberOfPiecesWithTheirTypicalWeight() {
         when(llm.completeJson(anyString())).thenReturn("{\"intent\":\"MEAL_PREP\",\"items\":["
-                + "{\"name\":\"pizza\",\"pieces\":2,\"piecesGrams\":220},{\"name\":\"rice\",\"piecesGrams\":90}]}");
+                + "{\"name\":\"pizza\",\"pieces\":2,\"piecesGrams\":220,\"diameterCm\":30},{\"name\":\"rice\",\"piecesGrams\":90}]}");
 
         var items = classifier.classify("Pizza 2 slices").items();
 
-        assertEquals(new IntentClassifier.FoodItem("pizza", null, 2.0, 220.0), items.get(0));
+        assertEquals(new IntentClassifier.FoodItem("pizza", null, 2.0, 220.0, 30.0), items.get(0));
         assertEquals(new IntentClassifier.FoodItem("rice", null), items.get(1), "a weight without pieces is a guess");
         assertTrue(IntentClassifier.prompt("x").contains("\"piecesGrams\""));
+        assertTrue(IntentClassifier.prompt("x").contains("stated size such as a pizza diameter"));
     }
 
     @Test

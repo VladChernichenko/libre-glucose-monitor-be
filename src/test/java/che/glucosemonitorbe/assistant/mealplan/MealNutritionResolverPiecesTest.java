@@ -26,11 +26,27 @@ class MealNutritionResolverPiecesTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void pizzaSlicesAreWeighedByTheStatedDiameter() {
+        resolver.resolve(null, List.of(new FoodItem("Pizza", null, 2.0, 180.0, 30.0),
+                new FoodItem("pizza margherita", null, 2.0, 1500.0, 45.0), new FoodItem("cake", null, 2.0, 160.0, 30.0),
+                new FoodItem("pizza", null, 2.0, null)));
+
+        ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);
+        verify(composition).compose(portions.capture());
+        List<Double> grams = portions.getValue().stream().map(FoodPortion::grams).toList();
+        assertEquals(123.7, grams.get(0), 0.1);
+        assertEquals(278.3, grams.get(1), 0.1);
+        assertEquals(160.0, grams.get(2), 0.1, "the formula is for pizza only");
+        assertEquals(123.7, grams.get(3), 0.1, "no size and no estimate: a 30 cm pizza");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void gramsComeFromTheWeightThenTheUniformPieceThenTheEstimate() {
         when(recognizer.uniformPieceGrams("khinkali", 5.0)).thenReturn(OptionalDouble.of(450));
-        when(recognizer.uniformPieceGrams("pizza", 2.0)).thenReturn(OptionalDouble.empty());
+        when(recognizer.uniformPieceGrams("cake", 2.0)).thenReturn(OptionalDouble.empty());
 
-        resolver.resolve(null, List.of(new FoodItem("pizza", null, 2.0, 220.0), new FoodItem("khinkali", null, 5.0, 300.0),
+        resolver.resolve(null, List.of(new FoodItem("cake", null, 2.0, 220.0), new FoodItem("khinkali", null, 5.0, 300.0),
                 new FoodItem("bread", 40.0, 2.0, 70.0), new FoodItem("soup", null)));
 
         ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);

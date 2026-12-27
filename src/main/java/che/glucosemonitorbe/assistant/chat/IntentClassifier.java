@@ -39,10 +39,15 @@ public class IntentClassifier {
      * @param grams       the weight the user stated, or null
      * @param pieces      the number of pieces or slices the user stated, or null
      * @param piecesGrams the model's typical weight of that many pieces, or null
+     * @param diameterCm  the diameter the user stated (a pizza), or null
      */
-    public record FoodItem(String name, Double grams, Double pieces, Double piecesGrams) {
+    public record FoodItem(String name, Double grams, Double pieces, Double piecesGrams, Double diameterCm) {
+        public FoodItem(String name, Double grams, Double pieces, Double piecesGrams) {
+            this(name, grams, pieces, piecesGrams, null);
+        }
+
         public FoodItem(String name, Double grams) {
-            this(name, grams, null, null);
+            this(name, grams, null, null, null);
         }
     }
 
@@ -88,6 +93,7 @@ public class IntentClassifier {
     static final int MAX_ITEMS = 12;
     static final double MAX_GRAMS = 2000.0;
     static final double MAX_PIECES = 50.0;
+    static final double MAX_DIAMETER_CM = 100.0;
     static final int MAX_FOOD_WORDS = 10;
     static final int MAX_FOOD_WORD_LENGTH = 40;
     static final int MAX_RANGE_DAYS = 90;
@@ -123,7 +129,9 @@ public class IntentClassifier {
                 + "Return ONLY a JSON object: {\"intent\": \"MEAL_PREP\" | \"EVENT\" | \"REMOVE\" | \"SICK_MODE\" | \"QUESTION\", "
                 + "\"items\": [{\"name\": string, \"grams\": number (only if the user stated a weight), "
                 + "\"pieces\": number (only if the user stated a number of pieces or slices), "
-                + "\"piecesGrams\": number (your typical weight in grams of that many pieces)}], "
+                + "\"diameterCm\": number (only if the user stated a diameter), "
+                + "\"piecesGrams\": number (your typical weight in grams of that many pieces; "
+                + "a stated size such as a pizza diameter decides how heavy one piece is)}], "
                 + "\"tags\": [string], "
                 + "\"filters\": {\"fromDate\": \"YYYY-MM-DD\", \"toDate\": \"YYYY-MM-DD\", \"foodWords\": [string], "
                 + "\"eventKind\": \"MEAL\" | \"CORRECTION\" | \"ACTIVITY\" | \"LOW\"}, "
@@ -267,7 +275,8 @@ public class IntentClassifier {
             if (name.length() > MAX_NAME_LENGTH) name = name.substring(0, MAX_NAME_LENGTH);
             Double pieces = positive(item.path("pieces"), MAX_PIECES);
             out.add(new FoodItem(name, positive(item.path("grams"), MAX_GRAMS), pieces,
-                    pieces == null ? null : positive(item.path("piecesGrams"), MAX_GRAMS)));
+                    pieces == null ? null : positive(item.path("piecesGrams"), MAX_GRAMS),
+                    positive(item.path("diameterCm"), MAX_DIAMETER_CM)));
         }
         return out;
     }
