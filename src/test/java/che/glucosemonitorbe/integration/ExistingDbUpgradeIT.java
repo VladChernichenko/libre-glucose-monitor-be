@@ -101,7 +101,7 @@ class ExistingDbUpgradeIT {
     @DisplayName("main's V12 database + script + repair: the app boots (Flyway V26, Hibernate validate) and keeps the data")
     void legacyDatabaseUpgradesAndBoots() {
         assertThat(jdbc.queryForObject(
-                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(28);
+                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(29);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM insulin_catalog", Integer.class)).isEqualTo(10);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'FIASP'", Double.class)).isEqualTo(5.0);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'APIDRA'", Double.class)).isEqualTo(4.5);
@@ -283,7 +283,7 @@ class ExistingDbUpgradeIT {
         JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 url, postgres.getUsername(), postgres.getPassword()));
         assertThat(db.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success",
-                Integer.class)).isEqualTo(28);
+                Integer.class)).isEqualTo(29);
         return db;
     }
 
