@@ -75,13 +75,38 @@ public class CgmFreshnessService {
         return freshSlope(userId, now, RECENT_TREND_WINDOW, RECENT_TREND_TOLERANCE);
     }
 
-    /** Slope from the fresh newest reading back to the stored reading nearest {@code window} before it. */
+    /**
+     * {@link #freshTrendMmolPerMin} as it was at the past instant {@code at}: no reading after
+     * {@code at} is used, and the newest one before it must be at most {@link #MAX_AGE} older. Whether
+     * LibreLinkUp is reachable today is not asked, since it says nothing about then.
+     */
+    public OptionalDouble trendAt(UUID userId, Instant at) {
+        return slopeAt(userId, at, TREND_WINDOW, TREND_TOLERANCE);
+    }
+
+    /** {@link #freshRecentTrendMmolPerMin} as it was at the past instant {@code at}, by the rules of {@link #trendAt}. */
+    public OptionalDouble recentTrendAt(UUID userId, Instant at) {
+        return slopeAt(userId, at, RECENT_TREND_WINDOW, RECENT_TREND_TOLERANCE);
+    }
+
+    private OptionalDouble slopeAt(UUID userId, Instant at, Duration window, Duration tolerance) {
+        CgmReading newest = null;
+        for (CgmReading r : readingRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
+                userId, at.minus(MAX_AGE).toEpochMilli(), at.toEpochMilli())) {
+            if (r.getSgv() != null && r.getDateTimestamp() != null) {
+                newest = r;
+            }
+        }
+        return newest == null ? OptionalDouble.empty() : slopeBackFrom(userId, newest, window, tolerance);
+    }
+
     private OptionalDouble freshSlope(UUID userId, Instant now, Duration window, Duration tolerance) {
         Optional<CgmReading> fresh = freshNewest(userId, now);
-        if (fresh.isEmpty()) {
-            return OptionalDouble.empty();
-        }
-        CgmReading newest = fresh.get();
+        return fresh.isEmpty() ? OptionalDouble.empty() : slopeBackFrom(userId, fresh.get(), window, tolerance);
+    }
+
+    /** Slope from {@code newest} back to the stored reading nearest {@code window} before it. */
+    private OptionalDouble slopeBackFrom(UUID userId, CgmReading newest, Duration window, Duration tolerance) {
         long targetMs = newest.getDateTimestamp() - window.toMillis();
         long toleranceMs = tolerance.toMillis();
         CgmReading earlier = null;

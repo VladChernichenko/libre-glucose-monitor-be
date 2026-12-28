@@ -2,6 +2,7 @@ package che.glucosemonitorbe.service;
 
 import che.glucosemonitorbe.assistant.advice.CarbAdviceService;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
+import che.glucosemonitorbe.coefficients.ReplayInput;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.config.ForecastReliabilityProperties;
 import che.glucosemonitorbe.domain.CarbsEntry;
@@ -26,6 +27,7 @@ import che.glucosemonitorbe.service.nutrition.NoteToCarbsEntryMapper;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import che.glucosemonitorbe.sick.SickModeService;
 import che.glucosemonitorbe.sick.SickModeStatusDTO;
+import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.watch.WatchStripService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +39,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -96,6 +99,13 @@ public class GlucoseCalculationsService {
      * still complete. Model inputs only; the headline COB and IOB keep the 8 h window.
      */
     private static final int ACTIVITY_LOOKBACK_HOURS = 16;
+
+    /**
+     * How long after a past forecast's moment a note's {@code created_at} may lie and the note still
+     * count as known then. A snapshot's moment is taken when the save is requested and Hibernate
+     * stamps {@code created_at} at the insert after it, so the very note it was made for is "later".
+     */
+    private static final Duration REPLAY_CREATED_AT_SLACK = Duration.ofMinutes(1);
     private final UserSettingsService userSettingsService;
     private final NoteToCarbsEntryMapper noteToCarbsEntryMapper;
 
@@ -396,32 +406,12 @@ public class GlucoseCalculationsService {
         PredictionFactors factors = calculatePredictionFactors(
             activeCOB, futureCOB, activeIOB, futureIOB, predictionHorizon, userSettings, avgBolusToMealMinutes, carbsEntries, currentTime);
 
-        // A stored EMPIRICAL / BOTH falls back to Hovorka while the twin is switched off.
-        PredictionEngine engine = userSettings.getPredictionEngine() != null
-                && featureToggleConfig.isEmpiricalTwinEnabled()
-                ? userSettings.getPredictionEngine() : PredictionEngine.HOVORKA;
-        List<PredictionPointDTO> empiricalPath = engine == PredictionEngine.HOVORKA ? null
-                : buildEmpiricalPath(request.getCurrentGlucose(), currentTime,
-                        carbsEntries, insulinEntries, recentNotes, userSettings, rapidIob,
-                        userUUID, request.getCurrentTrendMmolPerMin());
-
-        // EMPIRICAL replaces the path (so the headline predictions below are read off it too);
-        // BOTH keeps the Hovorka path primary and returns the empirical one beside it.
-        List<PredictionPointDTO> predictionPath = engine == PredictionEngine.EMPIRICAL
-                ? empiricalPath
-                : buildPredictionPath(
-                        request.getCurrentGlucose(),
-                        currentTime,
-                        carbsEntries,
-                        insulinEntries,
-                        userUUID,
-                        userSettings,
-                        avgBolusToMealMinutes,
-                        rapidIob,
-                        request.getCurrentTrendMmolPerMin(),
-                        request.getPredictionPathMinutes(),
-                        !Boolean.FALSE.equals(request.getPersonalFoodFactors())
-                );
+        ForecastPaths paths = forecastPaths(request.getCurrentGlucose(), currentTime, carbsEntries, insulinEntries,
+                inputs, userUUID, avgBolusToMealMinutes, request.getCurrentTrendMmolPerMin(),
+                request.getPredictionPathMinutes(), !Boolean.FALSE.equals(request.getPersonalFoodFactors()), null);
+        PredictionEngine engine = paths.engine();
+        List<PredictionPointDTO> empiricalPath = paths.empirical();
+        List<PredictionPointDTO> predictionPath = paths.primary();
 
         // Determine trend from the same predictionPath the chart renders, not a separate
         // carbContribution-based formula - see determineTrend's javadoc for why.
@@ -494,6 +484,61 @@ public class GlucoseCalculationsService {
                 // user's own, rather than presenting it as if it were calibrated to them.
                 .uncalibratedDosingInputs(uncalibratedDosingInputs(userSettings, currentTime))
                 .build();
+    }
+
+    /** The forecast curves of one calculation: {@code empirical} is null under the Hovorka engine. */
+    private record ForecastPaths(PredictionEngine engine, List<PredictionPointDTO> empirical,
+                                 List<PredictionPointDTO> primary) {}
+
+    /**
+     * The curves {@link #calculateGlucoseData} and {@link #replayPath} share, by the engine in the
+     * inputs' settings.
+     *
+     * @param replayAt null for a live forecast; for a past one its instant, and then nothing stored
+     *                 later is read and the settings are only those in {@code inputs}
+     */
+    private ForecastPaths forecastPaths(double currentGlucose, LocalDateTime currentTime,
+                                        List<CarbsEntry> carbsEntries, List<InsulinDose> insulinEntries,
+                                        ActiveCobIobInputs inputs, UUID userUUID, Double avgBolusToMealMinutes,
+                                        Double currentTrendMmolPerMin, Integer pathMinutes,
+                                        boolean personalFoods, Instant replayAt) {
+        UserSettingsDTO userSettings = inputs.settings();
+        // A stored EMPIRICAL / BOTH falls back to Hovorka while the twin is switched off.
+        PredictionEngine engine = userSettings.getPredictionEngine() != null
+                && featureToggleConfig.isEmpiricalTwinEnabled()
+                ? userSettings.getPredictionEngine() : PredictionEngine.HOVORKA;
+        List<PredictionPointDTO> empiricalPath = engine == PredictionEngine.HOVORKA ? null
+                : buildEmpiricalPath(currentGlucose, currentTime,
+                        carbsEntries, insulinEntries, inputs.notes(), userSettings, inputs.rapidIob(),
+                        userUUID, currentTrendMmolPerMin, replayAt);
+
+        // EMPIRICAL replaces the path (so the headline predictions are read off it too);
+        // BOTH keeps the Hovorka path primary and returns the empirical one beside it.
+        List<PredictionPointDTO> primary = engine == PredictionEngine.EMPIRICAL
+                ? empiricalPath
+                : buildPredictionPath(currentGlucose, currentTime, carbsEntries, insulinEntries, userUUID,
+                        userSettings, avgBolusToMealMinutes, inputs.rapidIob(), currentTrendMmolPerMin,
+                        pathMinutes, personalFoods, replayAt);
+        return new ForecastPaths(engine, empiricalPath, primary);
+    }
+
+    /**
+     * Recomputes a past forecast with the given settings: the primary path of
+     * {@link #calculateGlucoseData}, always {@value #PREDICTION_PATH_MINUTES} min long. It sees only
+     * what was known at the time: notes timed and entered by then, CGM readings up to then, and the
+     * illness as it stood then. What the app has learned since (digital twin, food factors, insulin
+     * curve) is today's. The stored settings are not read and nothing is written.
+     */
+    public List<PredictionPointDTO> replayPath(ReplayInput in) {
+        SickProfile sick = in.settings().getSickProfile() == null ? SickProfile.EMPTY : in.settings().getSickProfile();
+        ActiveCobIobInputs inputs = activeCobIobInputs(in.userId(), in.at(),
+                in.settings().withSickProfile(sick.asOf(in.at())), in.instant());
+        LocalDateTime end = in.at().plusMinutes(PREDICTION_PATH_MINUTES);
+        return forecastPaths(in.startGlucose(), in.at(), inputs.carbsEntries(), inputs.insulinEntries(), inputs,
+                in.userId(), calculateAverageBolusToMealMinutes(inputs.notes()), null, null, true, in.instant())
+                .primary().stream()
+                .filter(p -> !p.getTimestamp().isAfter(end))
+                .toList();
     }
 
     /**
@@ -575,9 +620,13 @@ public class GlucoseCalculationsService {
      * dashboard uses. {@link #calculateGlucoseData} delegates here.
      */
     public ActiveCobIobInputs activeCobIobInputs(UUID userId, LocalDateTime now) {
-        UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
+        return activeCobIobInputs(userId, now, userSettingsService.getUserSettings(userId), null);
+    }
+
+    private ActiveCobIobInputs activeCobIobInputs(UUID userId, LocalDateTime now, UserSettingsDTO settings,
+                                                  Instant replayAt) {
         RapidInsulinIobParameters rapidIob = userInsulinPreferencesService.getRapidIobParameters(userId);
-        List<Note> notes = getRecentNotes(userId, now);
+        List<Note> notes = getRecentNotes(userId, now, replayAt);
         java.util.function.Function<String, RapidInsulinIobParameters> curveByCode =
                 userInsulinPreferencesService.rapidCurveByCode(userId);
         List<CarbsEntry> carbsEntries = new ArrayList<>(notes.stream()
@@ -621,7 +670,8 @@ public class GlucoseCalculationsService {
             UserSettingsDTO userSettings,
             RapidInsulinIobParameters rapidIob,
             UUID userUUID,
-            Double currentTrendMmolPerMin
+            Double currentTrendMmolPerMin,
+            Instant replayAt
     ) {
         // The user's own ISF (for the meal window "now" falls in), carb ratio and insulin profile.
         EmpiricalTwinParams params = EmpiricalTwinParams.forUser(
@@ -656,12 +706,12 @@ public class GlucoseCalculationsService {
         if (featureToggleConfig.isActivityLoggingEnabled()) {
             // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
             // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
-            List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime) : recentNotes;
+            List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime, replayAt) : recentNotes;
             activityNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
         }
         if (featureToggleConfig.isAlcoholFromNotesEnabled()) {
             // Alcohol's window opens 11 h after the drink, so these come from the same long lookback.
-            getModelNotes(userUUID, currentTime)
+            getModelNotes(userUUID, currentTime, replayAt)
                     .forEach(n -> EmpiricalEventMapper.alcohol(n).ifPresent(events::add));
         }
 
@@ -675,9 +725,9 @@ public class GlucoseCalculationsService {
         // has levelled off still is. That errs toward forecasting low, which is the safer error
         // here; worth re-checking once this engine has replayed forecasts of its own to fit on.
         // NaN (unknown) carries nothing.
-        double anchorTrend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID);
+        double anchorTrend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID, replayAt);
         double observedTrend = CgmDeviationModel.deviationTrend(
-                anchorTrend, storedRecentTrend(userUUID, anchorTrend));
+                anchorTrend, storedRecentTrend(userUUID, anchorTrend, replayAt));
         List<PredictionPointDTO> points = new ArrayList<>();
         // Full horizon look-ahead: prospective entries ahead of now count, as in the Hovorka path.
         for (EmpiricalTwinEngine.Point p : EmpiricalTwinEngine.forecast(anchor, cgm, events,
@@ -713,7 +763,7 @@ public class GlucoseCalculationsService {
             return request;
         }
         UUID userId = userService.getUserByUsername(request.getUserId()).getId();
-        double trend = storedTrend(userId);
+        double trend = storedTrend(userId, null);
         // Unknown stays unset: a 0 would read as "glucose is flat" to the CGM deviation term.
         return Double.isFinite(trend) ? request.toBuilder().currentTrendMmolPerMin(trend).build() : request;
     }
@@ -722,14 +772,18 @@ public class GlucoseCalculationsService {
      * The CGM trend [mmol/L per minute] from stored readings, for a request that carries none.
      * NaN (unknown) when no source is wired, there is no fresh pair of readings, or the lookup
      * fails: the forecast then neither compensates the sensor lag nor carries a CGM deviation.
+     * With {@code replayAt}, the trend as it was at that past instant; a failed
+     * lookup then propagates, or one of two compared runs could go on without it.
      */
-    private double storedTrend(UUID userId) {
+    private double storedTrend(UUID userId, Instant replayAt) {
         if (cgmFreshnessService == null) {
             return Double.NaN;
         }
         try {
-            return cgmFreshnessService.freshTrendMmolPerMin(userId, Instant.now()).orElse(Double.NaN);
+            return (replayAt != null ? cgmFreshnessService.trendAt(userId, replayAt)
+                    : cgmFreshnessService.freshTrendMmolPerMin(userId, Instant.now())).orElse(Double.NaN);
         } catch (RuntimeException e) {
+            if (replayAt != null) throw e;
             // The forecast is still valid without the lag correction; never fail it over the trend.
             log.warn("Stored CGM trend unavailable for user={}: {}", userId, e.getMessage(), e);
             return Double.NaN;
@@ -741,15 +795,19 @@ public class GlucoseCalculationsService {
      * deviation the forecast carries ({@code CgmDeviationModel.deviationTrend}). NaN (unknown, no
      * cap) when the trend itself is unknown, the deviation or its cap is off, no source is wired,
      * there is no fresh pair of readings 3 to 7 minutes apart, or the lookup fails.
+     * With {@code replayAt}, the slope as it was at that past instant; a failed
+     * lookup then propagates, or one of two compared runs could go on without it.
      */
-    private double storedRecentTrend(UUID userId, double trend) {
+    private double storedRecentTrend(UUID userId, double trend, Instant replayAt) {
         if (cgmFreshnessService == null || !Double.isFinite(trend)
                 || CgmDeviationModel.decayMinutes <= 0 || !CgmDeviationModel.recentSlopeCap) {
             return Double.NaN;
         }
         try {
-            return cgmFreshnessService.freshRecentTrendMmolPerMin(userId, Instant.now()).orElse(Double.NaN);
+            return (replayAt != null ? cgmFreshnessService.recentTrendAt(userId, replayAt)
+                    : cgmFreshnessService.freshRecentTrendMmolPerMin(userId, Instant.now())).orElse(Double.NaN);
         } catch (RuntimeException e) {
+            if (replayAt != null) throw e;
             // The forecast is still valid with the 15-minute trend alone; never fail it over the cap.
             log.warn("Recent CGM slope unavailable for user={}: {}", userId, e.getMessage(), e);
             return Double.NaN;
@@ -767,14 +825,15 @@ public class GlucoseCalculationsService {
             RapidInsulinIobParameters rapidIob,
             Double currentTrendMmolPerMin,
             Integer pathMinutesOverride,
-            boolean personalFoods
+            boolean personalFoods,
+            Instant replayAt
     ) {
         // -- Hovorka 2-compartment ODE model (feature-flagged) -----------------
         if (hovorkaActive()) {
             // Long-acting notes from the last BasalInsulinResolver.LOOKBACK_HOURS (56 h), so an
             // overdue degludec dose is still included
-            List<Note> longActingNotes = getLongActingNotes(userUUID, currentTime);
-            List<Note> recentNotes = getRecentNotes(userUUID, currentTime);
+            List<Note> longActingNotes = getLongActingNotes(userUUID, currentTime, replayAt);
+            List<Note> recentNotes = getRecentNotes(userUUID, currentTime, replayAt);
             int pathMinutes = resolvePathDurationMinutes(carbsEntries, pathMinutesOverride);
             log.debug("Using Hovorka ODE model for user={} pathMinutes={}", userUUID, pathMinutes);
             // Account for logged activity (inert when the feature is off or no activity is logged).
@@ -784,7 +843,7 @@ public class GlucoseCalculationsService {
                     featureToggleConfig.isActivityLoggingEnabled()
                             ? (featureToggleConfig.isExerciseLatePhaseEnabled()
                                     ? che.glucosemonitorbe.hovorka.NotesActivityProvider
-                                            .fromNotesWithLatePhase(getActivityNotes(userUUID, currentTime))
+                                            .fromNotesWithLatePhase(getActivityNotes(userUUID, currentTime, replayAt))
                                     : che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes))
                             : che.glucosemonitorbe.hovorka.ActivityProvider.NONE;
             // Learned per-food factors (switch C): set before the predictor sees the entries.
@@ -792,9 +851,17 @@ public class GlucoseCalculationsService {
             if (personalFoods && foodResponseService != null) {
                 foodResponseService.applyTo(userUUID, modelEntries);
             }
-            double trend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID);
+            double trend = currentTrendMmolPerMin != null ? currentTrendMmolPerMin : storedTrend(userUUID, replayAt);
+            double recentTrend = storedRecentTrend(userUUID, trend, replayAt);
+            if (replayAt != null) {
+                return hovorkaService.buildPredictionPath(
+                        currentGlucose, trend, recentTrend,
+                        currentTime,
+                        modelEntries, insulinEntries,
+                        longActingNotes, userUUID, pathMinutes, activity, userSettings);
+            }
             return hovorkaService.buildPredictionPath(
-                    currentGlucose, trend, storedRecentTrend(userUUID, trend),
+                    currentGlucose, trend, recentTrend,
                     currentTime,
                     modelEntries, insulinEntries,
                     longActingNotes, userUUID, pathMinutes, activity);
@@ -1035,9 +1102,9 @@ public class GlucoseCalculationsService {
      * <p>C3: repository failures propagate deliberately. Returning an empty list here would
      * report zero basal on board as fact.
      */
-    private List<Note> getLongActingNotes(UUID userId, LocalDateTime currentTime) {
+    private List<Note> getLongActingNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
         LocalDateTime since = currentTime.minusHours(BasalInsulinResolver.LOOKBACK_HOURS);
-        return noteRepository.findByUserIdAndTimestampBetween(userId, since, currentTime)
+        return notesBetween(userId, since, currentTime, replayAt)
                 .stream()
                 .filter(Note::isLongActing)
                 .toList();
@@ -1054,9 +1121,25 @@ public class GlucoseCalculationsService {
      * patient who bolused 30 minutes ago would see "no active insulin" and could stack a
      * correction dose. An error is the only representation that cannot be misread as data.
      */
-    private List<Note> getRecentNotes(UUID userId, LocalDateTime currentTime) {
+    private List<Note> getRecentNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
         LocalDateTime startTime = currentTime.minusHours(8);
-        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
+        return notesBetween(userId, startTime, currentTime, replayAt);
+    }
+
+    /**
+     * The user's notes timed in {@code [from, to]}. For a past forecast ({@code replayAt}) without
+     * those entered after it: a meal logged late, at its real time, was not known to that forecast.
+     */
+    private List<Note> notesBetween(UUID userId, LocalDateTime from, LocalDateTime to, Instant replayAt) {
+        List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId, from, to);
+        if (replayAt == null) {
+            return notes;
+        }
+        // created_at is written on the JVM clock, not the user's.
+        LocalDateTime knownUntil = LocalDateTime.ofInstant(replayAt.plus(REPLAY_CREATED_AT_SLACK), ZoneId.systemDefault());
+        return notes.stream()
+                .filter(n -> n.getCreatedAt() == null || !n.getCreatedAt().isAfter(knownUntil))
+                .toList();
     }
 
     /**
@@ -1086,8 +1169,8 @@ public class GlucoseCalculationsService {
      * closes at 11 h, so a session that ended 9 h ago still shapes the next four hours. Model
      * inputs only - the headline COB and IOB keep reading the 8 h notes.
      */
-    private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime) {
-        return getModelNotes(userId, currentTime).stream()
+    private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
+        return getModelNotes(userId, currentTime, replayAt).stream()
                 .filter(Note::isActivity)
                 .toList();
     }
@@ -1097,9 +1180,9 @@ public class GlucoseCalculationsService {
      * post-exercise window and alcohol's morning window both open hours after the event that
      * started them. Model inputs only; the headline COB and IOB keep the 8 h window.
      */
-    private List<Note> getModelNotes(UUID userId, LocalDateTime currentTime) {
+    private List<Note> getModelNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
         LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
-        return noteRepository.findByUserIdAndTimestampBetween(userId, startTime, currentTime);
+        return notesBetween(userId, startTime, currentTime, replayAt);
     }
     
     /**

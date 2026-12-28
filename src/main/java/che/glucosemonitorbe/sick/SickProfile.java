@@ -30,6 +30,22 @@ public record SickProfile(List<Span> spans, Double healthyBasalUnits) {
         }
     }
 
+    /**
+     * The profile as far as it was known at {@code at}: spans that began later are left out, and a
+     * later end or confirmation is not seen. The confirmation in force at {@code at} is not stored
+     * once a later one replaces it, so such a span counts as confirmed at {@code at}.
+     */
+    public SickProfile asOf(LocalDateTime at) {
+        List<Span> known = spans.stream()
+                .filter(s -> !s.from().isAfter(at))
+                .map(s -> new Span(s.from(),
+                        s.endedAt() != null && s.endedAt().isAfter(at) ? null : s.endedAt(),
+                        s.lastConfirmedAt().isAfter(at) ? at : s.lastConfirmedAt(),
+                        s.severity()))
+                .toList();
+        return known.isEmpty() ? EMPTY : new SickProfile(known, healthyBasalUnits);
+    }
+
     public Optional<SickSeverity> severityAt(LocalDateTime t) {
         return spans.stream().filter(s -> s.covers(t)).map(Span::severity).findFirst();
     }
