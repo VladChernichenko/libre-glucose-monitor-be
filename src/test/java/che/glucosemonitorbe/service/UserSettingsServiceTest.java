@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
 import che.glucosemonitorbe.coefficients.Status;
@@ -368,6 +369,62 @@ class UserSettingsServiceTest {
         UserSettingsDTO request = new UserSettingsDTO();
         request.setIsfLunch(2.001);
         request.setCsfLunch(2.001);
+
+        service.saveUserSettings(userId, request);
+
+        verifyNoInteractions(verificationRepository);
+    }
+
+    @Test
+    void deletingSettingsCancelsOpenVerification() {
+        UUID userId = UUID.randomUUID();
+        CoefficientVerification open = openVerification(userId, Status.RUNNING);
+
+        service.deleteUserSettings(userId);
+
+        assertEquals(Status.CANCELLED, open.getStatus());
+        assertNotNull(open.getClosedAt());
+        verify(verificationRepository).save(open);
+    }
+
+    private static CoefficientSet isfWindows(Double lunch) {
+        return new CoefficientSet(2.0, lunch, 2.0, 2.0, null, null, null, null);
+    }
+
+    private CoefficientVerification saveBaseIsf(Double isf, Double previousLunch, Double appliedLunch) {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        CoefficientVerification open = openVerification(userId, Status.RUNNING);
+        open.setPrevious(isfWindows(previousLunch));
+        open.setApplied(isfWindows(appliedLunch));
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsf(isf);
+        service.saveUserSettings(userId, request);
+        return open;
+    }
+
+    @Test
+    void baseIsfChangeCancelsWhenAPreviousWindowIsUnset() {
+        assertEquals(Status.CANCELLED, saveBaseIsf(1.5, null, 2.0).getStatus());
+    }
+
+    @Test
+    void baseIsfChangeCancelsWhenAnAppliedWindowIsUnset() {
+        assertEquals(Status.CANCELLED, saveBaseIsf(1.5, 2.0, null).getStatus());
+    }
+
+    @Test
+    void baseIsfChangeKeepsVerificationWhenEveryWindowIsSet() {
+        assertEquals(Status.RUNNING, saveBaseIsf(1.5, 2.0, 2.0).getStatus());
+        verify(verificationRepository, never()).save(any());
+    }
+
+    @Test
+    void sameBaseIsfKeepsVerification() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsf(1.001);
 
         service.saveUserSettings(userId, request);
 

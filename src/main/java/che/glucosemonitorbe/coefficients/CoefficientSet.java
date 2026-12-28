@@ -39,7 +39,13 @@ public record CoefficientSet(Double isfBreakfast, Double isfLunch, Double isfDin
                 && same(csfDinner, other.csfDinner) && same(csfNight, other.csfNight);
     }
 
-    private static boolean same(Double a, Double b) {
+    /** True when some window has no ISF override, so the base ISF is what applies there. */
+    public boolean hasUnsetIsfWindow() {
+        return isfBreakfast == null || isfLunch == null || isfDinner == null || isfNight == null;
+    }
+
+    /** {@link #sameAs} for a single value. */
+    public static boolean same(Double a, Double b) {
         return (a == null || b == null) ? a == b : Math.abs(a - b) <= TOLERANCE;
     }
 }

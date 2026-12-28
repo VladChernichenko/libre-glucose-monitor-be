@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.service;
 
 import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
 import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
@@ -23,6 +24,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 @Slf4j
 @Service
@@ -114,6 +116,7 @@ public class UserSettingsService {
         });
         // Taken before the update: the entity is changed in place.
         CoefficientSet before = CoefficientSet.of(convertToDTO(settings));
+        Double baseIsfBefore = settings.getIsf();
         updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
@@ -124,16 +127,21 @@ public class UserSettingsService {
                 savedSettings.getCsfBreakfast(), savedSettings.getCsfLunch(),
                 savedSettings.getCsfDinner(), savedSettings.getCsfNight());
         UserSettingsDTO saved = convertToDTO(savedSettings);
-        if (!before.sameAs(CoefficientSet.of(saved))) {
-            cancelOpenVerification(userId);
+        boolean windowsChanged = !before.sameAs(CoefficientSet.of(saved));
+        boolean baseIsfChanged = !CoefficientSet.same(baseIsfBefore, saved.getIsf());
+        if (windowsChanged || baseIsfChanged) {
+            // A base ISF change moves a window only where the verified sets leave that window unset.
+            cancelOpenVerification(userId, v -> windowsChanged
+                    || v.getPrevious().hasUnsetIsfWindow() || v.getApplied().hasUnsetIsfWindow());
         }
         return saved;
     }
 
     /** A verification judges the coefficients it was started with, so changing them ends it. */
-    private void cancelOpenVerification(UUID userId) {
+    private void cancelOpenVerification(UUID userId, Predicate<CoefficientVerification> affected) {
         verificationRepository
                 .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
+                .filter(affected)
                 .ifPresent(v -> {
                     v.setStatus(Status.CANCELLED);
                     v.setClosedAt(LocalDateTime.now());
@@ -150,6 +158,7 @@ public class UserSettingsService {
     @CacheEvict(value = "userSettings", key = "#userId")
     public void deleteUserSettings(UUID userId) {
         userSettingsRepository.deleteByUserId(userId);
+        cancelOpenVerification(userId, v -> true);
     }
     
     /**
