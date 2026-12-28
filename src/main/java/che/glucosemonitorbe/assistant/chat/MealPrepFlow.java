@@ -64,6 +64,7 @@ public class MealPrepFlow {
             String text = ru
                     ? "Не удалось распознать блюдо. Напишите продукты с весом, например «хлеб 40 г»."
                     : "I couldn't recognise the meal. Send the foods with weights, e.g. \"bread 40 g\".";
+            mealActions.deletePhotoOfMessage(userId, userMessage.getId().toString());
             ObjectNode payload = history.newPayload().put("userMessageId", userMessage.getId().toString());
             ChatMessage reply = history.appendAssistant(userMessage, text, INTENT_MEAL_PREP_FAILED, payload, null,
                     System.currentTimeMillis() - start);
@@ -76,6 +77,7 @@ public class MealPrepFlow {
             String text = ru
                     ? "\u0412\u0438\u0436\u0443 " + names + ", \u043d\u043e \u044d\u0442\u043e\u0433\u043e \u043f\u0440\u043e\u0434\u0443\u043a\u0442\u0430 \u043d\u0435\u0442 \u0432 \u043a\u0430\u0442\u0430\u043b\u043e\u0433\u0435, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 \u0443\u0433\u043b\u0435\u0432\u043e\u0434\u044b \u043d\u0435 \u043f\u043e\u0441\u0447\u0438\u0442\u0430\u0442\u044c."
                     : "I see " + names + ", but that food is not in the catalog, so I can't estimate the carbs.";
+            mealActions.deletePhotoOfMessage(userId, userMessage.getId().toString());
             ObjectNode payload = history.newPayload().put("userMessageId", userMessage.getId().toString());
             ChatMessage reply = history.appendAssistant(userMessage, text, INTENT_MEAL_PREP_FAILED, payload, null,
                     System.currentTimeMillis() - start);
@@ -112,7 +114,9 @@ public class MealPrepFlow {
         ChatMessage reply = history.appendAssistant(userMessage, "", MealActionService.INTENT_MEAL_PLAN, payload,
                 null, System.currentTimeMillis() - start);
         // Only the newest plan can be acted on; older PLANNED cards turn SUPERSEDED (TOOK ones never).
-        mealActions.supersedeOlderPlans(userId, reply.getId(), msg.clientNow());
+        // An edit re-plans through the chat ("prepare me for: ..."); it keeps the photo of the plan it replaces.
+        boolean edit = msg.text() != null && msg.text().strip().toLowerCase().startsWith("prepare me for:");
+        mealActions.supersedeOlderPlans(userId, reply.getId(), msg.clientNow(), edit ? userMessage.getId() : null);
         sink.accept(new AssistantEvent.Plan(reply.getId(), plan, payload.get("plannedAt").asText(),
                 payload.get("doseValidUntil").asText()));
         if (banner != null) sink.accept(new AssistantEvent.Banner(reply.getId(), banner));

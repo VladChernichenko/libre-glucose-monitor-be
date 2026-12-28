@@ -242,7 +242,39 @@ public class MealActionService {
      * references the same storage key. Failures are swallowed: the skip itself has already happened.
      */
     private void deleteUserMessagePhoto(UUID userId, ObjectNode payload) {
-        String userMessageId = payload.path("userMessageId").asText(null);
+        deletePhotoOfMessage(userId, payload.path("userMessageId").asText(null));
+    }
+
+    /** Moves the photo of the plan's own message to {@code heirId} when that message has none; false if not moved. */
+    private boolean handPhotoOver(UUID userId, ObjectNode payload, UUID heirId) {
+        String from = payload.path("userMessageId").asText(null);
+        if (heirId == null || from == null) return false;
+        try {
+            ChatMessage old = repository.findById(UUID.fromString(from))
+                    .filter(u -> userId.equals(u.getUserId())).orElse(null);
+            ChatMessage heir = repository.findById(heirId)
+                    .filter(u -> userId.equals(u.getUserId())).orElse(null);
+            if (old == null || heir == null || old.getId().equals(heir.getId())) return false;
+            String key = old.getPhotoKey();
+            if (key == null || key.isBlank() || (heir.getPhotoKey() != null && !heir.getPhotoKey().isBlank())) {
+                return false;
+            }
+            heir.setPhotoKey(key);
+            old.setPhotoKey(null);
+            repository.save(heir);
+            repository.save(old);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Photo hand-over failed for user {} message {}: {}", userId, from, e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Same cleanup for a message id: the photo is gone from storage and the chat row. Used when a plan is
+     * skipped or replaced, and when the meal in the photo could not be recognised.
+     */
+    public void deletePhotoOfMessage(UUID userId, String userMessageId) {
         if (userMessageId == null) return;
         try {
             UUID umId = UUID.fromString(userMessageId);
@@ -257,7 +289,7 @@ public class MealActionService {
             repository.save(userMsg);
             photoStorage.delete(key);
         } catch (RuntimeException e) {
-            log.warn("Photo cleanup on skip failed for user {} plan {}: {}", userId, payload, e.toString());
+            log.warn("Photo cleanup failed for user {} message {}: {}", userId, userMessageId, e.toString());
         }
     }
 
@@ -267,6 +299,15 @@ public class MealActionService {
      */
     @Transactional
     public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now) {
+        return supersedeOlderPlans(userId, newPlanId, now, null);
+    }
+
+    /**
+     * As above. When {@code photoHeirMessageId} (the message that asked for the new plan) has no photo of
+     * its own, the replaced plan's photo moves to it: an edited plan keeps the picture of the meal.
+     */
+    @Transactional
+    public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now, UUID photoHeirMessageId) {
         List<UUID> superseded = new ArrayList<>();
         for (UUID id : repository.findPlannedPlanIds(userId, newPlanId)) {
             ChatMessage m = repository.findForUpdate(id).filter(x -> userId.equals(x.getUserId())).orElse(null);
@@ -277,6 +318,7 @@ public class MealActionService {
             p.put("supersededBy", newPlanId.toString());
             p.put("supersededAt", iso(now));
             save(m, p, null);
+            if (!handPhotoOver(userId, p, photoHeirMessageId)) deleteUserMessagePhoto(userId, p);
             superseded.add(id);
         }
         return superseded;
@@ -302,6 +344,7 @@ public class MealActionService {
             p.put("supersededByNoteId", noteId.toString());
             p.put("supersededAt", iso(now));
             save(m, p, null);
+            deleteUserMessagePhoto(userId, p);
             superseded.add(id);
         }
         return superseded;
