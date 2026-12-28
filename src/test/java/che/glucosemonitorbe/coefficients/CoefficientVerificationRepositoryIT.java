@@ -125,6 +125,24 @@ class CoefficientVerificationRepositoryIT {
     }
 
     @Test
+    void cancelIfOpenNeverOverwritesADecision() {
+        CoefficientVerification v = running();
+        LocalDateTime closed = LocalDateTime.of(2026, 12, 5, 9, 0);
+        v.setStatus(Status.CLOSED_RESTORED);
+        repository.save(v);
+
+        assertEquals(0, repository.cancelIfOpen(v.getId(), closed));
+        assertEquals(Status.CLOSED_RESTORED, repository.findById(v.getId()).orElseThrow().getStatus());
+
+        for (Status open : new Status[]{Status.RUNNING, Status.AWAITING_DECISION}) {
+            v.setStatus(open);
+            repository.save(v);
+            assertEquals(1, repository.cancelIfOpen(v.getId(), closed));
+            assertEquals(Status.CANCELLED, repository.findById(v.getId()).orElseThrow().getStatus());
+        }
+    }
+
+    @Test
     void hypoCountSkipsDismissed() {
         for (State state : State.values()) {
             hypoRepository.save(HypoEvent.builder().userId(userId).triggerGlucoseMmol(3.4).state(state).build());

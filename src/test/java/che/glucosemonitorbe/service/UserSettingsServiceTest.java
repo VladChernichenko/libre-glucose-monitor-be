@@ -314,7 +314,8 @@ class UserSettingsServiceTest {
     }
 
     private CoefficientVerification openVerification(UUID userId, Status status) {
-        CoefficientVerification open = CoefficientVerification.builder().userId(userId).status(status).build();
+        CoefficientVerification open = CoefficientVerification.builder()
+                .id(UUID.randomUUID()).userId(userId).status(status).build();
         when(verificationRepository.findFirstByUserIdAndStatusIn(userId,
                 List.of(Status.RUNNING, Status.AWAITING_DECISION))).thenReturn(Optional.of(open));
         return open;
@@ -331,9 +332,8 @@ class UserSettingsServiceTest {
 
         service.saveUserSettings(userId, request);
 
-        assertEquals(Status.CANCELLED, open.getStatus());
-        assertNotNull(open.getClosedAt());
-        verify(verificationRepository).save(open);
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
+        verify(verificationRepository, never()).save(any());
     }
 
     @Test
@@ -346,7 +346,7 @@ class UserSettingsServiceTest {
 
         service.saveUserSettings(userId, request);
 
-        assertEquals(Status.CANCELLED, open.getStatus());
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
     }
 
     @Test
@@ -382,9 +382,8 @@ class UserSettingsServiceTest {
 
         service.deleteUserSettings(userId);
 
-        assertEquals(Status.CANCELLED, open.getStatus());
-        assertNotNull(open.getClosedAt());
-        verify(verificationRepository).save(open);
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
+        verify(verificationRepository, never()).save(any());
     }
 
     private static CoefficientSet isfWindows(Double lunch) {
@@ -405,18 +404,20 @@ class UserSettingsServiceTest {
 
     @Test
     void baseIsfChangeCancelsWhenAPreviousWindowIsUnset() {
-        assertEquals(Status.CANCELLED, saveBaseIsf(1.5, null, 2.0).getStatus());
+        CoefficientVerification v = saveBaseIsf(1.5, null, 2.0);
+        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
     }
 
     @Test
     void baseIsfChangeCancelsWhenAnAppliedWindowIsUnset() {
-        assertEquals(Status.CANCELLED, saveBaseIsf(1.5, 2.0, null).getStatus());
+        CoefficientVerification v = saveBaseIsf(1.5, 2.0, null);
+        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
     }
 
     @Test
     void baseIsfChangeKeepsVerificationWhenEveryWindowIsSet() {
-        assertEquals(Status.RUNNING, saveBaseIsf(1.5, 2.0, 2.0).getStatus());
-        verify(verificationRepository, never()).save(any());
+        saveBaseIsf(1.5, 2.0, 2.0);
+        verify(verificationRepository, never()).cancelIfOpen(any(), any());
     }
 
     @Test

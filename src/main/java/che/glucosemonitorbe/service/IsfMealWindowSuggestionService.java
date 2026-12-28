@@ -61,8 +61,10 @@ public class IsfMealWindowSuggestionService {
     public static final int VERIFICATION_DAYS = 3;
     /** How long values the user rejected by restoring the previous ones are not proposed again. */
     public static final int REJECTED_DAYS = 7;
-    /** A ratio proposal within this fraction of a rejected ratio is the same proposal. */
+    /** A ratio proposal closer than this fraction to a rejected ratio is the same proposal. */
     private static final double REJECTED_RATIO_TOLERANCE = 0.10;
+    /** Ratios of the previous and the accepted set this close [g/U] mean the change left the ratio alone. */
+    private static final double SAME_RATIO_TOLERANCE = 0.05;
     private static final String ONE_OPEN_VERIFICATION_INDEX = "uq_coefficient_verifications_one_open";
     /** Relative g/U change required for a ratio line to count as material. */
     public static final double MIN_RATIO_CHANGE = 0.10;
@@ -241,32 +243,51 @@ public class IsfMealWindowSuggestionService {
         log.info("ISF meal-window suggestion dismissed userId={}", userId);
     }
 
-    /** The sets the user restored away from within the last {@link #REJECTED_DAYS} days. */
-    private List<CoefficientSet> rejectedSets(UUID userId) {
+    /** The records the user restored away from within the last {@link #REJECTED_DAYS} days. */
+    private List<CoefficientVerification> restoredRecords(UUID userId) {
         if (!featureToggleConfig.isCoefficientVerificationEnabled()) return List.of();
         LocalDateTime cutoff = LocalDateTime.now().minusDays(REJECTED_DAYS);
         return verificationRepository.findByUserIdAndStatus(userId, Status.CLOSED_RESTORED).stream()
                 .filter(v -> v.getClosedAt() != null && v.getClosedAt().isAfter(cutoff))
-                .map(CoefficientVerification::getApplied)
                 .toList();
     }
 
-    private static boolean isRejectedIsf(List<CoefficientSet> rejected, MealWindow w, double proposed) {
-        return rejected.stream().map(set -> isf(set, w))
-                .anyMatch(r -> r != null && Math.abs(proposed - r) <= MIN_DELTA_ISF + 1e-9);
-    }
-
-    /** A rejected window without an ISF override ran on the base ISF. */
-    private static boolean isRejectedRatio(List<CoefficientSet> rejected, MealWindow w, double proposed,
-                                           double baseIsf) {
-        for (CoefficientSet set : rejected) {
-            Double csf = csf(set, w);
-            if (csf == null || csf <= 0) continue;
-            Double isf = isf(set, w);
-            double ratio = 10.0 * (isf != null && isf > 0 ? isf : baseIsf) / csf;
-            if (Math.abs(proposed - ratio) <= REJECTED_RATIO_TOLERANCE * ratio + 1e-9) return true;
+    /** Rejected only if the restored change had moved the window's ISF, and the proposal is closer than the margin. */
+    private static boolean isRejectedIsf(List<CoefficientVerification> restored, MealWindow w, double proposed,
+                                         double baseIsf) {
+        for (CoefficientVerification v : restored) {
+            double before = effectiveIsf(v.getPrevious(), w, baseIsf);
+            double rejected = effectiveIsf(v.getApplied(), w, baseIsf);
+            if (!CoefficientSet.same(before, rejected)
+                    && Math.abs(proposed - rejected) < MIN_DELTA_ISF - 1e-9) return true;
         }
         return false;
+    }
+
+    /** As {@link #isRejectedIsf}, on the ratio: a coefficient re-priced at the same ratio rejects nothing. */
+    private static boolean isRejectedRatio(List<CoefficientVerification> restored, MealWindow w, double proposed,
+                                           double baseIsf) {
+        for (CoefficientVerification v : restored) {
+            Double before = effectiveRatio(v.getPrevious(), w, baseIsf);
+            Double rejected = effectiveRatio(v.getApplied(), w, baseIsf);
+            if (rejected == null || (before != null && Math.abs(rejected - before) <= SAME_RATIO_TOLERANCE)) {
+                continue;
+            }
+            if (Math.abs(proposed - rejected) < REJECTED_RATIO_TOLERANCE * rejected - 1e-9) return true;
+        }
+        return false;
+    }
+
+    /** A window without an ISF override runs on the base ISF. */
+    private static double effectiveIsf(CoefficientSet s, MealWindow w, double baseIsf) {
+        Double isf = isf(s, w);
+        return isf != null && isf > 0 ? isf : baseIsf;
+    }
+
+    /** g/U; null without a coefficient. */
+    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double baseIsf) {
+        Double csf = csf(s, w);
+        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, baseIsf) / csf;
     }
 
     private static Double isf(CoefficientSet s, MealWindow w) {
@@ -291,7 +312,7 @@ public class IsfMealWindowSuggestionService {
             UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
             List<CarbRatioWindowEstimate> ratios, boolean twinReady) {
         double fallbackIsf = settings.getIsf() != null && settings.getIsf() > 0 ? settings.getIsf() : 2.2;
-        List<CoefficientSet> rejected = rejectedSets(userId);
+        List<CoefficientVerification> restored = restoredRecords(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
@@ -304,11 +325,11 @@ public class IsfMealWindowSuggestionService {
             Double proposedRatio = proposeRatio(currentRatio, learned);
             Double proposedIsf = hasData ? proposeIsf(current, w.getIsfMmolPerU()) : null;
             // Before the coefficient is priced: a rejected ISF must not reach it.
-            if (proposedIsf != null && isRejectedIsf(rejected, mw, proposedIsf)) {
+            if (proposedIsf != null && isRejectedIsf(restored, mw, proposedIsf, fallbackIsf)) {
                 proposedIsf = null;
                 hasData = false;
             }
-            if (proposedRatio != null && isRejectedRatio(rejected, mw, proposedRatio, fallbackIsf)) {
+            if (proposedRatio != null && isRejectedRatio(restored, mw, proposedRatio, fallbackIsf)) {
                 proposedRatio = null;
             }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);

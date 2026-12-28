@@ -166,11 +166,11 @@ public class UserSettingsService {
                 .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
                 .filter(affected)
                 .ifPresent(v -> {
-                    v.setStatus(Status.CANCELLED);
-                    v.setClosedAt(LocalDateTime.now());
-                    verificationRepository.save(v);
-                    log.info("Cancelled coefficient verification {} for userId={}: coefficients changed",
-                            v.getId(), userId);
+                    // Conditional: the user may have decided on the record since it was read.
+                    if (verificationRepository.cancelIfOpen(v.getId(), LocalDateTime.now()) > 0) {
+                        log.info("Cancelled coefficient verification {} for userId={}: coefficients changed",
+                                v.getId(), userId);
+                    }
                 });
     }
     

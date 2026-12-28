@@ -561,12 +561,18 @@ class IsfMealWindowSuggestionServiceTest {
         verifyNoInteractions(verificationRepository);
     }
 
-    /** Accepted and then restored: ISF 2.8 at breakfast (restored: 2.5), ratio 8 g/U with CSF 3.5. */
+    /** Breakfast accepted and then restored; before the accept it was ISF 2.5, CSF 2.5 (10 g/U). */
     private void stubRestored(Double appliedIsf, Double appliedCsf, int closedDaysAgo) {
+        stubRestored(2.5, 2.5, appliedIsf, appliedCsf, closedDaysAgo);
+    }
+
+    private void stubRestored(Double previousIsf, Double previousCsf, Double appliedIsf, Double appliedCsf,
+                              int closedDaysAgo) {
         when(verificationRepository.findByUserIdAndStatus(userId, Status.CLOSED_RESTORED))
                 .thenReturn(List.of(CoefficientVerification.builder().userId(userId)
                         .status(Status.CLOSED_RESTORED)
                         .closedAt(LocalDateTime.now().minusDays(closedDaysAgo).plusMinutes(1))
+                        .previous(new CoefficientSet(previousIsf, null, null, null, previousCsf, null, null, null))
                         .applied(new CoefficientSet(appliedIsf, null, null, null, appliedCsf, null, null, null))
                         .build()));
     }
@@ -654,6 +660,77 @@ class IsfMealWindowSuggestionServiceTest {
 
         assertThat(b.getProposedGramsPerUnit()).isNull();
         assertThat(b.getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void untouchedWindowRejectsNothing() {
+        stubForRejection(2.6, 9.0);
+        stubRestored(2.5, 2.5, 2.5, 2.5, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isEqualTo(2.6);
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+        // 10 * 2.6 / 9.
+        assertThat(b.getProposedCsf()).isEqualTo(2.89);
+    }
+
+    @Test
+    void windowNullInBothSetsIsUnchanged() {
+        stubForRejection(2.6, 9.0);
+        stubRestored(null, 2.5, null, 2.5, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isEqualTo(2.6);
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+    }
+
+    @Test
+    void repricedCoefficientAtAConstantRatioDoesNotRejectTheRatio() {
+        stubForRejection(2.4, 9.0);
+        // ISF 2.5 -> 3.0 with CSF 2.5 -> 3.0: still 10 g/U.
+        stubRestored(2.5, 2.5, 3.0, 3.0, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+        assertThat(b.getProposedCsf()).isEqualTo(2.67);
+    }
+
+    @Test
+    void isfExactlyTheMarginFromTheRejectedOneIsProposed() {
+        stubForRejection(2.8, null);
+        stubRestored(2.65, null, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void isfJustInsideTheMarginIsDropped() {
+        stubForRejection(2.8, null);
+        stubRestored(2.66, null, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isNull();
+    }
+
+    @Test
+    void ratioExactlyTenPercentFromTheRejectedOneIsProposed() {
+        stubForRejection(2.8, 7.2);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 8.0));
+        // Rejected ratio 10 * 2.8 / 3.5 = 8 g/U.
+        stubRestored(2.8, 3.5, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isEqualTo(7.2);
+    }
+
+    @Test
+    void ratioJustInsideTenPercentIsDropped() {
+        stubForRejection(2.8, 7.3);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 8.0));
+        stubRestored(2.8, 3.5, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isNull();
     }
 
     private void stubAcceptable() {

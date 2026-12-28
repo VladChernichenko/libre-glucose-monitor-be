@@ -49,4 +49,18 @@ public interface CoefficientVerificationRepository extends JpaRepository<Coeffic
             + "v.errorOldMmol = :#{#r.errorOldMmol}, v.errorNewMmol = :#{#r.errorNewMmol} "
             + "WHERE v.id = :#{#r.id} AND v.status = che.glucosemonitorbe.coefficients.Status.RUNNING")
     int updateIfRunning(@Param("r") CoefficientVerification result);
+
+    /**
+     * Cancels a record only while it is still open, so a manual change never overwrites a decision made
+     * meanwhile.
+     *
+     * @return 1 if cancelled, 0 if it is already closed
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE CoefficientVerification v SET v.status = che.glucosemonitorbe.coefficients.Status.CANCELLED, "
+            + "v.closedAt = :closedAt WHERE v.id = :id AND v.status IN ("
+            + "che.glucosemonitorbe.coefficients.Status.RUNNING, "
+            + "che.glucosemonitorbe.coefficients.Status.AWAITING_DECISION)")
+    int cancelIfOpen(@Param("id") UUID id, @Param("closedAt") LocalDateTime closedAt);
 }
