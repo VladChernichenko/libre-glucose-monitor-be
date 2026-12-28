@@ -51,6 +51,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class CoefficientVerificationBacktestTest {
 
     private static final int VERIFICATION_DAYS = 3;
+    /** The evaluator's cap on a verification short of data. */
+    private static final int MAX_DAYS = 7;
     private static final double REPRODUCTION_TARGET = 0.3;
     /** {name, ISF factor, ratio factor}: the neighbouring set the current one is compared with. */
     private static final Object[][] NEIGHBOURS = {
@@ -101,6 +103,7 @@ class CoefficientVerificationBacktestTest {
         System.out.printf("%n-- verdicts: previous = current set, applied = neighbour; %d acceptance days "
                 + "(each with >= %d days of history after it) --%n", acceptances.size(), VERIFICATION_DAYS);
 
+        LocalDateTime newest = serverTime(snapshots.get(snapshots.size() - 1));
         CoefficientVerificationEvaluator evaluator = data.evaluator();
         PredictionEngine own = current.getPredictionEngine();
         List<PredictionEngine> engines = own == null || own == PredictionEngine.HOVORKA
@@ -108,9 +111,9 @@ class CoefficientVerificationBacktestTest {
         for (PredictionEngine engine : engines) {
             current.setPredictionEngine(engine);
             System.out.println("engine " + engine + (engine == own ? " (the account's own)" : " (for comparison)"));
-            report(evaluator, data.userId, acceptances, "A/A", stored, stored);
+            report(evaluator, data.userId, acceptances, newest, "A/A", stored, stored);
             for (Object[] n : NEIGHBOURS) {
-                report(evaluator, data.userId, acceptances, (String) n[0], stored,
+                report(evaluator, data.userId, acceptances, newest, (String) n[0], stored,
                         neighbour(current, (double) n[1], (double) n[2]));
             }
         }
@@ -134,11 +137,13 @@ class CoefficientVerificationBacktestTest {
     }
 
     private static void report(CoefficientVerificationEvaluator evaluator, UUID userId,
-                               List<LocalDateTime> acceptances, String label,
+                               List<LocalDateTime> acceptances, LocalDateTime newest, String label,
                                CoefficientSet previous, CoefficientSet applied) {
         Map<Verdict, Integer> verdicts = new TreeMap<>();
         List<Double> pairs = new ArrayList<>();
         List<Double> growth = new ArrayList<>();
+        // Short of data only because the history ends before the 7-day cap: no verdict either way.
+        int censored = 0;
         for (LocalDateTime accepted : acceptances) {
             CoefficientVerification v = CoefficientVerification.builder()
                     .id(UUID.randomUUID()).userId(userId).acceptedAt(accepted)
@@ -148,13 +153,17 @@ class CoefficientVerificationBacktestTest {
             while (v.getVerdict() == null) {
                 evaluator.evaluate(v, v.getVerifiedUntil());
             }
-            verdicts.merge(v.getVerdict(), 1, Integer::sum);
+            if (v.getVerdict() == Verdict.NOT_ENOUGH_DATA && accepted.plusDays(MAX_DAYS).isAfter(newest)) {
+                censored++;
+            } else {
+                verdicts.merge(v.getVerdict(), 1, Integer::sum);
+            }
             pairs.add((double) v.getComparedPairs());
             if (v.getErrorOldMmol() != null) growth.add(v.getErrorNewMmol() - v.getErrorOldMmol());
             if (label.equals("A/A")) assertEquals(0, v.getComparedPairs(), "identical sets must give no pairs");
         }
         Collections.sort(growth);
-        System.out.printf("%-11s verdicts=%s pairs median=%.0f max=%.0f%s%n", label, verdicts,
+        System.out.printf("%-11s verdicts=%s censored=%d pairs median=%.0f max=%.0f%s%n", label, verdicts, censored,
                 median(pairs), pairs.stream().mapToDouble(d -> d).max().orElse(0),
                 growth.isEmpty() ? "" : String.format(" errorNew-errorOld median=%+.2f range %+.2f..%+.2f",
                         median(growth), growth.get(0), growth.get(growth.size() - 1)));
@@ -207,8 +216,10 @@ class CoefficientVerificationBacktestTest {
             for (int minutes : new int[]{60, 120}) {
                 Double replayed = valueAt(path, at.plusMinutes(minutes));
                 for (JsonNode p : frozen) {
-                    if (replayed == null || p.path("minute").asInt() != minutes) continue;
-                    double d = Math.abs(replayed - p.path("mmol").asDouble());
+                    if (p.path("minute").asInt() != minutes) continue;
+                    // A frozen point the replay has nothing for is a mismatch, not an agreement.
+                    double d = replayed == null ? Double.POSITIVE_INFINITY
+                            : Math.abs(replayed - p.path("mmol").asDouble());
                     add(diffs, "all          +" + minutes, d);
                     if (recent) add(diffs, "last 7 days  +" + minutes, d);
                     if (untouched) add(diffs, "unedited     +" + minutes, d);
@@ -234,11 +245,14 @@ class CoefficientVerificationBacktestTest {
 
     private static Double valueAt(List<PredictionPointDTO> path, LocalDateTime time) {
         for (PredictionPointDTO p : path) {
-            if (time.equals(p.getTimestamp())) {
-                return p.getRawPredictedGlucose() != null ? p.getRawPredictedGlucose() : p.getPredictedGlucose();
-            }
+            if (time.equals(p.getTimestamp())) return value(p);
         }
         return null;
+    }
+
+    /** As the evaluator reads a point: unrounded where the engine gives it. */
+    static Double value(PredictionPointDTO p) {
+        return p.getRawPredictedGlucose() != null ? p.getRawPredictedGlucose() : p.getPredictedGlucose();
     }
 
     private static double median(List<Double> values) {

@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 final class CoefficientReplayDiagnostics {
 
     private static final double OFF = 0.3;
+    private static final int REPLAY_MINUTES = 240;
     /** RMS over all points under which a counterfactual replay counts as reproducing the frozen forecast. */
     private static final double REPRODUCES = 0.1;
 
@@ -73,10 +74,11 @@ final class CoefficientReplayDiagnostics {
         compared++;
 
         Map<LocalDateTime, Double> live = liveAsOf(s, at, then);
-        double gap = 0;
+        // No points, or not the same ones, is a mismatch: there is nothing that agreed.
+        double gap = replay.isEmpty() || !replay.keySet().equals(live.keySet()) ? Double.POSITIVE_INFINITY : 0;
         for (Map.Entry<LocalDateTime, Double> p : replay.entrySet()) {
             Double l = live.get(p.getKey());
-            gap = Math.max(gap, l == null ? Double.POSITIVE_INFINITY : Math.abs(l - p.getValue()));
+            if (l != null) gap = Math.max(gap, Math.abs(l - p.getValue()));
         }
         liveMax = Math.max(liveMax, gap);
         if (gap > 0.05) liveDiffers++;
@@ -138,12 +140,15 @@ final class CoefficientReplayDiagnostics {
         return data.withLive(s.getMadeAt(), then, asOf, () -> byTime(data.calculations.calculateGlucoseData(
                 GlucoseCalculationsRequest.builder().userId(data.username).currentGlucose(s.getStartGlucose())
                         .clientTimeInfo(ClientTimeInfo.builder().timestamp(at.toString()).build())
-                        .build()).getPredictionPath()));
+                        .build()).getPredictionPath().stream()
+                // The live path can run past 4 h; a replay is cut there.
+                .filter(p -> !p.getTimestamp().isAfter(at.plusMinutes(REPLAY_MINUTES)))
+                .toList()));
     }
 
     private static Map<LocalDateTime, Double> byTime(List<PredictionPointDTO> path) {
         Map<LocalDateTime, Double> out = new HashMap<>();
-        path.forEach(p -> out.put(p.getTimestamp(), p.getPredictedGlucose()));
+        path.forEach(p -> out.put(p.getTimestamp(), CoefficientVerificationBacktestTest.value(p)));
         return out;
     }
 
@@ -151,7 +156,7 @@ final class CoefficientReplayDiagnostics {
         for (JsonNode p : frozen) {
             int minute = p.path("minute").asInt();
             Double v = path.get(at.plusMinutes(minute));
-            if ((minute == 60 || minute == 120) && v != null && Math.abs(v - p.path("mmol").asDouble()) > OFF) {
+            if ((minute == 60 || minute == 120) && (v == null || Math.abs(v - p.path("mmol").asDouble()) > OFF)) {
                 return true;
             }
         }
@@ -162,7 +167,8 @@ final class CoefficientReplayDiagnostics {
         List<Double> squares = new ArrayList<>();
         for (JsonNode p : frozen) {
             Double v = path.get(at.plusMinutes(p.path("minute").asInt()));
-            if (v != null) squares.add(Math.pow(v - p.path("mmol").asDouble(), 2));
+            if (v == null) return Double.POSITIVE_INFINITY;
+            squares.add(Math.pow(v - p.path("mmol").asDouble(), 2));
         }
         return squares.isEmpty() ? Double.POSITIVE_INFINITY
                 : Math.sqrt(squares.stream().mapToDouble(d -> d).average().orElse(0));
