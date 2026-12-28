@@ -76,10 +76,10 @@ class VerificationVerdictTest {
 
     @Test
     void exactlyHalfMmolSurvivesFloatingPointError() {
-        // 2.8 - 2.3 is 0.4999999999999998 in doubles
-        Pair p = new Pair(2.3, 2.8, 0.0, 2.3, 2.8, 0.0);
+        // 1.7 - 1.2 is 0.49999999999999994 in doubles
+        Pair p = new Pair(1.2, 1.7, 0.0, 1.2, 1.7, 0.0);
         assertThat(VerificationVerdict.of(times(8, p)).verdict()).isEqualTo(WORSE);
-        Pair mirrored = new Pair(2.8, 2.3, 0.0, 2.8, 2.3, 0.0);
+        Pair mirrored = new Pair(1.7, 1.2, 0.0, 1.7, 1.2, 0.0);
         assertThat(VerificationVerdict.of(times(8, mirrored)).verdict()).isEqualTo(BETTER);
     }
 
@@ -142,6 +142,40 @@ class VerificationVerdictTest {
         assertThat(r.pairs()).isEqualTo(8);
         assertThat(r.errorOld()).isEqualTo(0.5);
         assertThat(r.errorNew()).isEqualTo(2.0);
+    }
+
+    @Test
+    void betterNeedsTwoThirds() {
+        // new mean error is 0.67 smaller, but the new forecast is closer in only 4 of 9
+        List<Pair> pairs = mix(4, pair(2.3, 0.5), 5, pair(1.26, 1.5));
+        assertThat(VerificationVerdict.of(pairs).verdict()).isEqualTo(SAME);
+    }
+
+    @Test
+    void betterNeedsTheMargin() {
+        assertThat(VerificationVerdict.of(times(9, pair(1.4, 1.0))).verdict()).isEqualTo(SAME);
+    }
+
+    @Test
+    void errorIsAveragedOverBothHorizons() {
+        Result r = VerificationVerdict.of(times(8, new Pair(6.5, 8.0, 6.0, 7.5, 9.0, 6.0)));
+        assertThat(r.errorOld()).isEqualTo(1.0);
+        assertThat(r.errorNew()).isEqualTo(2.5);
+    }
+
+    @Test
+    void pairWithOnly120ActualCounts() {
+        Result r = VerificationVerdict.of(times(8, new Pair(5.0, 9.0, null, 6.5, 8.0, 6.0)));
+        assertThat(r.pairs()).isEqualTo(8);
+        assertThat(r.errorOld()).isEqualTo(0.5);
+        assertThat(r.errorNew()).isEqualTo(2.0);
+    }
+
+    @Test
+    void differenceOnlyWhereThereIsNoActualDropsThePair() {
+        Result r = VerificationVerdict.of(times(8, new Pair(6.5, 6.5, 6.0, 5.0, 9.0, null)));
+        assertThat(r.pairs()).isZero();
+        assertThat(r.verdict()).isEqualTo(NOT_ENOUGH_DATA);
     }
 
     @Test
