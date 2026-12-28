@@ -58,6 +58,15 @@ public class AuthService {
                 .build();
     }
 
+    /** Tokens for an existing account without a password, for the opt-in test login. */
+    public AuthResponse loginAsExistingUser(String username) {
+        if (!userRepository.existsByUsername(username)) {
+            throw new InvalidTokenException("No such test account");
+        }
+        recordActivity(username);
+        return issueDeviceSession(username);
+    }
+
     public AuthResponse register(RegisterRequest request) {
         if (userRepository.existsByUsername(request.getUsername())) {
             // BE-8 fix: throw typed exception so GlobalExceptionHandler returns HTTP 409
