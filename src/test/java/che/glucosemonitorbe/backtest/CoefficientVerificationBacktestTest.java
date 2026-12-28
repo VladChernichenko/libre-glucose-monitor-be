@@ -88,6 +88,7 @@ class CoefficientVerificationBacktestTest {
         data.notModelled().forEach(w -> System.out.println("WARNING not modelled: " + w));
 
         reproduction(data);
+        CoefficientReplayDiagnostics.print(data);
 
         List<ForecastSnapshot> snapshots = data.includedSnapshots();
         if (snapshots.isEmpty()) return;

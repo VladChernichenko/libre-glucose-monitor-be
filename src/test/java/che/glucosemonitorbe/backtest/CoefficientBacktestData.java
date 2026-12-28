@@ -48,6 +48,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -57,6 +59,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -83,6 +87,11 @@ final class CoefficientBacktestData {
     private final List<String> notModelled = new ArrayList<>();
     GlucoseCalculationsService calculations;
     private ForecastSnapshotService snapshotService;
+    private CgmFreshnessService freshness;
+    /** When each reading (by its epoch-ms) was stored, and each snapshot's model version. */
+    private final Map<Long, Instant> readingStoredAt = new LinkedHashMap<>();
+    private final Map<UUID, String> modelVersions = new LinkedHashMap<>();
+    private final List<Instant> noteDeletions = new ArrayList<>();
     private UserSettingsService settingsService;
     private final NoteRepository noteRepository = mock(NoteRepository.class);
 
@@ -110,6 +119,7 @@ final class CoefficientBacktestData {
         d.loadNotes(c);
         d.loadCgm(c);
         d.loadSnapshots(c);
+        d.loadNoteDeletions(c);
         d.checkNotModelled(c);
         d.wire(c);
         return d;
@@ -124,13 +134,77 @@ final class CoefficientBacktestData {
      * the snapshot was made (within the replay's slack). Deleted notes leave no trace.
      */
     boolean inputsUntouched(ForecastSnapshot s, LocalDateTime at) {
-        LocalDateTime since = LocalDateTime.ofInstant(
-                s.getMadeAt().plus(GlucoseCalculationsService.REPLAY_CREATED_AT_SLACK), ZoneId.systemDefault());
+        LocalDateTime since = knownUntil(s.getMadeAt());
         if (settingsUpdatedAt != null && settingsUpdatedAt.isAfter(since)) return false;
+        return notesBefore(at).noneMatch(n -> n.getUpdatedAt() != null && n.getUpdatedAt().isAfter(since));
+    }
+
+    CgmFreshnessService freshness() {
+        return freshness;
+    }
+
+    String modelVersion(ForecastSnapshot s) {
+        return modelVersions.get(s.getId());
+    }
+
+    /** Runs {@code work} seeing only the CGM readings stored by {@code instant}. */
+    <T> T withCgmStoredBy(Instant instant, Supplier<T> work) {
+        List<CgmReading> all = new ArrayList<>(cgm);
+        cgm.removeIf(r -> readingStoredAt.get(r.getDateTimestamp()).isAfter(instant));
+        try {
+            return work.get();
+        } finally {
+            cgm.clear();
+            cgm.addAll(all);
+        }
+    }
+
+    /**
+     * Runs a live calculation as of {@code instant}: without the notes entered later, with the given
+     * settings as the stored ones and {@code asOf} as the CGM source.
+     */
+    <T> T withLive(Instant instant, UserSettingsDTO then, CgmFreshnessService asOf, Supplier<T> work) {
+        Map<UUID, Note> all = new LinkedHashMap<>(notes);
+        LocalDateTime knownUntil = knownUntil(instant);
+        notes.values().removeIf(n -> n.getCreatedAt() != null && n.getCreatedAt().isAfter(knownUntil));
+        when(settingsService.getUserSettings(any())).thenReturn(then);
+        ReflectionTestUtils.setField(calculations, "cgmFreshnessService", asOf);
+        try {
+            return work.get();
+        } finally {
+            notes.clear();
+            notes.putAll(all);
+            when(settingsService.getUserSettings(any())).thenReturn(settings);
+            ReflectionTestUtils.setField(calculations, "cgmFreshnessService", freshness);
+        }
+    }
+
+    boolean notesEditedAfter(ForecastSnapshot s, LocalDateTime at) {
+        LocalDateTime since = knownUntil(s.getMadeAt());
+        return notesBefore(at).anyMatch(n -> n.getUpdatedAt() != null && n.getUpdatedAt().isAfter(since)
+                && !n.getCreatedAt().isAfter(since));
+    }
+
+    boolean notesAddedAfter(ForecastSnapshot s, LocalDateTime at) {
+        LocalDateTime since = knownUntil(s.getMadeAt());
+        return notesBefore(at).anyMatch(n -> n.getCreatedAt() != null && n.getCreatedAt().isAfter(since));
+    }
+
+    /** Whether the chat records a note deletion in the {@code window} after the freeze. */
+    boolean noteDeletedWithin(ForecastSnapshot s, Duration window) {
+        return noteDeletions.stream()
+                .anyMatch(d -> d.isAfter(s.getMadeAt()) && !d.isAfter(s.getMadeAt().plus(window)));
+    }
+
+    private static LocalDateTime knownUntil(Instant instant) {
+        return LocalDateTime.ofInstant(instant.plus(GlucoseCalculationsService.REPLAY_CREATED_AT_SLACK),
+                ZoneId.systemDefault());
+    }
+
+    private Stream<Note> notesBefore(LocalDateTime at) {
         LocalDateTime from = at.minusHours(BasalInsulinResolver.LOOKBACK_HOURS);
         return notes.values().stream()
-                .filter(n -> !n.getTimestamp().isBefore(from) && !n.getTimestamp().isAfter(at))
-                .noneMatch(n -> n.getUpdatedAt() != null && n.getUpdatedAt().isAfter(since));
+                .filter(n -> !n.getTimestamp().isBefore(from) && !n.getTimestamp().isAfter(at));
     }
 
     Note note(UUID id) {
@@ -196,8 +270,8 @@ final class CoefficientBacktestData {
                 mock(InsulinCalculatorService.class), noteRepository, users(), prefs, json, toggles, settingsService,
                 new NoteToCarbsEntryMapper(toggles, json));
         ReflectionTestUtils.setField(calculations, "hovorkaService", hovorka);
-        ReflectionTestUtils.setField(calculations, "cgmFreshnessService",
-                new CgmFreshnessService(readings, mock(LibreLinkUpSyncService.class)));
+        freshness = new CgmFreshnessService(readings, mock(LibreLinkUpSyncService.class));
+        ReflectionTestUtils.setField(calculations, "cgmFreshnessService", freshness);
         snapshotService = new ForecastSnapshotService(mock(ForecastSnapshotRepository.class), noteRepository,
                 mock(SnapshotForecaster.class), settingsService, json);
     }
@@ -305,13 +379,14 @@ final class CoefficientBacktestData {
     }
 
     private void loadCgm(Connection c) throws Exception {
-        try (PreparedStatement ps = c.prepareStatement("select date_timestamp, sgv from cgm_readings"
+        try (PreparedStatement ps = c.prepareStatement("select date_timestamp, sgv, created_at from cgm_readings"
                 + " where user_id=? and date_timestamp is not null order by date_timestamp")) {
             ps.setObject(1, userId);
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
                 cgm.add(CgmReading.builder().userId(userId).dateTimestamp(rs.getLong(1))
                         .sgv(integer(rs, "sgv")).build());
+                readingStoredAt.put(rs.getLong(1), rs.getTimestamp("created_at").toInstant());
             }
         }
     }
@@ -334,7 +409,17 @@ final class CoefficientBacktestData {
                 s.setCheck120Actual(dbl(rs, "check120_actual"));
                 s.setExcluded(rs.getBoolean("excluded"));
                 snapshots.add(s);
+                modelVersions.put(s.getId(), rs.getString("model_version"));
             }
+        }
+    }
+
+    private void loadNoteDeletions(Connection c) throws Exception {
+        try (PreparedStatement ps = c.prepareStatement("select created_at from chat_message"
+                + " where user_id=? and text like 'Deleted note%'")) {
+            ps.setObject(1, userId);
+            ResultSet rs = ps.executeQuery();
+            while (rs.next()) noteDeletions.add(rs.getTimestamp(1).toInstant());
         }
     }
 
