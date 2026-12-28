@@ -37,7 +37,8 @@ import java.util.UUID;
  * not within the last {@link #CADENCE_DAYS} days.</p>
  *
  * <p>With coefficient verification enabled, an accept opens a {@link #VERIFICATION_DAYS}-day check;
- * until it is closed the banner is hidden and further accepts are refused.</p>
+ * until it is closed the banner is hidden and further accepts are refused. Values the user restored
+ * away from are not proposed again for {@link #REJECTED_DAYS} days.</p>
  */
 @Service
 @Slf4j
@@ -58,6 +59,10 @@ public class IsfMealWindowSuggestionService {
     public static final double ISF_STEP_CAP = 0.20;
     /** How long accepted coefficients are verified by forecast. */
     public static final int VERIFICATION_DAYS = 3;
+    /** How long values the user rejected by restoring the previous ones are not proposed again. */
+    public static final int REJECTED_DAYS = 7;
+    /** A ratio proposal within this fraction of a rejected ratio is the same proposal. */
+    private static final double REJECTED_RATIO_TOLERANCE = 0.10;
     private static final String ONE_OPEN_VERIFICATION_INDEX = "uq_coefficient_verifications_one_open";
     /** Relative g/U change required for a ratio line to count as material. */
     public static final double MIN_RATIO_CHANGE = 0.10;
@@ -84,7 +89,7 @@ public class IsfMealWindowSuggestionService {
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         List<CarbRatioWindowEstimate> ratios = carbRatioProfileService.getProfile(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> proposals =
-                buildProposals(profile, settings, ratios, twinReady);
+                buildProposals(userId, profile, settings, ratios, twinReady);
 
         long withData = proposals.stream().filter(IsfMealWindowSuggestionDTO.WindowProposal::isHasData).count();
         boolean materialChange = proposals.stream()
@@ -236,10 +241,57 @@ public class IsfMealWindowSuggestionService {
         log.info("ISF meal-window suggestion dismissed userId={}", userId);
     }
 
+    /** The sets the user restored away from within the last {@link #REJECTED_DAYS} days. */
+    private List<CoefficientSet> rejectedSets(UUID userId) {
+        if (!featureToggleConfig.isCoefficientVerificationEnabled()) return List.of();
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(REJECTED_DAYS);
+        return verificationRepository.findByUserIdAndStatus(userId, Status.CLOSED_RESTORED).stream()
+                .filter(v -> v.getClosedAt() != null && v.getClosedAt().isAfter(cutoff))
+                .map(CoefficientVerification::getApplied)
+                .toList();
+    }
+
+    private static boolean isRejectedIsf(List<CoefficientSet> rejected, MealWindow w, double proposed) {
+        return rejected.stream().map(set -> isf(set, w))
+                .anyMatch(r -> r != null && Math.abs(proposed - r) <= MIN_DELTA_ISF + 1e-9);
+    }
+
+    /** A rejected window without an ISF override ran on the base ISF. */
+    private static boolean isRejectedRatio(List<CoefficientSet> rejected, MealWindow w, double proposed,
+                                           double baseIsf) {
+        for (CoefficientSet set : rejected) {
+            Double csf = csf(set, w);
+            if (csf == null || csf <= 0) continue;
+            Double isf = isf(set, w);
+            double ratio = 10.0 * (isf != null && isf > 0 ? isf : baseIsf) / csf;
+            if (Math.abs(proposed - ratio) <= REJECTED_RATIO_TOLERANCE * ratio + 1e-9) return true;
+        }
+        return false;
+    }
+
+    private static Double isf(CoefficientSet s, MealWindow w) {
+        return switch (w) {
+            case BREAKFAST -> s.isfBreakfast();
+            case LUNCH -> s.isfLunch();
+            case DINNER -> s.isfDinner();
+            case NIGHT -> s.isfNight();
+        };
+    }
+
+    private static Double csf(CoefficientSet s, MealWindow w) {
+        return switch (w) {
+            case BREAKFAST -> s.csfBreakfast();
+            case LUNCH -> s.csfLunch();
+            case DINNER -> s.csfDinner();
+            case NIGHT -> s.csfNight();
+        };
+    }
+
     private List<IsfMealWindowSuggestionDTO.WindowProposal> buildProposals(
-            IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
+            UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
             List<CarbRatioWindowEstimate> ratios, boolean twinReady) {
         double fallbackIsf = settings.getIsf() != null && settings.getIsf() > 0 ? settings.getIsf() : 2.2;
+        List<CoefficientSet> rejected = rejectedSets(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
@@ -251,6 +303,14 @@ public class IsfMealWindowSuggestionService {
             Double learned = est == null ? null : est.gramsPerUnit();
             Double proposedRatio = proposeRatio(currentRatio, learned);
             Double proposedIsf = hasData ? proposeIsf(current, w.getIsfMmolPerU()) : null;
+            // Before the coefficient is priced: a rejected ISF must not reach it.
+            if (proposedIsf != null && isRejectedIsf(rejected, mw, proposedIsf)) {
+                proposedIsf = null;
+                hasData = false;
+            }
+            if (proposedRatio != null && isRejectedRatio(rejected, mw, proposedRatio, fallbackIsf)) {
+                proposedRatio = null;
+            }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);
             Double proposedCsf = null;
             if (proposedRatio != null) {

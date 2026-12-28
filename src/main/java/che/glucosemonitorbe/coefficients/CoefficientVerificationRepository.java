@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -18,6 +19,20 @@ public interface CoefficientVerificationRepository extends JpaRepository<Coeffic
     Optional<CoefficientVerification> findFirstByUserIdOrderByAcceptedAtDesc(UUID userId);
 
     List<CoefficientVerification> findByStatus(Status status);
+
+    List<CoefficientVerification> findByUserIdAndStatus(UUID userId, Status status);
+
+    /**
+     * Closes a record with the user's decision, only if it still awaits one.
+     *
+     * @return 1 if closed, 0 if it is no longer AWAITING_DECISION
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE CoefficientVerification v SET v.status = :status, v.closedAt = :closedAt "
+            + "WHERE v.id = :id AND v.status = che.glucosemonitorbe.coefficients.Status.AWAITING_DECISION")
+    int closeIfAwaiting(@Param("id") UUID id, @Param("status") Status status,
+                        @Param("closedAt") LocalDateTime closedAt);
 
     /**
      * Writes what the evaluator found, unless the record has left RUNNING meanwhile: a manual change of

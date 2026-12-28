@@ -137,6 +137,29 @@ public class UserSettingsService {
         return saved;
     }
 
+    /**
+     * Writes all eight coefficients of {@code set}, nulls included ({@link #saveUserSettings} skips nulls),
+     * and nothing else. Does not touch verification records: the caller has closed the one it restores.
+     */
+    @CacheEvict(value = "userSettings", key = "#userId")
+    public void restoreCoefficients(UUID userId, CoefficientSet set) {
+        UserSettings settings = userSettingsRepository.findByUserId(userId).orElseGet(() -> {
+            UserSettings created = new UserSettings();
+            created.setUserId(userId);
+            return created;
+        });
+        settings.setIsfBreakfast(set.isfBreakfast());
+        settings.setIsfLunch(set.isfLunch());
+        settings.setIsfDinner(set.isfDinner());
+        settings.setIsfNight(set.isfNight());
+        settings.setCsfBreakfast(set.csfBreakfast());
+        settings.setCsfLunch(set.csfLunch());
+        settings.setCsfDinner(set.csfDinner());
+        settings.setCsfNight(set.csfNight());
+        userSettingsRepository.save(settings);
+        log.info("restoreCoefficients for userId={}: {}", userId, set);
+    }
+
     /** A verification judges the coefficients it was started with, so changing them ends it. */
     private void cancelOpenVerification(UUID userId, Predicate<CoefficientVerification> affected) {
         verificationRepository

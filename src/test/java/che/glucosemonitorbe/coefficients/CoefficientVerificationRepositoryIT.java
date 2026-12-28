@@ -109,6 +109,22 @@ class CoefficientVerificationRepositoryIT {
     }
 
     @Test
+    void closeIfAwaitingActsOnceAndOnlyOnAwaiting() {
+        CoefficientVerification v = running();
+        LocalDateTime closed = LocalDateTime.of(2026, 12, 5, 9, 0);
+        assertEquals(0, repository.closeIfAwaiting(v.getId(), Status.CLOSED_RESTORED, closed));
+
+        v.setStatus(Status.AWAITING_DECISION);
+        repository.save(v);
+
+        assertEquals(1, repository.closeIfAwaiting(v.getId(), Status.CLOSED_RESTORED, closed));
+        assertEquals(0, repository.closeIfAwaiting(v.getId(), Status.CLOSED_KEPT, closed));
+        CoefficientVerification read = repository.findById(v.getId()).orElseThrow();
+        assertEquals(Status.CLOSED_RESTORED, read.getStatus());
+        assertEquals(closed, read.getClosedAt());
+    }
+
+    @Test
     void hypoCountSkipsDismissed() {
         for (State state : State.values()) {
             hypoRepository.save(HypoEvent.builder().userId(userId).triggerGlucoseMmol(3.4).state(state).build());
