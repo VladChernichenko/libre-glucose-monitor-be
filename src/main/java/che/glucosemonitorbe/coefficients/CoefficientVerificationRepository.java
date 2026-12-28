@@ -1,6 +1,10 @@
 package che.glucosemonitorbe.coefficients;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
@@ -14,4 +18,20 @@ public interface CoefficientVerificationRepository extends JpaRepository<Coeffic
     Optional<CoefficientVerification> findFirstByUserIdOrderByAcceptedAtDesc(UUID userId);
 
     List<CoefficientVerification> findByStatus(Status status);
+
+    /**
+     * Writes what the evaluator found, unless the record has left RUNNING meanwhile: a manual change of
+     * coefficients cancels it, and that must not be overwritten.
+     *
+     * @return 1 if written, 0 if the record is no longer RUNNING
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE CoefficientVerification v SET v.status = :#{#r.status}, v.verdict = :#{#r.verdict}, "
+            + "v.verifiedUntil = :#{#r.verifiedUntil}, v.closedAt = :#{#r.closedAt}, "
+            + "v.hypoTriggered = :#{#r.hypoTriggered}, v.comparedPairs = :#{#r.comparedPairs}, "
+            + "v.hypoBefore = :#{#r.hypoBefore}, v.hypoAfter = :#{#r.hypoAfter}, "
+            + "v.errorOldMmol = :#{#r.errorOldMmol}, v.errorNewMmol = :#{#r.errorNewMmol} "
+            + "WHERE v.id = :#{#r.id} AND v.status = che.glucosemonitorbe.coefficients.Status.RUNNING")
+    int updateIfRunning(@Param("r") CoefficientVerification result);
 }

@@ -105,7 +105,7 @@ public class GlucoseCalculationsService {
      * count as known then. A snapshot's moment is taken when the save is requested and Hibernate
      * stamps {@code created_at} at the insert after it, so the very note it was made for is "later".
      */
-    private static final Duration REPLAY_CREATED_AT_SLACK = Duration.ofMinutes(1);
+    public static final Duration REPLAY_CREATED_AT_SLACK = Duration.ofMinutes(1);
     private final UserSettingsService userSettingsService;
     private final NoteToCarbsEntryMapper noteToCarbsEntryMapper;
 
