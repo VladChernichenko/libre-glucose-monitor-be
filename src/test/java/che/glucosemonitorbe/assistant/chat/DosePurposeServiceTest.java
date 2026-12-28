@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogParser;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
-import che.glucosemonitorbe.service.UserSettingsService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -22,35 +21,30 @@ class DosePurposeServiceTest {
     private final ChatMessageRepository repository = mock(ChatMessageRepository.class);
     private final ChatHistoryService history = new ChatHistoryService(repository, new ObjectMapper());
     private final NoteRepository notes = mock(NoteRepository.class);
-    private final UserSettingsService settings = mock(UserSettingsService.class);
-    private final DosePurposeService service = new DosePurposeService(settings, history, notes);
+    private final DosePurposeService service = new DosePurposeService(history, notes);
     private final UUID user = UUID.randomUUID();
 
-    private String ask(String text, Double forecastMin, List<UUID> noteIds) {
+    private String ask(String text, List<UUID> noteIds) {
         return service.followUp(user, text, new QuickLogParser().parse(text, NOW).orElseThrow(), NOW,
-                noteIds, forecastMin);
+                noteIds);
     }
 
     @Test
-    void theForecastDecidesWhatTheDoseWasFor() {
-        double target = che.glucosemonitorbe.dto.UserSettingsDTO.DEFAULT_TARGET_GLUCOSE_MMOL;
+    void aRecentDoseIsAlwaysAskedAboutAndNeverLabelledFromTheForecast() {
         Note note = new Note();
         UUID noteId = UUID.randomUUID();
-        when(notes.findByIdAndUserId(noteId, user)).thenReturn(Optional.of(note));
 
-        assertEquals(DosePurposeService.ASK_MEAL, ask("3u", target - 0.1, List.of(noteId)));
-        assertEquals("Pre-bolus", note.getMeal());
-        assertEquals(DosePurposeService.CORRECTION, ask("3 ед", target, List.of(noteId)));
-        assertEquals("Correction", note.getMeal());
-        assertEquals(DosePurposeService.ASK_PURPOSE, ask("3u", null, List.of(noteId)));
-        verify(notes, times(2)).save(note);
+        assertEquals(DosePurposeService.ASK_PURPOSE, ask("3u", List.of(noteId)));
+        assertEquals(DosePurposeService.ASK_PURPOSE, ask("3 ед", List.of(noteId)));
+        verifyNoInteractions(notes);
+        assertNull(note.getMeal());
     }
 
     @Test
     void nothingToSayWhenTheMessageAlreadySays() {
         for (String text : List.of("3u 40g", "18u T", "3u correction", "3 ед коррекция", "3u bolus",
                 "3u 40 min ago")) {
-            assertNull(ask(text, 3.0, List.of()), text);
+            assertNull(ask(text, List.of()), text);
         }
         verifyNoInteractions(notes);
     }

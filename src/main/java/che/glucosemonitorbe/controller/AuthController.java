@@ -40,6 +40,22 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * Name of the local test account the app's "Test login" button signs in as. Empty (the default) turns the
+     * endpoint off; set {@code APP_TEST_LOGIN_USERNAME} only on a machine that holds synthetic data.
+     */
+    @Value("${security.test-login.username:${APP_TEST_LOGIN_USERNAME:}}")
+    private String testLoginUsername;
+
+    @Operation(summary = "Sign in as the configured test account (404 unless it is enabled)")
+    @PostMapping("/test-login")
+    public ResponseEntity<AuthResponse> testLogin() {
+        if (!StringUtils.hasText(testLoginUsername)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        return ResponseEntity.ok(authService.loginAsExistingUser(testLoginUsername));
+    }
+
     @Operation(summary = "Register a new user")
     @ApiResponses({ @ApiResponse(responseCode = "201", description = "User registered, JWT tokens returned"),
                     @ApiResponse(responseCode = "400", description = "Username already taken") })
