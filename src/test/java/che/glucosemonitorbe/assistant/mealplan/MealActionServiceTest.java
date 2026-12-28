@@ -46,6 +46,8 @@ class MealActionServiceTest {
     private final CgmFreshnessService freshness = mock(CgmFreshnessService.class);
     private final UserSettingsService settings = mock(UserSettingsService.class);
     private final InsulinCalculatorService calculator = mock(InsulinCalculatorService.class);
+    private final che.glucosemonitorbe.storage.NotePhotoStorageService photoStorage =
+            mock(che.glucosemonitorbe.storage.NotePhotoStorageService.class);
     private final UUID user = UUID.randomUUID();
     private MealActionService service;
 
@@ -56,7 +58,7 @@ class MealActionServiceTest {
                 noteWriter, notesService, objectMapper, optimizer, freshness, settings, calculator,
                 mock(che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger.class),
                 mock(che.glucosemonitorbe.repository.NoteRepository.class),
-                mock(che.glucosemonitorbe.storage.NotePhotoStorageService.class));
+                photoStorage);
     }
 
     private ChatMessage planMessage() {
@@ -357,6 +359,31 @@ class MealActionServiceTest {
             ResponseStatusException e = assertThrows(ResponseStatusException.class, action::run);
             assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
         }
+    }
+
+    @Test
+    void editedPlanKeepsThePhotoOfThePlanItReplaces() throws Exception {
+        ChatMessage planned = planMessage();
+        ChatMessage photoMsg = new ChatMessage();
+        photoMsg.setId(UUID.randomUUID());
+        photoMsg.setUserId(user);
+        photoMsg.setPhotoKey("photos/egg.jpg");
+        ChatMessage editMsg = new ChatMessage();
+        editMsg.setId(UUID.randomUUID());
+        editMsg.setUserId(user);
+        ObjectNode payload = (ObjectNode) objectMapper.readTree(planned.getPayload());
+        payload.put("userMessageId", photoMsg.getId().toString());
+        planned.setPayload(payload.toString());
+        when(repository.findById(photoMsg.getId())).thenReturn(Optional.of(photoMsg));
+        when(repository.findById(editMsg.getId())).thenReturn(Optional.of(editMsg));
+        UUID newPlan = UUID.randomUUID();
+        when(repository.findPlannedPlanIds(user, newPlan)).thenReturn(List.of(planned.getId()));
+
+        service.supersedeOlderPlans(user, newPlan, NOW.plusMinutes(2), editMsg.getId());
+
+        assertEquals("photos/egg.jpg", editMsg.getPhotoKey());
+        assertNull(photoMsg.getPhotoKey());
+        verify(photoStorage, never()).delete(any());
     }
 
     @Test
