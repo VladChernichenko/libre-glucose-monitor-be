@@ -15,6 +15,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.sick.SickProfileService;
@@ -301,6 +303,51 @@ class UserSettingsServiceTest {
     void recordClientZone_nothingToRecord_writesNothing() {
         service.recordClientZone(UUID.randomUUID(), null, null);
         verify(repository, never()).save(any());
+    }
+
+    // -- a read between a write and its commit caches the old values ----------------------
+
+    /** Runs {@code write} in an open transaction, caches a stale value before the commit, then commits. */
+    private void assertStaleValueIsDroppedAtCommit(UUID userId, Runnable write) {
+        var cache = cacheManager.getCache("userSettings");
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            write.run();
+            cache.put(userId, "stale");
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertNull(cache.get(userId));
+    }
+
+    @Test
+    void saveEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setCarbHalfLife(50);
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.saveUserSettings(userId, request));
+    }
+
+    @Test
+    void restoreEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(new UserSettings(userId)));
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.restoreCoefficients(userId, isfWindows(2.0)));
+    }
+
+    @Test
+    void deleteEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.deleteUserSettings(userId));
+    }
+
+    @Test
+    void recordingTheZoneEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(new UserSettings(userId)));
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.recordClientZone(userId, "Asia/Tbilisi", 240));
     }
 
     // -- a manual change of coefficients cancels the open coefficient verification --

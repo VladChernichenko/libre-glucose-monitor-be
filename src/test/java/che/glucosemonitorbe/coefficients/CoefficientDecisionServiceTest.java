@@ -139,7 +139,6 @@ class CoefficientDecisionServiceTest {
         TransactionSynchronizationManager.initSynchronization();
         try {
             service.restore(userId);
-            verify(userSettingsService, never()).evict(userId);
             // A reader between the write and the commit caches the old values.
             cacheManager.getCache("userSettings").put(userId, "stale");
             TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
@@ -147,6 +146,6 @@ class CoefficientDecisionServiceTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
 
-        verify(userSettingsService).evict(userId);
+        assertThat(cacheManager.getCache("userSettings").get(userId)).isNull();
     }
 }

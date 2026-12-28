@@ -261,4 +261,54 @@ class CgmFreshnessServiceTest {
 
         assertThat(service.trendAt(userId, NOW)).isPresent();
     }
+
+    private CgmReading at(int minutesFromNow, Integer sgv, Duration storedFromNow) {
+        CgmReading r = at(minutesFromNow, sgv);
+        r.setCreatedAt(NOW.plus(storedFromNow));
+        return r;
+    }
+
+    @Test
+    @DisplayName("the trend at a past instant ignores readings synced only after it")
+    void trendAtIgnoresReadingsStoredLater() {
+        Duration late = Duration.ofMinutes(3);
+        stored(at(-20, 100, Duration.ofMinutes(-19)), at(-10, 120, Duration.ofMinutes(-9)),
+                at(-5, 130, Duration.ZERO), at(-1, 200, late));
+
+        // The newest known then is the one 5 min before, not the one 1 min before.
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(10.0 / 18.0 / 5.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("the trend's earlier reading must have been stored by then too")
+    void trendAtIgnoresAnEarlierReadingStoredLater() {
+        stored(at(-16, 100, Duration.ofMinutes(3)), at(-1, 130, Duration.ofMinutes(-1)));
+
+        assertThat(service.trendAt(userId, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("no trend when a sync gap was filled only later, up to a day")
+    void trendAtIsEmptyWhenTheGapWasFilledLater() {
+        stored(at(-16, 100, Duration.ofHours(12)), at(-1, 130, Duration.ofHours(12)));
+
+        assertThat(service.trendAt(userId, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("history imported long after its reading times keeps its trend")
+    void trendAtKeepsImportedHistory() {
+        stored(at(-16, 100, Duration.ofDays(20)), at(-1, 130, Duration.ofDays(20)));
+
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("the live trend uses every stored reading, whenever it was stored")
+    void liveTrendIgnoresTheStoredTime() {
+        stored(at(-16, 100, Duration.ofMinutes(3)), at(-1, 130, Duration.ofMinutes(3)));
+
+        assertThat(service.freshTrendMmolPerMin(userId, NOW)).isPresent();
+    }
 }

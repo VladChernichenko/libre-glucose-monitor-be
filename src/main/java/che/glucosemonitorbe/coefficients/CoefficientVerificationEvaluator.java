@@ -36,8 +36,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CoefficientVerificationEvaluator {
 
-    /** This many more hypos since acceptance than in the same time before it asks the user at once. */
+    /** This many more hypo episodes since acceptance than in the same time before it asks the user at once. */
     static final long HYPO_EXCESS = 2;
+    /**
+     * An event this close to the previous one, with no recovery in between, is the same low prompted again:
+     * a prompt is repeated 15 min after an answer and ages out after 60.
+     */
+    static final Duration SAME_EPISODE = Duration.ofMinutes(75);
     /** A verification short of data is extended day by day up to this age. */
     static final int MAX_DAYS = 7;
 
@@ -57,8 +62,12 @@ public class CoefficientVerificationEvaluator {
     public void evaluate(CoefficientVerification v, LocalDateTime now) {
         LocalDateTime accepted = v.getAcceptedAt();
         Duration elapsed = Duration.between(accepted, now);
-        long before = hypos(v.getUserId(), accepted.minus(elapsed), accepted);
-        long after = hypos(v.getUserId(), accepted, now);
+        long before = 0;
+        long after = 0;
+        for (LocalDateTime start : episodeStarts(v.getUserId(), accepted.minus(elapsed), now)) {
+            if (start.isBefore(accepted)) before++;
+            else after++;
+        }
         v.setHypoBefore((int) before);
         v.setHypoAfter((int) after);
 
@@ -78,9 +87,27 @@ public class CoefficientVerificationEvaluator {
         }
     }
 
-    private long hypos(UUID userId, LocalDateTime from, LocalDateTime to) {
-        return hypoEventRepository.countByUserIdAndStateNotAndDetectedAtBetween(
-                userId, HypoEvent.State.DISMISSED, from, to);
+    /**
+     * When the hypo episodes starting in {@code [from, to]} began. Events of every state count: a dismissed
+     * prompt means no carbs were logged, not that the low was not real. An event continues the previous
+     * episode when the event right before it was detected less than {@link #SAME_EPISODE} earlier and has no
+     * recovery before this one; so reading that much further back is enough to judge the first event.
+     */
+    private List<LocalDateTime> episodeStarts(UUID userId, LocalDateTime from, LocalDateTime to) {
+        List<LocalDateTime> starts = new ArrayList<>();
+        HypoEvent previous = null;
+        for (HypoEvent e : hypoEventRepository.findByUserIdAndDetectedAtBetweenOrderByDetectedAtAsc(
+                userId, from.minus(SAME_EPISODE), to)) {
+            LocalDateTime at = e.getDetectedAt();
+            boolean continues = previous != null
+                    && at.isBefore(previous.getDetectedAt().plus(SAME_EPISODE))
+                    && (previous.getRecoveredAt() == null || !previous.getRecoveredAt().isBefore(at));
+            if (!continues && !at.isBefore(from)) {
+                starts.add(at);
+            }
+            previous = e;
+        }
+        return starts;
     }
 
     private void judge(CoefficientVerification v, LocalDateTime now) {

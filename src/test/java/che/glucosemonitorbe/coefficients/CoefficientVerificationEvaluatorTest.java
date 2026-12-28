@@ -18,12 +18,12 @@ import che.glucosemonitorbe.service.UserSettingsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -69,6 +69,9 @@ class CoefficientVerificationEvaluatorTest {
         when(snapshots.findByUserIdAndExcludedFalseAndMadeAtGreaterThanEqual(eq(userId), any())).thenReturn(stored);
         when(calculations.replayPath(any())).thenAnswer(i -> path(i.getArgument(0)));
         when(repository.updateIfRunning(any())).thenReturn(1);
+        when(hypos.findByUserIdAndDetectedAtBetweenOrderByDetectedAtAsc(eq(userId), any(), any())).thenAnswer(
+                i -> events.stream().filter(e -> !e.getDetectedAt().isBefore(i.getArgument(1))
+                        && !e.getDetectedAt().isAfter(i.getArgument(2))).toList());
     }
 
     private List<PredictionPointDTO> path(ReplayInput in) {
@@ -119,20 +122,33 @@ class CoefficientVerificationEvaluatorTest {
         }
     }
 
-    /** {@code before} hypos in the window before acceptance and {@code after} since it. */
-    private void hypos(LocalDateTime now, long before, long after) {
-        Duration window = Duration.between(ACCEPTED, now);
-        when(hypos.countByUserIdAndStateNotAndDetectedAtBetween(
-                userId, HypoEvent.State.DISMISSED, ACCEPTED.minus(window), ACCEPTED)).thenReturn(before);
-        when(hypos.countByUserIdAndStateNotAndDetectedAtBetween(
-                userId, HypoEvent.State.DISMISSED, ACCEPTED, now)).thenReturn(after);
+    private final List<HypoEvent> events = new ArrayList<>();
+
+    private HypoEvent event(LocalDateTime at, HypoEvent.State state) {
+        HypoEvent e = HypoEvent.builder().userId(userId).state(state).detectedAt(at).build();
+        events.add(e);
+        events.sort(Comparator.comparing(HypoEvent::getDetectedAt));
+        return e;
+    }
+
+    /** {@code before} separate hypos before acceptance and {@code after} since it, 2 h apart. */
+    private void hypos(int before, int after) {
+        for (int i = 1; i <= before; i++) event(ACCEPTED.minusHours(2L * i), HypoEvent.State.CONFIRMED);
+        for (int i = 1; i <= after; i++) event(ACCEPTED.plusHours(2L * i), HypoEvent.State.CONFIRMED);
+    }
+
+    /** {before, after} as counted a day after acceptance. */
+    private List<Integer> countedAfterADay() {
+        CoefficientVerification v = record();
+        evaluator.evaluate(v, ACCEPTED.plusDays(1));
+        return List.of(v.getHypoBefore(), v.getHypoAfter());
     }
 
     @Test
     void twoMoreHyposAsksImmediately() {
         CoefficientVerification v = record();
         LocalDateTime now = ACCEPTED.plusDays(1);
-        hypos(now, 1, 3);
+        hypos(1, 3);
 
         evaluator.evaluate(v, now);
 
@@ -149,7 +165,7 @@ class CoefficientVerificationEvaluatorTest {
     void oneMoreHypoDoesNot() {
         CoefficientVerification v = record();
         LocalDateTime now = ACCEPTED.plusDays(1);
-        hypos(now, 1, 2);
+        hypos(1, 2);
 
         evaluator.evaluate(v, now);
 
@@ -158,17 +174,71 @@ class CoefficientVerificationEvaluatorTest {
         verify(repository, never()).updateIfRunning(any());
     }
 
-    /** The count asks for every state but DISMISSED; the query itself is checked in the repository IT. */
     @Test
-    void dismissedHyposDoNotCount() {
-        LocalDateTime now = ACCEPTED.plusDays(1);
+    void hyposOfEveryStateCount() {
+        LocalDateTime at = ACCEPTED;
+        for (HypoEvent.State state : HypoEvent.State.values()) {
+            event(at = at.plusHours(2), state);
+        }
 
-        evaluator.evaluate(record(), now);
+        assertEquals(List.of(0, 4), countedAfterADay());
+    }
 
-        verify(hypos).countByUserIdAndStateNotAndDetectedAtBetween(
-                userId, HypoEvent.State.DISMISSED, ACCEPTED, now);
-        verify(hypos).countByUserIdAndStateNotAndDetectedAtBetween(
-                userId, HypoEvent.State.DISMISSED, ACCEPTED.minusDays(1), ACCEPTED);
+    @Test
+    void promptsRepeatedInOneLowAreOneEpisode() {
+        // Each within 75 min of the one before it, although the last is 2 h after the first.
+        event(ACCEPTED.plusHours(1), HypoEvent.State.DISMISSED);
+        event(ACCEPTED.plusHours(2), HypoEvent.State.CONFIRMED);
+        event(ACCEPTED.plusHours(3), HypoEvent.State.OPEN);
+
+        assertEquals(List.of(0, 1), countedAfterADay());
+    }
+
+    @Test
+    void episodesAreCountedTheSameWayBeforeAcceptance() {
+        event(ACCEPTED.minusHours(5), HypoEvent.State.DISMISSED);
+        event(ACCEPTED.minusHours(5).plusMinutes(16), HypoEvent.State.DISMISSED);
+        event(ACCEPTED.minusHours(2), HypoEvent.State.DISMISSED);
+
+        assertEquals(List.of(2, 0), countedAfterADay());
+    }
+
+    @Test
+    void eventSeventyFiveMinutesLaterIsANewEpisode() {
+        event(ACCEPTED.plusHours(1), HypoEvent.State.EXPIRED);
+        event(ACCEPTED.plusHours(1).plusMinutes(75), HypoEvent.State.EXPIRED);
+        event(ACCEPTED.plusHours(1).plusMinutes(149), HypoEvent.State.EXPIRED);
+
+        assertEquals(List.of(0, 2), countedAfterADay());
+    }
+
+    @Test
+    void recoveryBetweenEventsStartsANewEpisode() {
+        event(ACCEPTED.plusHours(1), HypoEvent.State.CONFIRMED).setRecoveredAt(ACCEPTED.plusMinutes(80));
+        event(ACCEPTED.plusMinutes(90), HypoEvent.State.CONFIRMED).setRecoveredAt(ACCEPTED.plusMinutes(130));
+        // The recovery at 130 min comes after this one, so it does not separate them.
+        event(ACCEPTED.plusMinutes(120), HypoEvent.State.OPEN);
+
+        assertEquals(List.of(0, 2), countedAfterADay());
+    }
+
+    @Test
+    void episodeBelongsToTheWindowItStartsIn() {
+        // Started before the earlier window, so in neither.
+        event(ACCEPTED.minusDays(1).minusMinutes(20), HypoEvent.State.DISMISSED);
+        event(ACCEPTED.minusDays(1).plusMinutes(20), HypoEvent.State.DISMISSED);
+        // Started before acceptance and still low after it.
+        event(ACCEPTED.minusMinutes(20), HypoEvent.State.DISMISSED);
+        event(ACCEPTED.plusMinutes(20), HypoEvent.State.DISMISSED);
+
+        assertEquals(List.of(1, 0), countedAfterADay());
+    }
+
+    @Test
+    void eventAtTheMomentOfAcceptanceCountsOnce() {
+        event(ACCEPTED, HypoEvent.State.OPEN);
+
+        assertEquals(List.of(0, 1), countedAfterADay());
     }
 
     @Test

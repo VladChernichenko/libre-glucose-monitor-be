@@ -450,6 +450,37 @@ class IsfMealWindowSuggestionServiceTest {
         order.verify(verificationRepository).saveAndFlush(any());
     }
 
+    /** The learned value equals the stored one, so the "accepted" set is the one already in use. */
+    private void stubProposalEqualToCurrent() {
+        stubAcceptable();
+        UserSettingsDTO current = settingsIsfCsf(2.5, 10.0);
+        current.setIsfBreakfast(2.804);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(current);
+    }
+
+    @Test
+    void acceptThatChangesNothingIsRefusedAndWritesNothing() {
+        stubProposalEqualToCurrent();
+
+        assertThatThrownBy(() -> service.accept(userId, false))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Nothing to apply");
+
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+        verify(verificationRepository, never()).saveAndFlush(any());
+        verify(suggestionRepository, never()).save(any());
+    }
+
+    @Test
+    void flagOffStillSavesAnAcceptThatChangesNothing() {
+        stubProposalEqualToCurrent();
+        toggles.setCoefficientVerificationEnabled(false);
+
+        service.accept(userId, false);
+
+        verify(userSettingsService).saveUserSettings(eq(userId), any());
+        verify(suggestionRepository).save(any());
+    }
+
     @Test
     void acceptWhileRunningThrows() {
         assertAcceptBlockedBy(Status.RUNNING);

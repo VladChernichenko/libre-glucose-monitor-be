@@ -19,6 +19,8 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -92,6 +94,22 @@ public class UserSettingsService {
     }
     
     /**
+     * Every writer calls this besides its {@code @CacheEvict}: that one can run before an outer transaction
+     * commits, and a read in between would cache the old values, with no TTL. Evicts through the cache
+     * itself, as a self-call of {@link #evict} bypasses the Spring proxy.
+     */
+    private void evictAfterCommit(UUID userId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                Cache cache = cacheManager.getCache(USER_SETTINGS_CACHE);
+                if (cache != null) cache.evict(userId);
+            }
+        });
+    }
+
+    /**
      * Create or update COB settings for a user
      * @param userId the user ID
      * @param settingsDTO the settings to save
@@ -120,6 +138,7 @@ public class UserSettingsService {
         updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
         log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, savedSettings.getIsf(), savedSettings.getIsfBreakfast(),
@@ -157,6 +176,7 @@ public class UserSettingsService {
         settings.setCsfDinner(set.csfDinner());
         settings.setCsfNight(set.csfNight());
         userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
         log.info("restoreCoefficients for userId={}: {}", userId, set);
     }
 
@@ -181,6 +201,7 @@ public class UserSettingsService {
     @CacheEvict(value = "userSettings", key = "#userId")
     public void deleteUserSettings(UUID userId) {
         userSettingsRepository.deleteByUserId(userId);
+        evictAfterCommit(userId);
         cancelOpenVerification(userId, v -> true);
     }
     
@@ -282,6 +303,7 @@ public class UserSettingsService {
         if (timezone != null)      settings.setTimezone(timezone);
         if (offsetMinutes != null) settings.setUtcOffsetMinutes(offsetMinutes);
         userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
         log.info("Recorded client zone tz={} offset={} min for user {}",
                 timezone, offsetMinutes, userId);
     }

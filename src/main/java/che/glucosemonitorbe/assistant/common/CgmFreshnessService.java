@@ -13,6 +13,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Decides whether a user's newest stored CGM reading may be presented as "current". A reading is
@@ -36,6 +37,12 @@ public class CgmFreshnessService {
      * are 3 to 7 minutes apart. Closer readings make the slope mostly sensor noise.
      */
     static final Duration RECENT_TREND_TOLERANCE = Duration.ofMinutes(2);
+    /**
+     * A reading stored at most this long after its own time came from a sync, so its stored time tells when
+     * it became known. A late sync fills in up to 12 h (LibreLinkUp) or about 17 h (Nightscout, 200 entries).
+     * One stored later still was imported, and its stored time says nothing about the past.
+     */
+    static final Duration MAX_SYNC_DELAY = Duration.ofHours(24);
     private static final double MGDL_PER_MMOL = 18.0;
 
     private final CgmReadingRepository readingRepository;
@@ -79,6 +86,11 @@ public class CgmFreshnessService {
      * {@link #freshTrendMmolPerMin} as it was at the past instant {@code at}: no reading after
      * {@code at} is used, and the newest one before it must be at most {@link #MAX_AGE} older. Whether
      * LibreLinkUp is reachable today is not asked, since it says nothing about then.
+     *
+     * <p>Neither end of the slope may be a reading that a sync brought in only after {@code at}: a
+     * forecast made then could not have used it. That leaves an older pair, or no trend, as it did then.
+     * A reading counts as known at its own time when it has no stored time, or was stored more than
+     * {@link #MAX_SYNC_DELAY} after it (imported history).</p>
      */
     public OptionalDouble trendAt(UUID userId, Instant at) {
         return slopeAt(userId, at, TREND_WINDOW, TREND_TOLERANCE);
@@ -93,26 +105,34 @@ public class CgmFreshnessService {
         CgmReading newest = null;
         for (CgmReading r : readingRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
                 userId, at.minus(MAX_AGE).toEpochMilli(), at.toEpochMilli())) {
-            if (r.getSgv() != null && r.getDateTimestamp() != null) {
+            if (r.getSgv() != null && r.getDateTimestamp() != null && knownAt(r, at)) {
                 newest = r;
             }
         }
-        return newest == null ? OptionalDouble.empty() : slopeBackFrom(userId, newest, window, tolerance);
+        return newest == null ? OptionalDouble.empty() : slopeBackFrom(userId, newest, window, tolerance, r -> knownAt(r, at));
+    }
+
+    /** Whether {@code r}, timed at or before {@code at}, had been stored by then; see {@link #trendAt}. */
+    private static boolean knownAt(CgmReading r, Instant at) {
+        Instant storedAt = r.getCreatedAt();
+        return storedAt == null || !storedAt.isAfter(at)
+                || storedAt.isAfter(Instant.ofEpochMilli(r.getDateTimestamp()).plus(MAX_SYNC_DELAY));
     }
 
     private OptionalDouble freshSlope(UUID userId, Instant now, Duration window, Duration tolerance) {
         Optional<CgmReading> fresh = freshNewest(userId, now);
-        return fresh.isEmpty() ? OptionalDouble.empty() : slopeBackFrom(userId, fresh.get(), window, tolerance);
+        return fresh.isEmpty() ? OptionalDouble.empty() : slopeBackFrom(userId, fresh.get(), window, tolerance, r -> true);
     }
 
-    /** Slope from {@code newest} back to the stored reading nearest {@code window} before it. */
-    private OptionalDouble slopeBackFrom(UUID userId, CgmReading newest, Duration window, Duration tolerance) {
+    /** Slope from {@code newest} back to the {@code usable} stored reading nearest {@code window} before it. */
+    private OptionalDouble slopeBackFrom(UUID userId, CgmReading newest, Duration window, Duration tolerance,
+                                         Predicate<CgmReading> usable) {
         long targetMs = newest.getDateTimestamp() - window.toMillis();
         long toleranceMs = tolerance.toMillis();
         CgmReading earlier = null;
         for (CgmReading r : readingRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
                 userId, targetMs - toleranceMs, targetMs + toleranceMs)) {
-            if (r.getSgv() == null || r.getDateTimestamp() == null) {
+            if (r.getSgv() == null || r.getDateTimestamp() == null || !usable.test(r)) {
                 continue;
             }
             if (earlier == null

@@ -385,7 +385,7 @@ final class CoefficientBacktestData {
             ResultSet rs = ps.executeQuery();
             while (rs.next()) {
                 cgm.add(CgmReading.builder().userId(userId).dateTimestamp(rs.getLong(1))
-                        .sgv(integer(rs, "sgv")).build());
+                        .sgv(integer(rs, "sgv")).createdAt(rs.getTimestamp("created_at").toInstant()).build());
                 readingStoredAt.put(rs.getLong(1), rs.getTimestamp("created_at").toInstant());
             }
         }

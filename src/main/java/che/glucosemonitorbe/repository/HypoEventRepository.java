@@ -27,9 +27,9 @@ public interface HypoEventRepository extends JpaRepository<HypoEvent, UUID> {
     /** The user's most recent event in any state. Used for the re-prompt suppression window. */
     Optional<HypoEvent> findFirstByUserIdOrderByDetectedAtDesc(UUID userId);
 
-    /** Events detected in {@code [from, to]} in any state but {@code excluded}. */
-    long countByUserIdAndStateNotAndDetectedAtBetween(UUID userId, State excluded,
-                                                      LocalDateTime from, LocalDateTime to);
+    /** Events detected in {@code [from, to]} in any state, oldest first. */
+    List<HypoEvent> findByUserIdAndDetectedAtBetweenOrderByDetectedAtAsc(UUID userId,
+                                                                         LocalDateTime from, LocalDateTime to);
 
     /**
      * Just the id of the user's current OPEN event, if any - deliberately not the entity itself.

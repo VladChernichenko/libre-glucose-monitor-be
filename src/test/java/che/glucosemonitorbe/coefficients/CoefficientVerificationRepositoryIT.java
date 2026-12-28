@@ -1,8 +1,10 @@
 package che.glucosemonitorbe.coefficients;
 
+import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.User;
 import che.glucosemonitorbe.entity.HypoEvent;
 import che.glucosemonitorbe.entity.HypoEvent.State;
+import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.HypoEventRepository;
 import che.glucosemonitorbe.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,13 +13,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -40,6 +47,8 @@ class CoefficientVerificationRepositoryIT {
     @Autowired private CoefficientVerificationRepository repository;
     @Autowired private HypoEventRepository hypoRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private CgmReadingRepository cgmRepository;
+    @Autowired private JdbcTemplate jdbc;
 
     private UUID userId;
 
@@ -143,12 +152,33 @@ class CoefficientVerificationRepositoryIT {
     }
 
     @Test
-    void hypoCountSkipsDismissed() {
-        for (State state : State.values()) {
-            hypoRepository.save(HypoEvent.builder().userId(userId).triggerGlucoseMmol(3.4).state(state).build());
+    void hypoEventsOfEveryStateAreReadInOrderWithinTheRange() {
+        LocalDateTime from = LocalDateTime.of(2026, 12, 1, 12, 0);
+        // Saved newest first; detected_at is stamped on insert, so it is moved afterwards.
+        for (int hours : new int[]{5, 4, 3, 2, 1, 0, -1}) {
+            State state = State.values()[Math.abs(hours) % State.values().length];
+            UUID id = hypoRepository.save(HypoEvent.builder()
+                    .userId(userId).triggerGlucoseMmol(3.4).state(state).build()).getId();
+            jdbc.update("update hypo_events set detected_at = ? where id = ?", from.plusHours(hours), id);
         }
 
-        assertEquals(3, hypoRepository.countByUserIdAndStateNotAndDetectedAtBetween(userId, State.DISMISSED,
-                LocalDateTime.now().minusHours(1), LocalDateTime.now().plusHours(1)));
+        List<HypoEvent> read = hypoRepository.findByUserIdAndDetectedAtBetweenOrderByDetectedAtAsc(
+                userId, from, from.plusHours(4));
+
+        assertEquals(List.of(from, from.plusHours(1), from.plusHours(2), from.plusHours(3), from.plusHours(4)),
+                read.stream().map(HypoEvent::getDetectedAt).toList());
+        assertEquals(Set.of(State.values()), read.stream().map(HypoEvent::getState).collect(Collectors.toSet()));
+    }
+
+    /** Set by the database alone, so replays can tell when a reading became known. */
+    @Test
+    void cgmReadingCarriesTheTimeItWasStored() {
+        Instant before = Instant.now().minusSeconds(60);
+        UUID id = cgmRepository.save(CgmReading.builder().userId(userId).sgv(120)
+                .dataSource(CgmReading.DataSource.LIBRE_LINK_UP).dateTimestamp(1_000L).build()).getId();
+
+        Instant stored = cgmRepository.findById(id).orElseThrow().getCreatedAt();
+
+        assertTrue(stored.isAfter(before) && stored.isBefore(Instant.now().plusSeconds(60)), "stored " + stored);
     }
 }

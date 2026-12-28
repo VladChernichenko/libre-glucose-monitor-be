@@ -6,8 +6,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -33,7 +31,6 @@ public class CoefficientDecisionService {
     public void restore(UUID userId) {
         CoefficientVerification v = close(userId, Status.CLOSED_RESTORED);
         userSettingsService.restoreCoefficients(userId, v.getPrevious());
-        evictAfterCommit(userId);
     }
 
     @Transactional
@@ -53,17 +50,6 @@ public class CoefficientDecisionService {
         }
         log.info("Coefficient verification {} closed by userId={}: {}", v.getId(), userId, outcome);
         return v;
-    }
-
-    /** The eviction on write runs before the commit, so a read in between would cache the old values. */
-    private void evictAfterCommit(UUID userId) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                userSettingsService.evict(userId);
-            }
-        });
     }
 
     private static IllegalStateException nothingToDecide() {

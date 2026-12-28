@@ -186,7 +186,10 @@ public class IsfMealWindowSuggestionService {
         for (IsfMealWindowSuggestionDTO.WindowProposal w : ratioProposals) {
             patch.setCsfFromRatio(MealWindow.valueOf(w.getMealWindow()), w.getProposedGramsPerUnit());
         }
-        if (!applied) {
+        // A change of nothing has nothing to verify: both forecasts would be the same.
+        boolean unchanged = featureToggleConfig.isCoefficientVerificationEnabled()
+                && CoefficientSet.of(patch).sameAs(CoefficientSet.of(settings));
+        if (!applied || unchanged) {
             throw new IllegalStateException("Nothing to apply");
         }
         UserSettingsDTO saved = userSettingsService.saveUserSettings(userId, patch);
