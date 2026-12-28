@@ -1,5 +1,8 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.domain.PredictionEngine;
@@ -16,8 +19,9 @@ import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 
 @Slf4j
@@ -30,6 +34,7 @@ public class UserSettingsService {
     private final FeatureToggleConfig featureToggleConfig;
     private final SickProfileService sickProfileService;
     private final CacheManager cacheManager;
+    private final CoefficientVerificationRepository verificationRepository;
 
     private static final String USER_SETTINGS_CACHE = "userSettings";
     
@@ -102,17 +107,14 @@ public class UserSettingsService {
                 settingsDTO.getCsfBreakfast(), settingsDTO.getCsfLunch(),
                 settingsDTO.getCsfDinner(), settingsDTO.getCsfNight());
 
-        Optional<UserSettings> existingSettings = userSettingsRepository.findByUserId(userId);
-
-        UserSettings settings;
-        if (existingSettings.isPresent()) {
-            settings = existingSettings.get();
-            updateSettings(settings, settingsDTO);
-        } else {
-            settings = new UserSettings();
-            settings.setUserId(userId);
-            updateSettings(settings, settingsDTO);
-        }
+        UserSettings settings = userSettingsRepository.findByUserId(userId).orElseGet(() -> {
+            UserSettings created = new UserSettings();
+            created.setUserId(userId);
+            return created;
+        });
+        // Taken before the update: the entity is changed in place.
+        CoefficientSet before = CoefficientSet.of(convertToDTO(settings));
+        updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
         log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
@@ -121,7 +123,24 @@ public class UserSettingsService {
                 savedSettings.getIsfLunch(), savedSettings.getIsfDinner(), savedSettings.getIsfNight(),
                 savedSettings.getCsfBreakfast(), savedSettings.getCsfLunch(),
                 savedSettings.getCsfDinner(), savedSettings.getCsfNight());
-        return convertToDTO(savedSettings);
+        UserSettingsDTO saved = convertToDTO(savedSettings);
+        if (!before.sameAs(CoefficientSet.of(saved))) {
+            cancelOpenVerification(userId);
+        }
+        return saved;
+    }
+
+    /** A verification judges the coefficients it was started with, so changing them ends it. */
+    private void cancelOpenVerification(UUID userId) {
+        verificationRepository
+                .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
+                .ifPresent(v -> {
+                    v.setStatus(Status.CANCELLED);
+                    v.setClosedAt(LocalDateTime.now());
+                    verificationRepository.save(v);
+                    log.info("Cancelled coefficient verification {} for userId={}: coefficients changed",
+                            v.getId(), userId);
+                });
     }
     
     /**
