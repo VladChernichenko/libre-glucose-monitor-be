@@ -75,4 +75,9 @@ public class GlucoseCalculationsResponse {
     // own numbers. The defaults are one person's, so a forecast drawn with them is wrong by the
     // ratio of the two sensitivities - the client should say so rather than show it as fact.
     private List<String> uncalibratedDosingInputs;
+
+    // Set on dashboard requests: whether the user accepted new coefficients (ISF, carb coefficient,
+    // carb ratio) less than 3 days ago. The forecast stays visible; clients add a "verifying new
+    // coefficients" note while active. Never null on a dashboard request (inactive if unknown).
+    private CoefficientsVerificationDTO coefficientsVerification;
 }

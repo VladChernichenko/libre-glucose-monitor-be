@@ -125,6 +125,10 @@ public class GlucoseCalculationsService {
     @Autowired(required = false)
     private SickModeService sickModeService;
 
+    /** Optional: tells whether the user accepted new coefficients within the last 3 days. */
+    @Autowired(required = false)
+    private CoefficientsVerificationService coefficientsVerificationService;
+
     /** Optional: hides a forecast that isn't reliable (null = never hidden). */
     @Autowired(required = false)
     private ForecastReliabilityProperties forecastReliabilityProperties;
@@ -200,6 +204,20 @@ public class GlucoseCalculationsService {
             } catch (RuntimeException e) {
                 log.warn("Sick mode status unavailable for user={}: {}", request.getUserId(), e.getMessage(), e);
             }
+        }
+        if (coefficientsVerificationService != null) {
+            // Own try/catch: a failure leaves the forecast intact with an inactive marker.
+            CoefficientsVerificationDTO verification;
+            try {
+                if (userUUID == null) {
+                    userUUID = userService.getUserByUsername(request.getUserId()).getId();
+                }
+                verification = coefficientsVerificationService.status(userUUID, LocalDateTime.now());
+            } catch (RuntimeException e) {
+                log.warn("Coefficients verification unavailable for user={}: {}", request.getUserId(), e.getMessage(), e);
+                verification = CoefficientsVerificationDTO.inactive();
+            }
+            response.setCoefficientsVerification(verification);
         }
         if (userUUID != null && response.getCurrentGlucose() != null) {
             latestDashboard.put(userUUID, new DashboardForecast(response, Instant.now()));

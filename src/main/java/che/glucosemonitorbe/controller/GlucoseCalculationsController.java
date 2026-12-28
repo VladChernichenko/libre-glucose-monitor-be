@@ -1,10 +1,13 @@
 package che.glucosemonitorbe.controller;
 
+import che.glucosemonitorbe.dto.GlucoseCalculationsEnvelope;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
 import che.glucosemonitorbe.service.FeatureToggleService;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -25,7 +28,8 @@ public class GlucoseCalculationsController {
     private final FeatureToggleService featureToggleService;
     
     @Operation(summary = "Get glucose calculations (GET variant)")
-    @ApiResponse(responseCode = "200", description = "Calculation result returned")
+    @ApiResponse(responseCode = "200", description = "Calculation result returned",
+            content = @Content(schema = @Schema(implementation = GlucoseCalculationsEnvelope.class)))
     @GetMapping("/")
     public ResponseEntity<?> getGlucoseCalculations(
             @RequestParam Double currentGlucose,
@@ -75,7 +79,8 @@ public class GlucoseCalculationsController {
     }
     
     @Operation(summary = "Calculate glucose data (POST variant with full request body)")
-    @ApiResponse(responseCode = "200", description = "Calculation result returned")
+    @ApiResponse(responseCode = "200", description = "Calculation result returned",
+            content = @Content(schema = @Schema(implementation = GlucoseCalculationsEnvelope.class)))
     @PostMapping("/")
     public ResponseEntity<?> calculateGlucoseData(
             @Valid @RequestBody GlucoseCalculationsRequest request,

@@ -1084,4 +1084,43 @@ class GlucoseCalculationsServiceTest {
         assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, 12.0)).isEqualTo(0.0);
         assertThat(GlucoseCalculationsService.carbRiseMmol(30.0, 0.1)).isEqualTo(0.0);
     }
+
+    // ---
+    // Coefficients verification marker on the dashboard response.
+    // ---
+
+    private void verificationService(CoefficientsVerificationService v) throws Exception {
+        Field f = GlucoseCalculationsService.class.getDeclaredField("coefficientsVerificationService");
+        f.setAccessible(true);
+        f.set(service, v);
+    }
+
+    @Test
+    void dashboard_carriesCoefficientsVerificationFromService() throws Exception {
+        UUID userId = UUID.randomUUID();
+        stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+        LocalDateTime accepted = LocalDateTime.now().minusDays(1);
+        CoefficientsVerificationService v = mock(CoefficientsVerificationService.class);
+        CoefficientsVerificationDTO active = new CoefficientsVerificationDTO(true, accepted, accepted.plusDays(3));
+        when(v.status(eq(userId), any(LocalDateTime.class))).thenReturn(active);
+        verificationService(v);
+
+        GlucoseCalculationsResponse r = service.calculateDashboard(requestWithOffset("alice", 240));
+
+        assertThat(r.getCoefficientsVerification()).isEqualTo(active);
+    }
+
+    @Test
+    void dashboard_whenVerificationLookupThrows_forecastStillReturnedWithInactiveMarker() throws Exception {
+        UUID userId = UUID.randomUUID();
+        stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+        CoefficientsVerificationService v = mock(CoefficientsVerificationService.class);
+        when(v.status(any(), any())).thenThrow(new RuntimeException("boom"));
+        verificationService(v);
+
+        GlucoseCalculationsResponse r = service.calculateDashboard(requestWithOffset("alice", 240));
+
+        assertThat(r.getCurrentGlucose()).isEqualTo(5.5);
+        assertThat(r.getCoefficientsVerification().active()).isFalse();
+    }
 }
