@@ -31,6 +31,8 @@ public class IsfMealWindowSuggestionDTO {
     private Double minWeightedSamples;
     private Integer cadenceDays;
     private LocalDateTime nextEligibleAt;
+    /** Why accept is refused right now: "verification" (running) or "decision" (awaiting the user); null otherwise. */
+    private String applyBlockedReason;
 
     @Data
     @Builder

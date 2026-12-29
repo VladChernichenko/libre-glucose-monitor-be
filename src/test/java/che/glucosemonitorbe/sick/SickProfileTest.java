@@ -91,4 +91,28 @@ class SickProfileTest {
         assertThat(SickProfile.EMPTY.excludedFromLearning(T0)).isFalse();
         assertThat(SickProfile.EMPTY.basalReferenceUnits(17.0, T0)).isEqualTo(17.0);
     }
+
+    @Test
+    void asOfHidesWhatHappenedLater() {
+        LocalDateTime at = T0.plusHours(10);
+        SickProfile p = new SickProfile(List.of(
+                span(T0, at.plusHours(1), at.plusHours(1), SickSeverity.MODERATE),
+                span(at.plusHours(1), null, at.plusHours(1), SickSeverity.SEVERE)), 20.0);
+
+        SickProfile known = p.asOf(at);
+
+        // The later end and the later, more severe segment are unknown: the first one just goes on.
+        assertThat(known.isfMultiplierAt(at)).isEqualTo(0.70);
+        assertThat(known.isfMultiplierAt(at.plusHours(3))).isEqualTo(0.70);
+        assertThat(known.healthyBasalUnits()).isEqualTo(20.0);
+    }
+
+    @Test
+    void asOfKeepsWhatWasAlreadyOver_andIsEmptyBeforeAnyIllness() {
+        LocalDateTime end = T0.plusHours(10);
+        SickProfile p = new SickProfile(List.of(span(T0, end, end, SickSeverity.MILD)), 20.0);
+
+        assertThat(p.asOf(end.plusHours(5))).isEqualTo(p);
+        assertThat(p.asOf(T0.minusMinutes(1))).isEqualTo(SickProfile.EMPTY);
+    }
 }

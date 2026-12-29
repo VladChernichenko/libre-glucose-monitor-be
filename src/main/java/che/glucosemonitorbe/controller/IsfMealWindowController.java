@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.controller;
 
+import che.glucosemonitorbe.coefficients.CoefficientDecisionService;
 import che.glucosemonitorbe.dto.AcceptSuggestionRequest;
 import che.glucosemonitorbe.dto.IsfMealWindowProfileResponse;
 import che.glucosemonitorbe.dto.IsfMealWindowSuggestionDTO;
@@ -35,6 +36,7 @@ public class IsfMealWindowController {
     private final CarbRatioMealWindowProfileService carbRatioProfileService;
     private final IsfMealWindowSuggestionService suggestionService;
     private final UserService userService;
+    private final CoefficientDecisionService decisionService;
 
     @Operation(summary = "Get cached per-meal-window ISF profile (breakfast, lunch, dinner, night)")
     @GetMapping
@@ -75,6 +77,28 @@ public class IsfMealWindowController {
     public ResponseEntity<Void> dismissSuggestion(Authentication auth) {
         suggestionService.dismiss(userId(auth));
         return ResponseEntity.ok().build();
+    }
+
+    @Operation(summary = "Bring back the coefficients from before the change under verification; 409 if none awaits a decision")
+    @PostMapping("/verification/restore")
+    public ResponseEntity<Void> restoreCoefficients(Authentication auth) {
+        try {
+            decisionService.restore(userId(auth));
+            return ResponseEntity.ok().build();
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
+    }
+
+    @Operation(summary = "Keep the new coefficients and close their verification; 409 if none awaits a decision")
+    @PostMapping("/verification/keep")
+    public ResponseEntity<Void> keepCoefficients(Authentication auth) {
+        try {
+            decisionService.keep(userId(auth));
+            return ResponseEntity.ok().build();
+        } catch (IllegalStateException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
     }
 
     private UUID userId(Authentication auth) {

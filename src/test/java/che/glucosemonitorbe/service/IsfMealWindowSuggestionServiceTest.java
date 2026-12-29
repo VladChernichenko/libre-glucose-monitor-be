@@ -1,5 +1,10 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.CarbRatioWindowEstimate;
 import che.glucosemonitorbe.dto.IsfMealWindowDTO;
@@ -17,6 +22,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -27,9 +33,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,6 +48,9 @@ class IsfMealWindowSuggestionServiceTest {
     @Mock private UserDigitalTwinRepository twinRepository;
     @Mock private IsfMealWindowSuggestionRepository suggestionRepository;
     @Mock private CarbRatioMealWindowProfileService carbRatioProfileService;
+    @Mock private CoefficientVerificationRepository verificationRepository;
+
+    private final FeatureToggleConfig toggles = new FeatureToggleConfig();
 
     private IsfMealWindowSuggestionService service;
     private final UUID userId = UUID.randomUUID();
@@ -48,7 +59,7 @@ class IsfMealWindowSuggestionServiceTest {
     void setUp() {
         service = new IsfMealWindowSuggestionService(
                 profileService, userSettingsService, twinRepository, suggestionRepository,
-                carbRatioProfileService);
+                carbRatioProfileService, toggles, verificationRepository);
         stubRatios(null, null, null, null);
     }
 
@@ -410,6 +421,376 @@ class IsfMealWindowSuggestionServiceTest {
         assertThat(b.getImpliedGramsPerUnit()).isEqualTo(5.0);
         assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
+    }
+
+    @Test
+    void acceptStoresPreviousAndAppliedSets() {
+        stubAcceptable();
+        UserSettingsDTO current = settingsIsfCsf(2.5, 10.0);
+        current.setIsfDinner(2.4);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(current);
+        stubSaveMergesOver(current);
+
+        service.accept(userId, false);
+
+        ArgumentCaptor<CoefficientVerification> cap = ArgumentCaptor.forClass(CoefficientVerification.class);
+        verify(verificationRepository).saveAndFlush(cap.capture());
+        CoefficientVerification v = cap.getValue();
+        assertThat(v.getUserId()).isEqualTo(userId);
+        assertThat(v.getStatus()).isEqualTo(Status.RUNNING);
+        assertThat(v.getVerifiedUntil()).isEqualTo(v.getAcceptedAt().plusDays(3));
+        assertThat(v.getPrevious()).isEqualTo(CoefficientSet.of(current));
+        assertThat(v.getApplied().isfBreakfast()).isEqualTo(2.8);
+        // A window without a proposal keeps its real value.
+        assertThat(v.getApplied().isfDinner()).isEqualTo(2.4);
+        assertThat(v.getApplied().csfNight()).isEqualTo(current.getCsfNight());
+
+        var order = inOrder(userSettingsService, verificationRepository);
+        order.verify(userSettingsService).saveUserSettings(eq(userId), any());
+        order.verify(verificationRepository).saveAndFlush(any());
+    }
+
+    /** The learned value equals the stored one, so the "accepted" set is the one already in use. */
+    private void stubProposalEqualToCurrent() {
+        stubAcceptable();
+        UserSettingsDTO current = settingsIsfCsf(2.5, 10.0);
+        current.setIsfBreakfast(2.804);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(current);
+    }
+
+    @Test
+    void acceptThatChangesNothingIsRefusedAndWritesNothing() {
+        stubProposalEqualToCurrent();
+
+        assertThatThrownBy(() -> service.accept(userId, false))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Nothing to apply");
+
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+        verify(verificationRepository, never()).saveAndFlush(any());
+        verify(suggestionRepository, never()).save(any());
+    }
+
+    @Test
+    void flagOffStillSavesAnAcceptThatChangesNothing() {
+        stubProposalEqualToCurrent();
+        toggles.setCoefficientVerificationEnabled(false);
+
+        service.accept(userId, false);
+
+        verify(userSettingsService).saveUserSettings(eq(userId), any());
+        verify(suggestionRepository).save(any());
+    }
+
+    @Test
+    void acceptWhileRunningThrows() {
+        assertAcceptBlockedBy(Status.RUNNING);
+    }
+
+    @Test
+    void acceptWhileAwaitingDecisionThrows() {
+        assertAcceptBlockedBy(Status.AWAITING_DECISION);
+    }
+
+    private void assertAcceptBlockedBy(Status status) {
+        toggles.setCoefficientVerificationEnabled(true);
+        stubOpenVerification(status);
+        stubForBlockedAccept();
+
+        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+        verify(verificationRepository, never()).saveAndFlush(any());
+        verify(suggestionRepository, never()).save(any());
+    }
+
+    @Test
+    void concurrentSecondAcceptEndsAsBlocked() {
+        stubAcceptable();
+        UserSettingsDTO current = settingsIsfCsf(2.5, 10.0);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(current);
+        stubSaveMergesOver(current);
+        when(verificationRepository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException(
+                "duplicate key value violates unique constraint \"uq_coefficient_verifications_one_open\""));
+
+        // An unchecked exception leaving accept() rolls the whole transaction back, settings included.
+        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        verify(suggestionRepository, never()).save(any());
+    }
+
+    @Test
+    void otherIntegrityViolationIsNotReportedAsBlocked() {
+        stubAcceptable();
+        UserSettingsDTO current = settingsIsfCsf(2.5, 10.0);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(current);
+        stubSaveMergesOver(current);
+        when(verificationRepository.saveAndFlush(any()))
+                .thenThrow(new DataIntegrityViolationException("violates check constraint"));
+
+        assertThatThrownBy(() -> service.accept(userId, false))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void suggestionWhileRunningIsHiddenAndBlocked() {
+        assertSuggestionBlockedBy(Status.RUNNING, "verification");
+    }
+
+    @Test
+    void suggestionWhileAwaitingDecisionIsHiddenAndBlocked() {
+        assertSuggestionBlockedBy(Status.AWAITING_DECISION, "decision");
+    }
+
+    private void assertSuggestionBlockedBy(Status status, String reason) {
+        stubAcceptable();
+        toggles.setCoefficientVerificationEnabled(true);
+        stubOpenVerification(status);
+        stubSettings(2.5, 10.0);
+
+        IsfMealWindowSuggestionDTO dto = service.getSuggestion(userId);
+
+        assertThat(dto.isShow()).isFalse();
+        assertThat(dto.getSuppressReason()).isEqualTo(reason);
+        assertThat(dto.getApplyBlockedReason()).isEqualTo(reason);
+        assertThat(breakfast(dto).getProposedIsf()).isEqualTo(2.8);
+        assertThat(breakfast(dto).getCurrentIsf()).isEqualTo(2.5);
+    }
+
+    @Test
+    void isfProposalMovesAtMostTwentyPercent() {
+        toggles.setCoefficientVerificationEnabled(true);
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 3.0, true), window("LUNCH", 1.0, true),
+                window("DINNER", 2.2, true), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.0, 5.0));
+        stubRatios(5.0, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        IsfMealWindowSuggestionDTO dto = service.getSuggestion(userId);
+
+        assertThat(dto.getWindows()).extracting(IsfMealWindowSuggestionDTO.WindowProposal::getProposedIsf)
+                .containsExactly(2.4, 1.6, 2.2, null);
+        // The coefficient is priced against the capped ISF: 10 * 2.4 / 5.
+        assertThat(breakfast(dto).getProposedCsf()).isEqualTo(4.8);
+        assertThat(dto.getApplyBlockedReason()).isNull();
+        assertThat(dto.isShow()).isTrue();
+    }
+
+    @Test
+    void flagOffKeepsAcceptAsToday() {
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 4.0, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        stubSettings(2.5, 10.0);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+
+        service.accept(userId, false);
+
+        ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
+        verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
+        assertThat(cap.getValue().getIsfBreakfast()).isEqualTo(4.0);
+        verify(suggestionRepository).save(any());
+        verifyNoInteractions(verificationRepository);
+    }
+
+    /** Breakfast accepted and then restored; before the accept it was ISF 2.5, CSF 2.5 (10 g/U). */
+    private void stubRestored(Double appliedIsf, Double appliedCsf, int closedDaysAgo) {
+        stubRestored(2.5, 2.5, appliedIsf, appliedCsf, closedDaysAgo);
+    }
+
+    private void stubRestored(Double previousIsf, Double previousCsf, Double appliedIsf, Double appliedCsf,
+                              int closedDaysAgo) {
+        when(verificationRepository.findByUserIdAndStatus(userId, Status.CLOSED_RESTORED))
+                .thenReturn(List.of(CoefficientVerification.builder().userId(userId)
+                        .status(Status.CLOSED_RESTORED)
+                        .closedAt(LocalDateTime.now().minusDays(closedDaysAgo).plusMinutes(1))
+                        .previous(new CoefficientSet(previousIsf, null, null, null, previousCsf, null, null, null))
+                        .applied(new CoefficientSet(appliedIsf, null, null, null, appliedCsf, null, null, null))
+                        .build()));
+    }
+
+    private void stubForRejection(double learnedIsf, Double learnedRatio) {
+        toggles.setCoefficientVerificationEnabled(true);
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", learnedIsf, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 10.0));
+        stubRatios(learnedRatio, null, null, null);
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+    }
+
+    @Test
+    void rejectedValuesNotProposedForSevenDays() {
+        stubForRejection(2.8, null);
+        stubRestored(2.9, null, 7);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isNull();
+        assertThat(b.isHasData()).isFalse();
+        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+    }
+
+    @Test
+    void rejectedValueIsProposedAgainOnTheEighthDay() {
+        stubForRejection(2.8, null);
+        stubRestored(2.8, null, 8);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void valueFarFromTheRejectedOneIsProposed() {
+        stubForRejection(2.8, null);
+        stubRestored(2.95 + 0.01, null, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void droppedIsfProposalDoesNotPriceTheCoefficient() {
+        stubForRejection(2.8, 8.0);
+        // Rejected ratio 10 * 2.8 / 7 = 4 g/U is far from the proposed 8, so the ratio stays.
+        stubRestored(2.8, 7.0, 1);
+        when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var b = breakfast(service.getSuggestion(userId));
+        assertThat(b.getProposedIsf()).isNull();
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(8.0);
+        // Priced against the current ISF: 10 * 2.5 / 8.
+        assertThat(b.getProposedCsf()).isEqualTo(3.13);
+
+        stubSaveMergesOver(settingsIsfCsf(2.5, 10.0));
+        service.accept(userId, true);
+        ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
+        verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
+        assertThat(cap.getValue().getIsfBreakfast()).isNull();
+    }
+
+    @Test
+    void ratioWithinTenPercentOfTheRejectedOneIsDropped() {
+        stubForRejection(2.8, 8.0);
+        // Rejected ratio 10 * 3.5 / 4 = 8.75 g/U; the rejected ISF 3.5 is far from the proposed 2.8.
+        stubRestored(3.5, 4.0, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedGramsPerUnit()).isNull();
+        assertThat(b.getProposedCsf()).isNull();
+        assertThat(b.isRatioHasData()).isFalse();
+        assertThat(b.getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void rejectedRatioOfAWindowWithoutAnIsfUsesTheBaseIsf() {
+        stubForRejection(2.8, 8.0);
+        // 10 * 2.5 / 3.0 = 8.3 g/U.
+        stubRestored(null, 3.0, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedGramsPerUnit()).isNull();
+        assertThat(b.getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void untouchedWindowRejectsNothing() {
+        stubForRejection(2.6, 9.0);
+        stubRestored(2.5, 2.5, 2.5, 2.5, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isEqualTo(2.6);
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+        // 10 * 2.6 / 9.
+        assertThat(b.getProposedCsf()).isEqualTo(2.89);
+    }
+
+    @Test
+    void windowNullInBothSetsIsUnchanged() {
+        stubForRejection(2.6, 9.0);
+        stubRestored(null, 2.5, null, 2.5, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedIsf()).isEqualTo(2.6);
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+    }
+
+    @Test
+    void repricedCoefficientAtAConstantRatioDoesNotRejectTheRatio() {
+        stubForRejection(2.4, 9.0);
+        // ISF 2.5 -> 3.0 with CSF 2.5 -> 3.0: still 10 g/U.
+        stubRestored(2.5, 2.5, 3.0, 3.0, 1);
+
+        var b = breakfast(service.getSuggestion(userId));
+
+        assertThat(b.getProposedGramsPerUnit()).isEqualTo(9.0);
+        assertThat(b.getProposedCsf()).isEqualTo(2.67);
+    }
+
+    @Test
+    void isfExactlyTheMarginFromTheRejectedOneIsProposed() {
+        stubForRejection(2.8, null);
+        stubRestored(2.65, null, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(2.8);
+    }
+
+    @Test
+    void isfJustInsideTheMarginIsDropped() {
+        stubForRejection(2.8, null);
+        stubRestored(2.66, null, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isNull();
+    }
+
+    @Test
+    void ratioExactlyTenPercentFromTheRejectedOneIsProposed() {
+        stubForRejection(2.8, 7.2);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 8.0));
+        // Rejected ratio 10 * 2.8 / 3.5 = 8 g/U.
+        stubRestored(2.8, 3.5, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isEqualTo(7.2);
+    }
+
+    @Test
+    void ratioJustInsideTenPercentIsDropped() {
+        stubForRejection(2.8, 7.3);
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 8.0));
+        stubRestored(2.8, 3.5, 1);
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isNull();
+    }
+
+    private void stubAcceptable() {
+        toggles.setCoefficientVerificationEnabled(true);
+        stubTwinFitted();
+        stubProfile(window("BREAKFAST", 2.8, true), window("LUNCH", null, false),
+                window("DINNER", null, false), window("NIGHT", null, false));
+        when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
+    }
+
+    /** A blocked accept may stop before reading anything, so these stubs are lenient. */
+    private void stubForBlockedAccept() {
+        lenient().when(twinRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        lenient().when(userSettingsService.getUserSettings(userId)).thenReturn(settingsIsfCsf(2.5, 10.0));
+    }
+
+    private void stubOpenVerification(Status status) {
+        when(verificationRepository.findFirstByUserIdAndStatusIn(
+                userId, List.of(Status.RUNNING, Status.AWAITING_DECISION)))
+                .thenReturn(Optional.of(CoefficientVerification.builder().userId(userId).status(status).build()));
+    }
+
+    private void stubSaveMergesOver(UserSettingsDTO current) {
+        when(userSettingsService.saveUserSettings(eq(userId), any())).thenAnswer(inv -> {
+            UserSettingsDTO patch = inv.getArgument(1);
+            UserSettingsDTO saved = CoefficientSet.of(current).applyTo(current);
+            if (patch.getIsfBreakfast() != null) saved.setIsfBreakfast(patch.getIsfBreakfast());
+            return saved;
+        });
     }
 
     private UserSettingsDTO settingsWith(Double gramsPerUnit) {

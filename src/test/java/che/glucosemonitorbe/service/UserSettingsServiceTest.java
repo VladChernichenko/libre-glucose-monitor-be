@@ -1,14 +1,22 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.UserSettings;
 import che.glucosemonitorbe.repository.UserSettingsRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.sick.SickProfileService;
@@ -40,11 +48,15 @@ class UserSettingsServiceTest {
     private final org.springframework.cache.concurrent.ConcurrentMapCacheManager cacheManager =
             new org.springframework.cache.concurrent.ConcurrentMapCacheManager("userSettings");
 
+    @Mock
+    private CoefficientVerificationRepository verificationRepository;
+
     private UserSettingsService service;
 
     @org.junit.jupiter.api.BeforeEach
     void noSickness() {
-        service = new UserSettingsService(repository, featureToggleConfig, sickProfileService, cacheManager);
+        service = new UserSettingsService(repository, featureToggleConfig, sickProfileService, cacheManager,
+                verificationRepository);
         lenient().when(sickProfileService.profile(any(UUID.class), any(java.time.ZoneId.class)))
                 .thenReturn(SickProfile.EMPTY);
     }
@@ -291,5 +303,179 @@ class UserSettingsServiceTest {
     void recordClientZone_nothingToRecord_writesNothing() {
         service.recordClientZone(UUID.randomUUID(), null, null);
         verify(repository, never()).save(any());
+    }
+
+    // -- a read between a write and its commit caches the old values ----------------------
+
+    /** Runs {@code write} in an open transaction, caches a stale value before the commit, then commits. */
+    private void assertStaleValueIsDroppedAtCommit(UUID userId, Runnable write) {
+        var cache = cacheManager.getCache("userSettings");
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            write.run();
+            cache.put(userId, "stale");
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertNull(cache.get(userId));
+    }
+
+    @Test
+    void saveEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setCarbHalfLife(50);
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.saveUserSettings(userId, request));
+    }
+
+    @Test
+    void restoreEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(new UserSettings(userId)));
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.restoreCoefficients(userId, isfWindows(2.0)));
+    }
+
+    @Test
+    void deleteEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.deleteUserSettings(userId));
+    }
+
+    @Test
+    void recordingTheZoneEvictsAgainAfterCommit() {
+        UUID userId = UUID.randomUUID();
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(new UserSettings(userId)));
+        assertStaleValueIsDroppedAtCommit(userId, () -> service.recordClientZone(userId, "Asia/Tbilisi", 240));
+    }
+
+    // -- a manual change of coefficients cancels the open coefficient verification --
+
+    private UserSettings storedRow(UUID userId) {
+        UserSettings row = new UserSettings(userId);
+        row.setIsfLunch(2.0);
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(row));
+        when(repository.save(row)).thenReturn(row);
+        return row;
+    }
+
+    private CoefficientVerification openVerification(UUID userId, Status status) {
+        CoefficientVerification open = CoefficientVerification.builder()
+                .id(UUID.randomUUID()).userId(userId).status(status).build();
+        when(verificationRepository.findFirstByUserIdAndStatusIn(userId,
+                List.of(Status.RUNNING, Status.AWAITING_DECISION))).thenReturn(Optional.of(open));
+        return open;
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Status.class, names = {"RUNNING", "AWAITING_DECISION"})
+    void savingChangedCoefficientCancelsOpenVerification(Status status) {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        CoefficientVerification open = openVerification(userId, status);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsfLunch(2.4);
+
+        service.saveUserSettings(userId, request);
+
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
+        verify(verificationRepository, never()).save(any());
+    }
+
+    @Test
+    void savingChangedCarbCoefficientCancelsOpenVerification() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        CoefficientVerification open = openVerification(userId, Status.RUNNING);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setCsfNight(2.5);
+
+        service.saveUserSettings(userId, request);
+
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
+    }
+
+    @Test
+    void savingOtherSettingsKeepsVerification() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setCarbHalfLife(50);
+        request.setTargetGlucoseMmol(6.0);
+
+        service.saveUserSettings(userId, request);
+
+        verifyNoInteractions(verificationRepository);
+    }
+
+    @Test
+    void savingSameCoefficientsKeepsVerification() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsfLunch(2.001);
+        request.setCsfLunch(2.001);
+
+        service.saveUserSettings(userId, request);
+
+        verifyNoInteractions(verificationRepository);
+    }
+
+    @Test
+    void deletingSettingsCancelsOpenVerification() {
+        UUID userId = UUID.randomUUID();
+        CoefficientVerification open = openVerification(userId, Status.RUNNING);
+
+        service.deleteUserSettings(userId);
+
+        verify(verificationRepository).cancelIfOpen(eq(open.getId()), any(LocalDateTime.class));
+        verify(verificationRepository, never()).save(any());
+    }
+
+    private static CoefficientSet isfWindows(Double lunch) {
+        return new CoefficientSet(2.0, lunch, 2.0, 2.0, null, null, null, null);
+    }
+
+    private CoefficientVerification saveBaseIsf(Double isf, Double previousLunch, Double appliedLunch) {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        CoefficientVerification open = openVerification(userId, Status.RUNNING);
+        open.setPrevious(isfWindows(previousLunch));
+        open.setApplied(isfWindows(appliedLunch));
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsf(isf);
+        service.saveUserSettings(userId, request);
+        return open;
+    }
+
+    @Test
+    void baseIsfChangeCancelsWhenAPreviousWindowIsUnset() {
+        CoefficientVerification v = saveBaseIsf(1.5, null, 2.0);
+        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
+    }
+
+    @Test
+    void baseIsfChangeCancelsWhenAnAppliedWindowIsUnset() {
+        CoefficientVerification v = saveBaseIsf(1.5, 2.0, null);
+        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
+    }
+
+    @Test
+    void baseIsfChangeKeepsVerificationWhenEveryWindowIsSet() {
+        saveBaseIsf(1.5, 2.0, 2.0);
+        verify(verificationRepository, never()).cancelIfOpen(any(), any());
+    }
+
+    @Test
+    void sameBaseIsfKeepsVerification() {
+        UUID userId = UUID.randomUUID();
+        storedRow(userId);
+        UserSettingsDTO request = new UserSettingsDTO();
+        request.setIsf(1.001);
+
+        service.saveUserSettings(userId, request);
+
+        verifyNoInteractions(verificationRepository);
     }
 }

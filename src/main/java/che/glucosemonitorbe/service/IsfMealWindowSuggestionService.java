@@ -1,5 +1,10 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.CarbRatioWindowEstimate;
 import che.glucosemonitorbe.dto.IsfMealWindowDTO;
@@ -12,12 +17,14 @@ import che.glucosemonitorbe.repository.IsfMealWindowSuggestionRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,6 +35,10 @@ import java.util.UUID;
  * {@link #MIN_WINDOWS_WITH_DATA} observational windows have data, at least one
  * proposed ISF differs materially from current settings, and accept/dismiss was
  * not within the last {@link #CADENCE_DAYS} days.</p>
+ *
+ * <p>With coefficient verification enabled, an accept opens a {@link #VERIFICATION_DAYS}-day check;
+ * until it is closed the banner is hidden and further accepts are refused. Values the user restored
+ * away from are not proposed again for {@link #REJECTED_DAYS} days.</p>
  */
 @Service
 @Slf4j
@@ -44,6 +55,17 @@ public class IsfMealWindowSuggestionService {
     public static final double MIN_DELTA_ISF = 0.15;
     /** A ratio proposal moves at most this fraction away from the current ratio. */
     public static final double RATIO_STEP_CAP = 0.20;
+    /** With verification enabled, an ISF proposal moves at most this fraction away from the current ISF. */
+    public static final double ISF_STEP_CAP = 0.20;
+    /** How long accepted coefficients are verified by forecast. */
+    public static final int VERIFICATION_DAYS = 3;
+    /** How long values the user rejected by restoring the previous ones are not proposed again. */
+    public static final int REJECTED_DAYS = 7;
+    /** A ratio proposal closer than this fraction to a rejected ratio is the same proposal. */
+    private static final double REJECTED_RATIO_TOLERANCE = 0.10;
+    /** Ratios of the previous and the accepted set this close [g/U] mean the change left the ratio alone. */
+    private static final double SAME_RATIO_TOLERANCE = 0.05;
+    private static final String ONE_OPEN_VERIFICATION_INDEX = "uq_coefficient_verifications_one_open";
     /** Relative g/U change required for a ratio line to count as material. */
     public static final double MIN_RATIO_CHANGE = 0.10;
     private static final double MIN_USABLE_RATIO = 3.0;
@@ -56,6 +78,8 @@ public class IsfMealWindowSuggestionService {
     private final UserDigitalTwinRepository twinRepository;
     private final IsfMealWindowSuggestionRepository suggestionRepository;
     private final CarbRatioMealWindowProfileService carbRatioProfileService;
+    private final FeatureToggleConfig featureToggleConfig;
+    private final CoefficientVerificationRepository verificationRepository;
 
     @Transactional(readOnly = true)
     public IsfMealWindowSuggestionDTO getSuggestion(UUID userId) {
@@ -67,7 +91,7 @@ public class IsfMealWindowSuggestionService {
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         List<CarbRatioWindowEstimate> ratios = carbRatioProfileService.getProfile(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> proposals =
-                buildProposals(profile, settings, ratios, twinReady);
+                buildProposals(userId, profile, settings, ratios, twinReady);
 
         long withData = proposals.stream().filter(IsfMealWindowSuggestionDTO.WindowProposal::isHasData).count();
         boolean materialChange = proposals.stream()
@@ -82,8 +106,11 @@ public class IsfMealWindowSuggestionService {
         boolean isfQualifies = twinReady && withData >= MIN_WINDOWS_WITH_DATA && materialChange;
         boolean ratioQualifies = proposals.stream().anyMatch(IsfMealWindowSuggestionService::isRatioMaterial);
 
+        String blocked = applyBlockedReason(userId);
         String suppress = null;
-        if (!isfQualifies && !ratioQualifies) {
+        if (blocked != null) {
+            suppress = blocked;
+        } else if (!isfQualifies && !ratioQualifies) {
             if (!twinReady) {
                 suppress = "twin_not_ready";
             } else if (withData < MIN_WINDOWS_WITH_DATA) {
@@ -107,11 +134,15 @@ public class IsfMealWindowSuggestionService {
                 .minWeightedSamples(profile.getMinWeightedSamples())
                 .cadenceDays(CADENCE_DAYS)
                 .nextEligibleAt(cadenceOk ? null : nextEligible)
+                .applyBlockedReason(blocked)
                 .build();
     }
 
     @Transactional
     public void accept(UUID userId, boolean includeRatios) {
+        if (applyBlockedReason(userId) != null) {
+            throw new IllegalStateException("Coefficient verification is in progress");
+        }
         IsfMealWindowSuggestionDTO suggestion = getSuggestion(userId);
 
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
@@ -155,16 +186,55 @@ public class IsfMealWindowSuggestionService {
         for (IsfMealWindowSuggestionDTO.WindowProposal w : ratioProposals) {
             patch.setCsfFromRatio(MealWindow.valueOf(w.getMealWindow()), w.getProposedGramsPerUnit());
         }
-        if (!applied) {
+        // A change of nothing has nothing to verify: both forecasts would be the same.
+        boolean unchanged = featureToggleConfig.isCoefficientVerificationEnabled()
+                && CoefficientSet.of(patch).sameAs(CoefficientSet.of(settings));
+        if (!applied || unchanged) {
             throw new IllegalStateException("Nothing to apply");
         }
-        userSettingsService.saveUserSettings(userId, patch);
+        UserSettingsDTO saved = userSettingsService.saveUserSettings(userId, patch);
+        LocalDateTime acceptedAt = LocalDateTime.now();
+        if (featureToggleConfig.isCoefficientVerificationEnabled()) {
+            startVerification(userId, acceptedAt, CoefficientSet.of(settings), CoefficientSet.of(saved));
+        }
 
         IsfMealWindowSuggestion row = suggestionRepository.findById(userId)
                 .orElseGet(() -> IsfMealWindowSuggestion.builder().userId(userId).build());
-        row.setLastAcceptedAt(LocalDateTime.now());
+        row.setLastAcceptedAt(acceptedAt);
         suggestionRepository.save(row);
         log.info("Meal-window suggestion accepted userId={} includeRatios={}", userId, includeRatios);
+    }
+
+    /** "verification" or "decision" while the last accepted change is still open; null when accept is allowed. */
+    private String applyBlockedReason(UUID userId) {
+        if (!featureToggleConfig.isCoefficientVerificationEnabled()) return null;
+        return verificationRepository
+                .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
+                .map(v -> v.getStatus() == Status.AWAITING_DECISION ? "decision" : "verification")
+                .orElse(null);
+    }
+
+    /**
+     * Flushes at once, so a concurrent accept that got past {@link #applyBlockedReason} fails here, inside
+     * the transaction: the unchecked exception rolls its settings change back too.
+     */
+    private void startVerification(UUID userId, LocalDateTime acceptedAt,
+                                   CoefficientSet previous, CoefficientSet applied) {
+        try {
+            verificationRepository.saveAndFlush(CoefficientVerification.builder()
+                    .userId(userId)
+                    .acceptedAt(acceptedAt)
+                    .verifiedUntil(acceptedAt.plusDays(VERIFICATION_DAYS))
+                    .previous(previous)
+                    .applied(applied)
+                    .status(Status.RUNNING)
+                    .build());
+        } catch (DataIntegrityViolationException e) {
+            if (!String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT).contains(ONE_OPEN_VERIFICATION_INDEX)) {
+                throw e;
+            }
+            throw new IllegalStateException("Coefficient verification is in progress", e);
+        }
     }
 
     @Transactional
@@ -176,10 +246,76 @@ public class IsfMealWindowSuggestionService {
         log.info("ISF meal-window suggestion dismissed userId={}", userId);
     }
 
+    /** The records the user restored away from within the last {@link #REJECTED_DAYS} days. */
+    private List<CoefficientVerification> restoredRecords(UUID userId) {
+        if (!featureToggleConfig.isCoefficientVerificationEnabled()) return List.of();
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(REJECTED_DAYS);
+        return verificationRepository.findByUserIdAndStatus(userId, Status.CLOSED_RESTORED).stream()
+                .filter(v -> v.getClosedAt() != null && v.getClosedAt().isAfter(cutoff))
+                .toList();
+    }
+
+    /** Rejected only if the restored change had moved the window's ISF, and the proposal is closer than the margin. */
+    private static boolean isRejectedIsf(List<CoefficientVerification> restored, MealWindow w, double proposed,
+                                         double baseIsf) {
+        for (CoefficientVerification v : restored) {
+            double before = effectiveIsf(v.getPrevious(), w, baseIsf);
+            double rejected = effectiveIsf(v.getApplied(), w, baseIsf);
+            if (!CoefficientSet.same(before, rejected)
+                    && Math.abs(proposed - rejected) < MIN_DELTA_ISF - 1e-9) return true;
+        }
+        return false;
+    }
+
+    /** As {@link #isRejectedIsf}, on the ratio: a coefficient re-priced at the same ratio rejects nothing. */
+    private static boolean isRejectedRatio(List<CoefficientVerification> restored, MealWindow w, double proposed,
+                                           double baseIsf) {
+        for (CoefficientVerification v : restored) {
+            Double before = effectiveRatio(v.getPrevious(), w, baseIsf);
+            Double rejected = effectiveRatio(v.getApplied(), w, baseIsf);
+            if (rejected == null || (before != null && Math.abs(rejected - before) <= SAME_RATIO_TOLERANCE)) {
+                continue;
+            }
+            if (Math.abs(proposed - rejected) < REJECTED_RATIO_TOLERANCE * rejected - 1e-9) return true;
+        }
+        return false;
+    }
+
+    /** A window without an ISF override runs on the base ISF. */
+    private static double effectiveIsf(CoefficientSet s, MealWindow w, double baseIsf) {
+        Double isf = isf(s, w);
+        return isf != null && isf > 0 ? isf : baseIsf;
+    }
+
+    /** g/U; null without a coefficient. */
+    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double baseIsf) {
+        Double csf = csf(s, w);
+        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, baseIsf) / csf;
+    }
+
+    private static Double isf(CoefficientSet s, MealWindow w) {
+        return switch (w) {
+            case BREAKFAST -> s.isfBreakfast();
+            case LUNCH -> s.isfLunch();
+            case DINNER -> s.isfDinner();
+            case NIGHT -> s.isfNight();
+        };
+    }
+
+    private static Double csf(CoefficientSet s, MealWindow w) {
+        return switch (w) {
+            case BREAKFAST -> s.csfBreakfast();
+            case LUNCH -> s.csfLunch();
+            case DINNER -> s.csfDinner();
+            case NIGHT -> s.csfNight();
+        };
+    }
+
     private List<IsfMealWindowSuggestionDTO.WindowProposal> buildProposals(
-            IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
+            UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
             List<CarbRatioWindowEstimate> ratios, boolean twinReady) {
         double fallbackIsf = settings.getIsf() != null && settings.getIsf() > 0 ? settings.getIsf() : 2.2;
+        List<CoefficientVerification> restored = restoredRecords(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
@@ -190,7 +326,15 @@ public class IsfMealWindowSuggestionService {
             Double currentRatio = settings.getWindowGramsPerUnit(mw);
             Double learned = est == null ? null : est.gramsPerUnit();
             Double proposedRatio = proposeRatio(currentRatio, learned);
-            Double proposedIsf = hasData ? round2(w.getIsfMmolPerU()) : null;
+            Double proposedIsf = hasData ? proposeIsf(current, w.getIsfMmolPerU()) : null;
+            // Before the coefficient is priced: a rejected ISF must not reach it.
+            if (proposedIsf != null && isRejectedIsf(restored, mw, proposedIsf, fallbackIsf)) {
+                proposedIsf = null;
+                hasData = false;
+            }
+            if (proposedRatio != null && isRejectedRatio(restored, mw, proposedRatio, fallbackIsf)) {
+                proposedRatio = null;
+            }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);
             Double proposedCsf = null;
             if (proposedRatio != null) {
@@ -230,6 +374,12 @@ public class IsfMealWindowSuggestionService {
                     .build());
         }
         return out;
+    }
+
+    /** Learned ISF, rounded to 0.01; step-capped around the current value when verification is enabled. */
+    private double proposeIsf(double current, double learned) {
+        if (!featureToggleConfig.isCoefficientVerificationEnabled()) return round2(learned);
+        return round2(Math.max(current * (1 - ISF_STEP_CAP), Math.min(current * (1 + ISF_STEP_CAP), learned)));
     }
 
     private static boolean isUsableRatio(Double v) {

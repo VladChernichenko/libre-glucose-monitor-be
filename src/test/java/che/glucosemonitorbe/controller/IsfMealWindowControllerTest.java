@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.dto.AcceptSuggestionRequest;
+import che.glucosemonitorbe.coefficients.CoefficientDecisionService;
 import che.glucosemonitorbe.dto.UserDto;
 import che.glucosemonitorbe.service.CarbRatioMealWindowProfileService;
 import che.glucosemonitorbe.service.IsfMealWindowProfileService;
@@ -31,6 +32,7 @@ class IsfMealWindowControllerTest {
     @Mock private CarbRatioMealWindowProfileService carbRatioProfileService;
     @Mock private IsfMealWindowSuggestionService suggestionService;
     @Mock private UserService userService;
+    @Mock private CoefficientDecisionService decisionService;
     @Mock private Authentication auth;
 
     private IsfMealWindowController controller;
@@ -39,7 +41,7 @@ class IsfMealWindowControllerTest {
     @BeforeEach
     void setUp() {
         controller = new IsfMealWindowController(
-                isfProfileService, carbRatioProfileService, suggestionService, userService);
+                isfProfileService, carbRatioProfileService, suggestionService, userService, decisionService);
         UserDto user = mock(UserDto.class);
         when(user.getId()).thenReturn(id);
         when(auth.getName()).thenReturn("alice");
@@ -62,6 +64,32 @@ class IsfMealWindowControllerTest {
     void nothingToApplyIsAConflict() {
         doThrow(new IllegalStateException("Nothing to apply")).when(suggestionService).accept(id, false);
         assertThatThrownBy(() -> controller.acceptSuggestion(auth, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void restoreAndKeepReachTheDecisionService() {
+        assertThat(controller.restoreCoefficients(auth).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(controller.keepCoefficients(auth).getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(decisionService).restore(id);
+        verify(decisionService).keep(id);
+    }
+
+    @Test
+    void restoreTwiceIs409() {
+        doThrow(new IllegalStateException("No coefficient change is awaiting a decision"))
+                .when(decisionService).restore(id);
+        assertThatThrownBy(() -> controller.restoreCoefficients(auth))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void keepWithoutAWaitingRecordIs409() {
+        doThrow(new IllegalStateException("No coefficient change is awaiting a decision"))
+                .when(decisionService).keep(id);
+        assertThatThrownBy(() -> controller.keepCoefficients(auth))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
     }

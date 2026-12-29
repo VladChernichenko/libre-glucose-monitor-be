@@ -187,9 +187,49 @@ public class HovorkaGlucosePredictionService {
             int pathMinutes,
             ActivityProvider activityProvider) {
 
-        HovorkaParameters p      = paramService.buildForUser(userId);
+        return dashboardForecast(paramService.buildForUser(userId), userSettingsService.getUserSettings(userId),
+                currentGlucose, currentTrendMmolPerMin, recentTrendMmolPerMin, currentTime,
+                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider);
+    }
+
+    /**
+     * The dashboard forecast above with the given {@code settings}; the stored ones are not read, for
+     * the per-window coefficients or for the base ISF, weight and carb half-life behind the model's
+     * parameters. For recomputing a past forecast.
+     */
+    public List<PredictionPointDTO> buildPredictionPath(
+            double currentGlucose,
+            double currentTrendMmolPerMin,
+            double recentTrendMmolPerMin,
+            LocalDateTime currentTime,
+            List<CarbsEntry> pastCarbsEntries,
+            List<InsulinDose> pastInsulinDoses,
+            List<Note> longActingNotes,
+            UUID userId,
+            int pathMinutes,
+            ActivityProvider activityProvider,
+            UserSettingsDTO settings) {
+
+        return dashboardForecast(paramService.buildForUser(userId, settings), settings,
+                currentGlucose, currentTrendMmolPerMin, recentTrendMmolPerMin, currentTime,
+                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider);
+    }
+
+    private List<PredictionPointDTO> dashboardForecast(
+            HovorkaParameters p,
+            UserSettingsDTO settings,
+            double currentGlucose,
+            double currentTrendMmolPerMin,
+            double recentTrendMmolPerMin,
+            LocalDateTime currentTime,
+            List<CarbsEntry> pastCarbsEntries,
+            List<InsulinDose> pastInsulinDoses,
+            List<Note> longActingNotes,
+            UUID userId,
+            int pathMinutes,
+            ActivityProvider activityProvider) {
+
         RapidInsulinIobParameters rapidIob = insulinPrefsService.getRapidIobParameters(userId);
-        UserSettingsDTO settings  = userSettingsService.getUserSettings(userId);
         return integrate(p, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
                 activityProvider,

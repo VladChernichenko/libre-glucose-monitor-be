@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.LocalDateTime;
@@ -13,6 +14,9 @@ import java.util.UUID;
 @Setter
 @Getter
 @Entity
+// Only changed columns are written, so a concurrent write of weight or time zone cannot put back
+// coefficients that were restored after its row was read.
+@DynamicUpdate
 @Table(name = "user_settings")
 public class UserSettings {
 
