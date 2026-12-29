@@ -79,6 +79,8 @@ public final class BasalNightWindow {
     private static final double MAX_COB_GRAMS = 2.0;
     /** A shorter carb duration setting would hide carbs from the check. */
     private static final int MIN_COB_DURATION_MIN = 240;
+    /** As would a shorter half-life: a night meal would read as absorbed within minutes. */
+    private static final int MIN_CARB_HALF_LIFE_MIN = 30;
     /** Share of the usual daily long-acting amount that has to be on board. */
     private static final double MIN_BASAL_SHARE = 0.8;
     /** A once-a-day dose is missed once the last one is older than this. */
@@ -245,7 +247,7 @@ public final class BasalNightWindow {
         UserSettingsDTO usable = new UserSettingsDTO();
         Integer halfLife = settings.getCarbHalfLife();
         Integer duration = settings.getMaxCOBDuration();
-        usable.setCarbHalfLife(halfLife != null && halfLife > 0 ? halfLife : null);
+        usable.setCarbHalfLife(halfLife != null && halfLife >= MIN_CARB_HALF_LIFE_MIN ? halfLife : null);
         usable.setMaxCOBDuration(duration != null && duration >= MIN_COB_DURATION_MIN ? duration : null);
         return usable;
     }

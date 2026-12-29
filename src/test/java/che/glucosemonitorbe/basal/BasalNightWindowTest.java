@@ -356,6 +356,18 @@ class BasalNightWindowTest {
     }
 
     @Test
+    void tinyCarbHalfLifeDoesNotEmptyALateMeal() {
+        List<Note> late = notes(note(NIGHT.plusDays(1).atTime(2, 0), 40, 0, Note.TYPE_NORMAL));
+        for (int halfLife : new int[]{1, 10, 29}) {
+            UserSettingsDTO settings = new UserSettingsDTO();
+            settings.setCarbHalfLife(halfLife);
+
+            rejected(BasalNightWindow.cleanSpan(NIGHT, late, flat(), context(settings, ZoneOffset.UTC),
+                    SickProfile.EMPTY), Blocker.LATE_MEAL_OR_DOSE);
+        }
+    }
+
+    @Test
     void clockChangeNightIsSkipped() {
         LocalDate night = LocalDate.of(2026, 10, 24);
         List<Note> notes = List.of(note(night.atTime(21, 0), 0, 20, Note.TYPE_LONG_ACTING));
