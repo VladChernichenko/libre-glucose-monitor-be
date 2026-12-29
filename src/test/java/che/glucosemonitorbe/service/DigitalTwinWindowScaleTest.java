@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.TwinScaleReset;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.MealWindow;
@@ -38,6 +39,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -55,6 +57,8 @@ class DigitalTwinWindowScaleTest {
     private final WindowScaleFitter windowFitter = mock(WindowScaleFitter.class);
     private final DigitalTwinCalibrator fitter = mock(DigitalTwinCalibrator.class);
     private final FeatureToggleConfig toggles = new FeatureToggleConfig();
+
+    private TwinScaleReset reset;
 
     @BeforeEach
     void flagsOn() {
@@ -113,6 +117,18 @@ class DigitalTwinWindowScaleTest {
         assertThat(storedRows()).isEmpty();
     }
 
+    @Test
+    void aFitOvertakenByACoefficientChangeWritesNothing() {
+        TwinScaleReset reset = mock(TwinScaleReset.class); // refuses: writeIfCurrent returns false
+        this.reset = reset;
+
+        calibrate(true);
+
+        verify(reset).writeIfCurrent(eq(USER), any(), any());
+        verify(twinRepo, never()).save(any());
+        verifyNoInteractions(windowRepo);
+    }
+
     @SuppressWarnings("unchecked")
     private List<TwinWindowScale> storedRows() {
         ArgumentCaptor<List<TwinWindowScale>> rows = ArgumentCaptor.forClass(List.class);
@@ -152,6 +168,7 @@ class DigitalTwinWindowScaleTest {
         calibration.calibratorFactory = () -> fitter;
         calibration.windowScaleFitter = windowFitter;
         calibration.windowScaleRepository = windowRepo;
+        calibration.twinScaleReset = reset;
         return calibration.calibrateUser(USER);
     }
 }

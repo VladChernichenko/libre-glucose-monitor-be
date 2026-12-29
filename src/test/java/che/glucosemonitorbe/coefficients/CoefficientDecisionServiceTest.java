@@ -31,7 +31,7 @@ class CoefficientDecisionServiceTest {
     private final ConcurrentMapCacheManager cacheManager = new ConcurrentMapCacheManager("userSettings");
     private final FeatureToggleConfig toggles = new FeatureToggleConfig();
     private final UserSettingsService userSettingsService = spy(new UserSettingsService(settingsRepository,
-            toggles, mock(SickProfileService.class), cacheManager, repository));
+            toggles, mock(SickProfileService.class), cacheManager, repository, mock(TwinScaleReset.class)));
     private final CoefficientDecisionService service =
             new CoefficientDecisionService(repository, userSettingsService, toggles);
 

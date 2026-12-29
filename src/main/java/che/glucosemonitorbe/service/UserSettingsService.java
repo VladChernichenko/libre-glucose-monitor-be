@@ -4,6 +4,7 @@ import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
 import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.coefficients.TwinScaleReset;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.domain.PredictionEngine;
@@ -39,6 +40,7 @@ public class UserSettingsService {
     private final SickProfileService sickProfileService;
     private final CacheManager cacheManager;
     private final CoefficientVerificationRepository verificationRepository;
+    private final TwinScaleReset twinScaleReset;
 
     private static final String USER_SETTINGS_CACHE = "userSettings";
     
@@ -152,6 +154,7 @@ public class UserSettingsService {
             // A base ISF change moves a window only where the verified sets leave that window unset.
             cancelOpenVerification(userId, v -> windowsChanged
                     || v.getPrevious().hasUnsetIsfWindow() || v.getApplied().hasUnsetIsfWindow());
+            twinScaleReset.onCoefficientsChanged(userId);
         }
         return saved;
     }
@@ -177,6 +180,7 @@ public class UserSettingsService {
         settings.setCsfNight(set.csfNight());
         userSettingsRepository.save(settings);
         evictAfterCommit(userId);
+        twinScaleReset.onCoefficientsChanged(userId);
         log.info("restoreCoefficients for userId={}: {}", userId, set);
     }
 
@@ -203,6 +207,7 @@ public class UserSettingsService {
         userSettingsRepository.deleteByUserId(userId);
         evictAfterCommit(userId);
         cancelOpenVerification(userId, v -> true);
+        twinScaleReset.onCoefficientsChanged(userId);
     }
     
     /**

@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.TwinScaleReset;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.User;
@@ -93,6 +94,10 @@ public class DigitalTwinCalibrationService {
     @Autowired(required = false)
     TwinWindowScaleRepository windowScaleRepository;
 
+    /** Refuses a fit that a coefficient change overtook. Field-injected, as above. */
+    @Autowired(required = false)
+    TwinScaleReset twinScaleReset;
+
     /** Seam so tests can stand in for the window fit. */
     WindowScaleFitter windowScaleFitter = new WindowScaleFitter();
 
@@ -155,8 +160,10 @@ public class DigitalTwinCalibrationService {
     /**
      * Calibrate one user and persist the outcome. Returns the calibration result, or {@code null}
      * when the feature is disabled or the user lacks enough data to attempt a fit.
+     *
+     * <p>Not transactional: the fit takes long, and only its outcome is written, in one transaction of
+     * {@link TwinScaleReset#writeIfCurrent}.
      */
-    @Transactional
     public DigitalTwinCalibrator.Result calibrateUser(UUID userId) {
         if (!featureToggleConfig.isDigitalTwinEnabled()) return null;
 
@@ -271,14 +278,26 @@ public class DigitalTwinCalibrationService {
             activityFit = newCalibrator(calibratorCfg).fitActivity(train, val, fixed, activityCount);
         }
 
-        persist(userId, result, activityFit, now);
-        digitalTwinService.invalidate(userId);
-        if (featureToggleConfig.isTwinProposalsEnabled()) storeWindowScales(userId, result, train, now);
+        boolean proposals = featureToggleConfig.isTwinProposalsEnabled();
+        List<TwinWindowScale> windowRows = proposals ? windowScales(userId, result, train, now) : List.of();
+        che.glucosemonitorbe.entity.UserInsulinCurve curve = featureToggleConfig.isPersonalInsulinCurveEnabled()
+                ? fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
+                        events, cfg.basalDurationHours, activity, userZone, now)
+                : null;
 
-        if (featureToggleConfig.isPersonalInsulinCurveEnabled()) {
-            fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
-                    events, cfg.basalDurationHours, activity, userZone, now);
+        DigitalTwinCalibrator.ActivityFit fittedActivity = activityFit;
+        Runnable write = () -> {
+            persist(userId, result, fittedActivity, now);
+            if (proposals) windowScaleRepository.replace(userId, windowRows);
+            if (curve != null) insulinCurveRepository.save(curve);
+        };
+        if (twinScaleReset == null) {
+            write.run();
+        } else if (!twinScaleReset.writeIfCurrent(userId, settings, write)) {
+            log.info("Digital-twin calibration user={} discarded: coefficients changed during the fit", userId);
+            return result;
         }
+        digitalTwinService.invalidate(userId);
         log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{}, tMaxG×{})",
                 userId, result.status(),
                 round(result.scales().isfScale()), round(result.scales().agScale()),
@@ -287,12 +306,12 @@ public class DigitalTwinCalibrationService {
     }
 
     /**
-     * Replace the user's per-window scales with those of this fit: none when the twin is not applied
+     * The per-window scales of this fit, to replace the user's earlier ones: none when the twin is not applied
      * or the window fit fails, so that no rows outlive the day-wide fit they were made under. A
      * failed window fit is logged and leaves the day-wide calibration in place.
      */
-    private void storeWindowScales(UUID userId, DigitalTwinCalibrator.Result result,
-                                   PredictionReplayEngine train, LocalDateTime now) {
+    private List<TwinWindowScale> windowScales(UUID userId, DigitalTwinCalibrator.Result result,
+                                               PredictionReplayEngine train, LocalDateTime now) {
         List<TwinWindowScale> rows = List.of();
         if (result.improved()) {
             try {
@@ -311,7 +330,7 @@ public class DigitalTwinCalibrationService {
                 log.warn("Window-scale fit failed for user {}: {}", userId, e.getMessage());
             }
         }
-        windowScaleRepository.replace(userId, rows);
+        return rows;
     }
 
     /** Horizon of the insulin-curve replay [min]: long enough to see a rapid insulin's tail. */
@@ -319,10 +338,10 @@ public class DigitalTwinCalibrationService {
 
     /**
      * Insulin-curve stage: fit the personal peak / duration of the user's current rapid insulin on
-     * top of the twin just fitted, and store the outcome. Runs on its own replay pair - a 4-hour
+     * top of the twin just fitted, and return the row to store. Runs on its own replay pair - a 4-hour
      * horizon, and catalog curves as the base the fit reshapes.
      */
-    private void fitPersonalInsulinCurve(
+    private che.glucosemonitorbe.entity.UserInsulinCurve fitPersonalInsulinCurve(
             UUID userId, DigitalTwinCalibrator.Result result, HovorkaGlucosePredictionService rawPredictor,
             HovorkaParameters baseParams, UserSettingsDTO settings,
             List<PredictionReplayEngine.Reading> trainCgm, List<PredictionReplayEngine.Reading> valCgm,
@@ -362,9 +381,9 @@ public class DigitalTwinCalibrationService {
         row.setDoseCount(fit.doseCount());
         row.setStatus(fit.status());
         row.setFittedAt(now);
-        insulinCurveRepository.save(row);
         log.info("Insulin-curve calibration user={} insulin={} -> {} (peak {} min, duration {} h)",
                 userId, code, fit.status(), row.getPeakMinutes(), row.getDiaHours());
+        return row;
     }
 
     /**
