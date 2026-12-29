@@ -8,6 +8,7 @@ import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.entity.GlycemicEvent;
+import che.glucosemonitorbe.entity.TwinWindowScale;
 import che.glucosemonitorbe.entity.UserDigitalTwin;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.DallaManGutModel;
@@ -19,9 +20,11 @@ import che.glucosemonitorbe.hovorka.learning.DigitalTwinCalibrator;
 import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine;
 import che.glucosemonitorbe.hovorka.learning.PredictionResidualProvider;
 import che.glucosemonitorbe.hovorka.learning.TwinScales;
+import che.glucosemonitorbe.hovorka.learning.WindowScaleFitter;
 import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import che.glucosemonitorbe.repository.UserRepository;
 import che.glucosemonitorbe.service.food.FoodResponseService;
@@ -85,6 +88,13 @@ public class DigitalTwinCalibrationService {
      *  the service with {@code new}. */
     @Autowired(required = false)
     private FoodResponseService foodResponseService;
+
+    /** Where the per-window scales go. Field-injected, as above. */
+    @Autowired(required = false)
+    TwinWindowScaleRepository windowScaleRepository;
+
+    /** Seam so tests can stand in for the window fit. */
+    WindowScaleFitter windowScaleFitter = new WindowScaleFitter();
 
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
     java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = null;
@@ -263,6 +273,7 @@ public class DigitalTwinCalibrationService {
 
         persist(userId, result, activityFit, now);
         digitalTwinService.invalidate(userId);
+        if (featureToggleConfig.isTwinProposalsEnabled()) storeWindowScales(userId, result, train, now);
 
         if (featureToggleConfig.isPersonalInsulinCurveEnabled()) {
             fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
@@ -273,6 +284,34 @@ public class DigitalTwinCalibrationService {
                 round(result.scales().isfScale()), round(result.scales().agScale()),
                 round(result.scales().tMaxGScale()));
         return result;
+    }
+
+    /**
+     * Replace the user's per-window scales with those of this fit: none when the twin is not applied
+     * or the window fit fails, so that no rows outlive the day-wide fit they were made under. A
+     * failed window fit is logged and leaves the day-wide calibration in place.
+     */
+    private void storeWindowScales(UUID userId, DigitalTwinCalibrator.Result result,
+                                   PredictionReplayEngine train, LocalDateTime now) {
+        List<TwinWindowScale> rows = List.of();
+        if (result.improved()) {
+            try {
+                rows = windowScaleFitter.fit(train, result.scales()).entrySet().stream()
+                        .map(e -> TwinWindowScale.builder()
+                                .userId(userId)
+                                .mealWindow(e.getKey())
+                                .isfScale(e.getValue().isfScale())
+                                .isfEvents(e.getValue().isfEvents())
+                                .agScale(e.getValue().agScale())
+                                .agEvents(e.getValue().agEvents())
+                                .fittedAt(now)
+                                .build())
+                        .toList();
+            } catch (RuntimeException e) {
+                log.warn("Window-scale fit failed for user {}: {}", userId, e.getMessage());
+            }
+        }
+        windowScaleRepository.replace(userId, rows);
     }
 
     /** Horizon of the insulin-curve replay [min]: long enough to see a rapid insulin's tail. */

@@ -195,6 +195,9 @@ app:
     # Accepted coefficients are verified by forecast for 3 days; meanwhile no further accept, and an
     # ISF proposal moves at most 20%.
     coefficient-verification-enabled: ${APP_FEATURES_COEFFICIENT_VERIFICATION_ENABLED:false}
+    # Coefficient proposals from the digital twin (needs digital-twin-enabled and
+    # coefficient-verification-enabled).
+    twin-proposals-enabled: ${APP_FEATURES_TWIN_PROPOSALS_ENABLED:false}
 
   # Hide the forecast, its 2 h number, the high-ahead banner and any correction when the forecast
   # isn't reliable (ForecastReliability): glucose moving fast with nothing logged, rising out of a

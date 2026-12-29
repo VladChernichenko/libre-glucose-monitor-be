@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import che.glucosemonitorbe.TestPostgres;
+import che.glucosemonitorbe.domain.MealWindow;
+import che.glucosemonitorbe.entity.TwinWindowScale;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -96,12 +99,36 @@ class ExistingDbUpgradeIT {
     }
 
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private TwinWindowScaleRepository windowScales;
 
     @Test
-    @DisplayName("main's V12 database + script + repair: the app boots (Flyway V26, Hibernate validate) and keeps the data")
+    @DisplayName("window scales: a second store replaces the user's rows, without a surrounding transaction")
+    void windowScalesAreReplaced() {
+        java.util.UUID user = java.util.UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+        windowScales.replace(user, java.util.List.of(windowScale(user, MealWindow.BREAKFAST, 1.3),
+                windowScale(user, MealWindow.LUNCH, null)));
+        windowScales.replace(user, java.util.List.of(windowScale(user, MealWindow.BREAKFAST, 1.1)));
+
+        assertThat(windowScales.findByUserId(user))
+                .extracting(TwinWindowScale::getMealWindow, TwinWindowScale::getIsfScale)
+                .containsExactly(org.assertj.core.api.Assertions.tuple(MealWindow.BREAKFAST, 1.1));
+        windowScales.replace(user, java.util.List.of());
+        assertThat(windowScales.findByUserId(user)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT to_regclass('basal_suggestion_state') IS NOT NULL",
+                Boolean.class)).isTrue();
+    }
+
+    private static TwinWindowScale windowScale(java.util.UUID user, MealWindow window, Double isf) {
+        return TwinWindowScale.builder().userId(user).mealWindow(window).isfScale(isf).isfEvents(3)
+                .fittedAt(java.time.LocalDateTime.now()).build();
+    }
+
+    @Test
+    @DisplayName("main's V12 database + script + repair: the app boots (Flyway V31, Hibernate validate) and keeps the data")
     void legacyDatabaseUpgradesAndBoots() {
         assertThat(jdbc.queryForObject(
-                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(29);
+                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(31);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM insulin_catalog", Integer.class)).isEqualTo(10);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'FIASP'", Double.class)).isEqualTo(5.0);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'APIDRA'", Double.class)).isEqualTo(4.5);
@@ -283,7 +310,7 @@ class ExistingDbUpgradeIT {
         JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 url, postgres.getUsername(), postgres.getPassword()));
         assertThat(db.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success",
-                Integer.class)).isEqualTo(29);
+                Integer.class)).isEqualTo(31);
         return db;
     }
 
