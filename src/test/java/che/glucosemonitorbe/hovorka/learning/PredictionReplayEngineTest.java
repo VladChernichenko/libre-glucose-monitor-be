@@ -17,6 +17,7 @@ import che.glucosemonitorbe.hovorka.ActivityGains;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.HovorkaOdeSolver;
 import che.glucosemonitorbe.hovorka.HovorkaParameters;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
@@ -184,7 +185,7 @@ class PredictionReplayEngineTest {
             PredictionReplayEngine.Event... events) {
         List<PredictionReplayEngine.Reading> cgm = new ArrayList<>();
         for (int m = 0; m <= 480; m += 5) cgm.add(new PredictionReplayEngine.Reading(T0 + m * 60_000L, 11.0));
-        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        PredictionReplayEngine.Config cfg = labelling();
         cfg.curveByCode = curveByCode;
         return new PredictionReplayEngine(rawPredictor(), params70kg(),
                 new RapidInsulinIobParameters(4.0, 55.0), null, USER, cgm, List.of(events), cfg);
@@ -582,7 +583,7 @@ class PredictionReplayEngineTest {
     private static PredictionReplayEngine eventEngine(
             List<PredictionReplayEngine.Reading> cgm, ZoneId zone, PredictionReplayEngine.Event... events) {
         return new PredictionReplayEngine(rawPredictor(), params70kg(), new RapidInsulinIobParameters(4.5, 55.0),
-                null, USER, cgm, List.of(events), new PredictionReplayEngine.Config(), zone);
+                null, USER, cgm, List.of(events), labelling(), zone);
     }
 
     /** The event of the anchor {@code minute} minutes into the trace. */
@@ -603,7 +604,7 @@ class PredictionReplayEngineTest {
         PredictionReplayEngine.Event meal = new PredictionReplayEngine.Event(T0, 80.0, 0.0, false, 0, 0, 0);
         PredictionReplayEngine engine = new PredictionReplayEngine(rawPredictor(), params70kg(),
                 new RapidInsulinIobParameters(4.5, 55.0), slow, USER, flatTrace(11.0, 600),
-                List.of(meal, bolus().asCorrection()), new PredictionReplayEngine.Config());
+                List.of(meal, bolus().asCorrection()), labelling());
 
         assertThat(engine.replayAt(T0 + 300 * 60_000L, TwinScales.neutral())).isNotEmpty()
                 .allSatisfy(s -> {
@@ -643,7 +644,7 @@ class PredictionReplayEngineTest {
 
     @Test
     void anchorInAnUnexplainedWindowHasNoEvent() {
-        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        PredictionReplayEngine.Config cfg = labelling();
         cfg.unexplained = List.of(new PredictionReplayEngine.TimeRange(T0 + 290 * 60_000L, T0 + 310 * 60_000L));
         PredictionReplayEngine engine = new PredictionReplayEngine(rawPredictor(), params70kg(),
                 new RapidInsulinIobParameters(4.5, 55.0), null, USER, flatTrace(11.0, 600),
@@ -793,5 +794,44 @@ class PredictionReplayEngineTest {
         return new HovorkaParameters(vG, f01, f01, egp0,
                 HovorkaParameters.K12_POP, HovorkaParameters.K21_POP,
                 45.0 / 1.68, 1.0, 2.2, w);
+    }
+
+    private static PredictionReplayEngine.Config labelling() {
+        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        cfg.labelReliableEvents = true;
+        return cfg;
+    }
+
+    @Test
+    @DisplayName("Reliable events: a dose is judged once, however many anchors it drives")
+    void aDoseIsJudgedOnce() {
+        long[] t = new long[120];
+        double[] g = new double[120];
+        for (int i = 0; i < t.length; i++) {
+            t[i] = i * 300_000L;
+            g[i] = 12.0;
+        }
+        java.util.concurrent.atomic.AtomicInteger judged = new java.util.concurrent.atomic.AtomicInteger();
+        PredictionReplayEngine.Config cfg = labelling();
+        cfg.curveByCode = code -> {
+            judged.incrementAndGet();
+            return new RapidInsulinIobParameters(4.0, 55.0);
+        };
+        long doseAt = 60 * 60_000L;
+        List<PredictionReplayEngine.Event> events = List.of(new PredictionReplayEngine.Event(
+                doseAt, 0, 2.0, false, 0, 0, 0).asCorrection());
+        ReliableEvents reliable = new ReliableEvents(cfg, null, null, ZoneOffset.UTC, t, g);
+
+        for (int m = 0; m <= 120; m += 30) {
+            assertThat(reliable.eventMs(m * 60_000L, Regime.CORRECTION, events)).isEqualTo(doseAt);
+        }
+
+        assertThat(judged).hasValue(1);
+    }
+
+    @Test
+    @DisplayName("Reliable events: no anchor is labelled unless asked for")
+    void labellingIsOffByDefault() {
+        assertThat(new PredictionReplayEngine.Config().labelReliableEvents).isFalse();
     }
 }

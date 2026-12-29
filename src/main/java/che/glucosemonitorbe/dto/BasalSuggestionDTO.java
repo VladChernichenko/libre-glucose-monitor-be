@@ -11,7 +11,9 @@ import java.util.List;
  * @param show          whether the app shows the card now; false in stage COEFFICIENTS and for 3 days
  *                      after an accept or dismiss
  * @param stage         BASAL while the long-acting dose comes first, else COEFFICIENTS
- * @param cleanNights   0-3: how many of the latest clean nights in a row agree
+ * @param cleanNights   0-3: how many of the latest clean nights in a row agree. Once the 3 days after an
+ *                      answer to a dose advice are over, only nights after those it was based on count,
+ *                      here and in {@code verdict} and {@code nights}; {@code stage} still weighs them all
  * @param blockers      why nights among the last three did not count: late_meal_or_dose, activity,
  *                      sensor_gap, sick, no_basal_dose; empty once three agree
  * @param verdict       FLAT, RISING or FALLING once three nights agree; else null

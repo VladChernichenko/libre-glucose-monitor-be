@@ -71,7 +71,7 @@ class DigitalTwinWindowScaleTest {
         toggles.setCoefficientVerificationEnabled(true);
         toggles.setTwinProposalsEnabled(true);
         when(twinRepo.findByUserId(USER)).thenReturn(Optional.empty());
-        when(windowFitter.fit(any(), any())).thenReturn(Map.of(
+        when(windowFitter.fit(any(), any(), any())).thenReturn(Map.of(
                 MealWindow.BREAKFAST, new WindowScaleFitter.WindowScale(1.3, 4, null, 1)));
     }
 
@@ -81,9 +81,12 @@ class DigitalTwinWindowScaleTest {
 
         ArgumentCaptor<AnchorSampleSource> train = ArgumentCaptor.forClass(AnchorSampleSource.class);
         ArgumentCaptor<AnchorSampleSource> fitted = ArgumentCaptor.forClass(AnchorSampleSource.class);
-        verify(fitter).calibrate(train.capture(), any());
-        verify(windowFitter).fit(fitted.capture(), eq(DAY_WIDE));
+        ArgumentCaptor<AnchorSampleSource> val = ArgumentCaptor.forClass(AnchorSampleSource.class);
+        ArgumentCaptor<AnchorSampleSource> heldOut = ArgumentCaptor.forClass(AnchorSampleSource.class);
+        verify(fitter).calibrate(train.capture(), val.capture());
+        verify(windowFitter).fit(fitted.capture(), heldOut.capture(), eq(DAY_WIDE));
         assertThat(fitted.getValue()).isSameAs(train.getValue());
+        assertThat(heldOut.getValue()).isSameAs(val.getValue());
 
         assertThat(storedRows())
                 .extracting(TwinWindowScale::getUserId, TwinWindowScale::getMealWindow, TwinWindowScale::getIsfScale,
@@ -111,7 +114,7 @@ class DigitalTwinWindowScaleTest {
 
     @Test
     void failedWindowFitKeepsTheDayWideCalibration() {
-        when(windowFitter.fit(any(), any())).thenThrow(new IllegalStateException("boom"));
+        when(windowFitter.fit(any(), any(), any())).thenThrow(new IllegalStateException("boom"));
 
         assertThat(calibrate(true)).isNotNull();
 

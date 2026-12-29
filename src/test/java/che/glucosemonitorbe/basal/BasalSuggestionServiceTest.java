@@ -1,5 +1,8 @@
 package che.glucosemonitorbe.basal;
 
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.coefficients.TwinProposalSource;
 import che.glucosemonitorbe.coefficients.TwinProposalSource.TwinProposal;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
@@ -61,6 +64,8 @@ class BasalSuggestionServiceTest {
     private final NoteRepository noteRepository = mock(NoteRepository.class);
     private final GlycemicEventRepository eventRepository = mock(GlycemicEventRepository.class);
     private final BasalSuggestionStateRepository stateRepository = mock(BasalSuggestionStateRepository.class);
+    private final CoefficientVerificationRepository verificationRepository =
+            mock(CoefficientVerificationRepository.class);
     private final TwinProposalSource twinSource = mock(TwinProposalSource.class);
     private final SickProfileService sickService = mock(SickProfileService.class);
     private final UserSettingsDTO settings = new UserSettingsDTO();
@@ -93,7 +98,8 @@ class BasalSuggestionServiceTest {
         when(insulin.getRapidIobParameters(userId)).thenReturn(new RapidInsulinIobParameters(4.0, 55.0));
         BasalNightHistory history = new BasalNightHistory(cgmRepository, noteRepository, eventRepository, insulin,
                 sickService, new NoteToCarbsEntryMapper(toggles, new ObjectMapper()), toggles, clock);
-        return new BasalSuggestionService(history, settingsService, twinSource, stateRepository, toggles, clock);
+        return new BasalSuggestionService(history, settingsService, twinSource, stateRepository,
+                verificationRepository, toggles, clock);
     }
 
     private BasalSuggestionService service() {
@@ -595,7 +601,114 @@ class BasalSuggestionServiceTest {
     }
 
     private void acted(LocalDateTime at) {
-        when(stateRepository.findById(userId)).thenReturn(Optional.of(new BasalSuggestionState(userId, at)));
+        acted(at, null);
+    }
+
+    private void acted(LocalDateTime at, LocalDate answeredNight) {
+        when(stateRepository.findById(userId))
+                .thenReturn(Optional.of(new BasalSuggestionState(userId, at, answeredNight)));
+    }
+
+    /** The advice from nights 4-6 was answered on the morning after them, over 3 days ago. */
+    private void answeredThreeNightsAgo() {
+        doses(20);
+        rising(4, 5, 6);
+        acted(TODAY.minusDays(3).atTime(5, 0), evening(4));
+    }
+
+    @Test
+    void answeredNightsDoNotAdviseAgain() {
+        answeredThreeNightsAgo();
+
+        BasalSuggestionDTO dto = get();
+
+        assertThat(dto.proposedUnits()).isNull();
+        assertThat(dto.verdict()).isNull();
+        assertThat(dto.cleanNights()).isZero();
+        assertThat(dto.nights()).isEmpty();
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("nights");
+    }
+
+    @Test
+    void answeredNightsStillHoldTheCoefficientsBack() {
+        workingTwin();
+        answeredThreeNightsAgo();
+
+        assertThat(service().holdsBackCoefficients(userId)).isTrue();
+        assertThat(get().stage()).isEqualTo("BASAL");
+    }
+
+    @Test
+    void aNewAdviceNeedsThreeNightsAfterTheAnswer() {
+        answeredThreeNightsAgo();
+        rising(1, 2);
+        assertThat(get().cleanNights()).isEqualTo(2);
+        assertThat(get().proposedUnits()).isNull();
+
+        rising(3);
+        assertThat(get().proposedUnits()).isEqualTo(22);
+    }
+
+    @Test
+    void anAnswerRecordsTheNewestCountedNight() {
+        doses(20);
+        rising(2, 3, 4);
+        service().accept(userId);
+
+        ArgumentCaptor<BasalSuggestionState> saved = ArgumentCaptor.forClass(BasalSuggestionState.class);
+        verify(stateRepository).save(saved.capture());
+        assertThat(saved.getValue().getAnsweredNight()).isEqualTo(evening(2));
+    }
+
+    @Test
+    void dismissingProgressKeepsTheNightsAlreadyAnswered() {
+        answeredThreeNightsAgo();
+        rising(1);
+        service().dismiss(userId);
+
+        ArgumentCaptor<BasalSuggestionState> saved = ArgumentCaptor.forClass(BasalSuggestionState.class);
+        verify(stateRepository).save(saved.capture());
+        assertThat(saved.getValue().getAnsweredNight()).isEqualTo(evening(4));
+    }
+
+    private void openVerification(Status status) {
+        when(verificationRepository.findFirstByUserIdAndStatusIn(userId,
+                List.of(Status.RUNNING, Status.AWAITING_DECISION)))
+                .thenReturn(Optional.of(CoefficientVerification.builder().userId(userId).status(status).build()));
+    }
+
+    @Test
+    void anOpenVerificationDoesNotSendTheUserBackToBasal() {
+        when(twinSource.propose(userId, settings)).thenReturn(Optional.of(Map.of()));
+        openVerification(Status.RUNNING);
+
+        assertThat(get().stage()).isEqualTo("COEFFICIENTS");
+        assertThat(get().show()).isFalse();
+        assertThat(service().holdsBackCoefficients(userId)).isFalse();
+    }
+
+    @Test
+    void scalesJustResetDoNotSendTheUserBackToBasal() {
+        when(twinSource.propose(userId, settings)).thenReturn(Optional.of(Map.of()));
+        when(twinSource.isAwaitingRefit(userId)).thenReturn(true);
+
+        assertThat(get().stage()).isEqualTo("COEFFICIENTS");
+        assertThat(get().show()).isFalse();
+    }
+
+    @Test
+    void aWrongBasalHoldsBackDuringAVerificationAndAfterAReset() {
+        openVerification(Status.AWAITING_DECISION);
+        when(twinSource.isAwaitingRefit(userId)).thenReturn(true);
+        doses(20);
+
+        rising(1, 2, 3);
+        assertThat(get().stage()).isEqualTo("BASAL");
+        assertThat(service().holdsBackCoefficients(userId)).isTrue();
+
+        falling(1, 2, 3);
+        assertThat(get().show()).isTrue();
+        assertThat(service().holdsBackCoefficients(userId)).isTrue();
     }
 
     @Test

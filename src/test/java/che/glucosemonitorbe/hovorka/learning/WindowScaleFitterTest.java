@@ -24,7 +24,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.BREAKFAST, Regime.CORRECTION, 2, 8, 1.2)
                 .events(MealWindow.BREAKFAST, Regime.MEAL, 2, 8, 1.2);
 
-        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, DAY_WIDE).get(MealWindow.BREAKFAST);
+        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, source, DAY_WIDE).get(MealWindow.BREAKFAST);
 
         assertThat(breakfast).isEqualTo(new WindowScaleFitter.WindowScale(null, 2, null, 2));
     }
@@ -35,7 +35,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.LUNCH, Regime.CORRECTION, 3, 4, 1.2)
                 .events(MealWindow.LUNCH, Regime.MEAL, 3, 4, 0.8);
 
-        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(source, DAY_WIDE);
+        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(source, source, DAY_WIDE);
 
         WindowScaleFitter.WindowScale lunch = fit.get(MealWindow.LUNCH);
         assertThat(lunch.isfScale()).isCloseTo(1.2, within(0.05));
@@ -51,7 +51,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.DINNER, Regime.CORRECTION, 1, 40, 1.2)
                 .events(MealWindow.DINNER, Regime.MEAL, 1, 40, 1.2);
 
-        WindowScaleFitter.WindowScale dinner = fitter.fit(source, DAY_WIDE).get(MealWindow.DINNER);
+        WindowScaleFitter.WindowScale dinner = fitter.fit(source, source, DAY_WIDE).get(MealWindow.DINNER);
 
         assertThat(dinner).isEqualTo(new WindowScaleFitter.WindowScale(null, 1, null, 1));
     }
@@ -62,7 +62,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.BREAKFAST, Regime.CORRECTION, 4, 8, 3.0)
                 .events(MealWindow.BREAKFAST, Regime.MEAL, 4, 8, 0.1);
 
-        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, DAY_WIDE).get(MealWindow.BREAKFAST);
+        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, source, DAY_WIDE).get(MealWindow.BREAKFAST);
 
         assertThat(breakfast).isEqualTo(new WindowScaleFitter.WindowScale(null, 4, null, 4));
     }
@@ -74,7 +74,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.LUNCH, Regime.CORRECTION, 4, 8, 1.4)
                 .mealsWithInsulin(MealWindow.LUNCH, 4, 8, 1.4, 1.0);
 
-        WindowScaleFitter.WindowScale lunch = fitter.fit(source, DAY_WIDE).get(MealWindow.LUNCH);
+        WindowScaleFitter.WindowScale lunch = fitter.fit(source, source, DAY_WIDE).get(MealWindow.LUNCH);
 
         assertThat(lunch.agScale()).isCloseTo(1.0, within(0.05));
     }
@@ -84,7 +84,7 @@ class WindowScaleFitterTest {
         TwinScales dayWide = new TwinScales(1.4, 1.0, 1.3, 0.8);
         Source source = new Source().mealsWithInsulin(MealWindow.LUNCH, 4, 8, 1.4, 1.0);
 
-        WindowScaleFitter.WindowScale lunch = fitter.fit(source, dayWide).get(MealWindow.LUNCH);
+        WindowScaleFitter.WindowScale lunch = fitter.fit(source, source, dayWide).get(MealWindow.LUNCH);
 
         assertThat(lunch.isfScale()).isNull();
         assertThat(lunch.agScale()).isCloseTo(1.0, within(0.05));
@@ -102,7 +102,7 @@ class WindowScaleFitterTest {
                 .events(MealWindow.BREAKFAST, Regime.CORRECTION, 4, 8, 2.2)
                 .mealsWithInsulin(MealWindow.BREAKFAST, 4, 8, -0.5, 2.2, 1.0);
 
-        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, DAY_WIDE).get(MealWindow.BREAKFAST);
+        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, source, DAY_WIDE).get(MealWindow.BREAKFAST);
 
         assertThat(breakfast).isEqualTo(new WindowScaleFitter.WindowScale(null, 4, null, 4));
     }
@@ -115,12 +115,69 @@ class WindowScaleFitterTest {
                 .events(MealWindow.DINNER, Regime.CORRECTION, 3, 4, 0.8)
                 .events(MealWindow.DINNER, Regime.MEAL, 3, 4, 0.7);
 
-        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(source, DAY_WIDE);
+        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(source, source, DAY_WIDE);
 
         assertThat(fit.get(MealWindow.BREAKFAST).isfScale()).isCloseTo(1.3, within(0.05));
         assertThat(fit.get(MealWindow.BREAKFAST).agScale()).isCloseTo(1.2, within(0.05));
         assertThat(fit.get(MealWindow.DINNER).isfScale()).isCloseTo(0.8, within(0.05));
         assertThat(fit.get(MealWindow.DINNER).agScale()).isCloseTo(0.7, within(0.05));
+    }
+
+    @Test
+    void aScaleThatMissesTheHeldOutDataIsDropped() {
+        Source train = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 4, 8, 1.4)
+                .events(MealWindow.DINNER, Regime.MEAL, 4, 8, 1.4);
+        Source val = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 1, 8, 1.0)
+                .events(MealWindow.DINNER, Regime.MEAL, 1, 8, 1.0);
+
+        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(train, val, DAY_WIDE);
+
+        assertThat(fit.get(MealWindow.LUNCH)).isEqualTo(new WindowScaleFitter.WindowScale(null, 4, null, 0));
+        assertThat(fit.get(MealWindow.DINNER)).isEqualTo(new WindowScaleFitter.WindowScale(null, 0, null, 4));
+    }
+
+    @Test
+    void withoutHeldOutSamplesOfTheWindowThereIsNoScale() {
+        Source train = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 4, 8, 1.4)
+                .events(MealWindow.DINNER, Regime.MEAL, 4, 8, 1.4);
+        Source otherWindow = new Source()
+                .events(MealWindow.BREAKFAST, Regime.CORRECTION, 4, 8, 1.4)
+                .events(MealWindow.BREAKFAST, Regime.MEAL, 4, 8, 1.4);
+
+        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(train, otherWindow, DAY_WIDE);
+
+        assertThat(fit.get(MealWindow.LUNCH).isfScale()).isNull();
+        assertThat(fit.get(MealWindow.DINNER).agScale()).isNull();
+    }
+
+    @Test
+    void anIsfScaleTheHeldOutDataRefuseGivesNoCarbScaleEither() {
+        Source train = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 4, 8, 1.4)
+                .events(MealWindow.LUNCH, Regime.MEAL, 4, 8, 1.4);
+        Source val = new Source().events(MealWindow.LUNCH, Regime.MEAL, 2, 8, 1.4);
+
+        assertThat(fitter.fit(train, val, DAY_WIDE).get(MealWindow.LUNCH))
+                .isEqualTo(new WindowScaleFitter.WindowScale(null, 4, null, 4));
+    }
+
+    @Test
+    void aCarbScaleCannotPassOnTheMeritOfTheWindowsIsf() {
+        // Held out, the meals fit the window's ISF and the day-wide carbs: 1.4 / 1.0, not 1.4 / 1.4.
+        Source train = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 4, 8, 1.4)
+                .mealsWithInsulin(MealWindow.LUNCH, 4, 8, -6.0, 1.4, 1.4);
+        Source val = new Source()
+                .events(MealWindow.LUNCH, Regime.CORRECTION, 2, 8, 1.4)
+                .mealsWithInsulin(MealWindow.LUNCH, 2, 8, -6.0, 1.4, 1.0);
+
+        WindowScaleFitter.WindowScale lunch = fitter.fit(train, val, DAY_WIDE).get(MealWindow.LUNCH);
+
+        assertThat(lunch.isfScale()).isCloseTo(1.4, within(0.05));
+        assertThat(lunch.agScale()).isNull();
     }
 
     /** Samples whose error is linear in the distance of the scale from its true value. */

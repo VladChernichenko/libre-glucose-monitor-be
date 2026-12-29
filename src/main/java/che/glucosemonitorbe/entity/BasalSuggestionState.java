@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -25,4 +26,8 @@ public class BasalSuggestionState {
 
     @Column(name = "last_action_at")
     private LocalDateTime lastActionAt;
+
+    /** Evening of the newest night behind the last answered dose advice; null if none was answered. */
+    @Column(name = "answered_night")
+    private LocalDate answeredNight;
 }

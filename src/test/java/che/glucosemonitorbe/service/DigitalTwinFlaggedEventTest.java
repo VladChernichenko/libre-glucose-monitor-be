@@ -19,6 +19,7 @@ import che.glucosemonitorbe.hovorka.learning.TwinScales;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.GlycemicEventRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -55,19 +56,34 @@ class DigitalTwinFlaggedEventTest {
         correction.setInsulin(2.0);
         correction.setCarbs(0.0);
 
-        assertThat(trainingSamples(firstMs, correction, List.of()))
+        assertThat(trainingSamples(firstMs, correction, List.of(), true))
                 .anySatisfy(s -> assertThat(s.eventMs()).isNotNull());
 
         // Covers every reading, so excluding it would starve the fit and all of them are kept.
         GlycemicEvent flag = mock(GlycemicEvent.class);
         when(flag.getWindowStart()).thenReturn(wall(firstMs));
         when(flag.getWindowEnd()).thenReturn(wall(firstMs + READINGS * STEP_MS));
-        assertThat(trainingSamples(firstMs, correction, List.of(flag)))
+        assertThat(trainingSamples(firstMs, correction, List.of(flag), true))
                 .isNotEmpty()
                 .allSatisfy(s -> assertThat(s.eventMs()).isNull());
     }
 
-    private static List<AnchorSample> trainingSamples(long firstMs, Note note, List<GlycemicEvent> flags) {
+    @Test
+    void nothingIsLabelledWithProposalsOff() {
+        long firstMs = Instant.now().toEpochMilli() - READINGS * STEP_MS;
+        Note correction = new Note();
+        correction.setTimestamp(wall(firstMs + 100 * STEP_MS));
+        correction.setMeal(Note.CORRECTION_LABEL);
+        correction.setInsulin(2.0);
+        correction.setCarbs(0.0);
+
+        assertThat(trainingSamples(firstMs, correction, List.of(), false))
+                .isNotEmpty()
+                .allSatisfy(s -> assertThat(s.eventMs()).isNull());
+    }
+
+    private static List<AnchorSample> trainingSamples(long firstMs, Note note, List<GlycemicEvent> flags,
+                                                      boolean proposals) {
         CgmReadingRepository cgmRepo = mock(CgmReadingRepository.class);
         NoteRepository noteRepo = mock(NoteRepository.class);
         UserDigitalTwinRepository twinRepo = mock(UserDigitalTwinRepository.class);
@@ -78,6 +94,7 @@ class DigitalTwinFlaggedEventTest {
         HovorkaParameterService params = mock(HovorkaParameterService.class);
 
         when(toggles.isDigitalTwinEnabled()).thenReturn(true);
+        when(toggles.isTwinProposalsEnabled()).thenReturn(proposals);
         when(toggles.isGlycemicEventDetectionEnabled()).thenReturn(true);
         when(twinRepo.findByUserId(USER)).thenReturn(Optional.empty());
         when(flagRepo.findByUserIdAndStateIn(eq(USER), any())).thenReturn(flags);
@@ -106,6 +123,7 @@ class DigitalTwinFlaggedEventTest {
                 twinRepo, null, flagRepo, params, new HovorkaOdeSolver(gut), gut, new BasalInsulinResolver(),
                 insulinPrefs, mock(UserSettingsService.class), mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
+        calibration.windowScaleRepository = mock(TwinWindowScaleRepository.class);
         calibration.calibrateUser(USER);
 
         ArgumentCaptor<AnchorSampleSource> train = ArgumentCaptor.forClass(AnchorSampleSource.class);

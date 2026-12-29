@@ -287,7 +287,7 @@ class TwinProposalBacktestTest {
         System.out.println("window scales" + (fit.result().improved() ? "" : " (never stored: the twin is not applied)")
                 + ", needs " + WindowScaleFitter.MIN_EVENTS + " events:");
         List<TwinWindowScale> rows = new ArrayList<>();
-        new WindowScaleFitter().fit(fit.train(), s).forEach((w, v) -> {
+        new WindowScaleFitter().fit(fit.train(), fit.val(), s).forEach((w, v) -> {
             System.out.printf("  %-9s corrections %d -> ISF %s; meals %d -> carbs %s%n", w, v.isfEvents(),
                     scale(v.isfScale()), v.agEvents(), scale(v.agScale()));
             rows.add(TwinWindowScale.builder().userId(userId).mealWindow(w).isfScale(v.isfScale())
@@ -445,7 +445,8 @@ class TwinProposalBacktestTest {
 
     private BasalSuggestionService basal(BasalNightHistory history, TwinProposalSource source, Clock clock) {
         BasalSuggestionService service = new BasalSuggestionService(history, data.settingsService, source,
-                mock(BasalSuggestionStateRepository.class), data.toggles);
+                mock(BasalSuggestionStateRepository.class),
+                mock(CoefficientVerificationRepository.class), data.toggles);
         ReflectionTestUtils.setField(service, "clock", clock);
         return service;
     }

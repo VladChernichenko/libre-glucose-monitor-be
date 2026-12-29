@@ -1,5 +1,5 @@
 -- Per-meal-window scales of the nightly twin fit, and when the user last acted on a basal
--- suggestion. New tables.
+-- suggestion, with the evening of the newest night that suggestion counted. New tables.
 CREATE TABLE IF NOT EXISTS twin_window_scales (
     user_id     UUID             NOT NULL,
     meal_window VARCHAR(16)      NOT NULL,
@@ -15,5 +15,6 @@ CREATE TABLE IF NOT EXISTS twin_window_scales (
 CREATE TABLE IF NOT EXISTS basal_suggestion_state (
     user_id        UUID      PRIMARY KEY,
     last_action_at TIMESTAMP,
+    answered_night DATE,
     CONSTRAINT fk_basal_suggestion_state_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

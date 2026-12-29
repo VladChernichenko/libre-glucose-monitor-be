@@ -55,6 +55,28 @@ public class TwinProposalSource {
         return twinRepository.findByUserId(userId).filter(this::isApplied).map(t -> proposals(t, settings));
     }
 
+    /**
+     * Whether an applied twin is only waiting for its refit after {@link TwinScaleReset} neutralised it:
+     * dose scales at 1 and no rows of its fit. A fit always stores a row for every window.
+     */
+    public boolean isAwaitingRefit(UUID userId) {
+        if (!featureToggleConfig.isTwinProposalsEnabled()) return false;
+        return twinRepository.findByUserId(userId).filter(this::isApplied)
+                .filter(t -> isNeutral(t.getIsfScale()) && isNeutral(t.getAgScale()))
+                .filter(t -> rowsOfFit(t).isEmpty()).isPresent();
+    }
+
+    private static boolean isNeutral(Double scale) {
+        return scale != null && scale == 1.0;
+    }
+
+    /** Without the rows of an earlier fit, which were made against other day-wide scales. */
+    private Map<MealWindow, TwinWindowScale> rowsOfFit(UserDigitalTwin twin) {
+        return windowScaleRepository.findByUserId(twin.getUserId()).stream()
+                .filter(r -> twin.getFittedAt().isEqual(r.getFittedAt()))
+                .collect(Collectors.toMap(TwinWindowScale::getMealWindow, Function.identity()));
+    }
+
     /** As {@code DigitalTwinService.activeScales}: applied, and fitted under the current absorption model. */
     private boolean isApplied(UserDigitalTwin twin) {
         return Boolean.TRUE.equals(twin.getApplied()) && twin.getFittedAt() != null
@@ -63,10 +85,7 @@ public class TwinProposalSource {
     }
 
     private Map<MealWindow, TwinProposal> proposals(UserDigitalTwin twin, UserSettingsDTO settings) {
-        // Rows of an earlier fit were made against other day-wide scales.
-        Map<MealWindow, TwinWindowScale> rows = windowScaleRepository.findByUserId(twin.getUserId()).stream()
-                .filter(r -> twin.getFittedAt().isEqual(r.getFittedAt()))
-                .collect(Collectors.toMap(TwinWindowScale::getMealWindow, Function.identity()));
+        Map<MealWindow, TwinWindowScale> rows = rowsOfFit(twin);
         // Each event falls in one window, so the windows' counts add up to the day's.
         Double dayIsf = dayWide(twin.getIsfScale(), rows.values().stream().mapToInt(TwinWindowScale::getIsfEvents).sum());
         Double dayAg = dayWide(twin.getAgScale(), rows.values().stream().mapToInt(TwinWindowScale::getAgEvents).sum());

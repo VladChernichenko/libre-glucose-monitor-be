@@ -183,6 +183,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         public Map<String, FoodFactor> foodFactors = Map.of();
         /** Spans the user's log does not explain; anchors touching one carry no reliable event. */
         public List<TimeRange> unexplained = List.of();
+        /** Mark the anchors a reliable event drives; only the per-window scales read the marks. */
+        public boolean labelReliableEvents = false;
     }
 
     private final HovorkaGlucosePredictionService predictor;
@@ -462,7 +464,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         // over the preceding reading window. 0 when there is no earlier reading to take it from.
         Double before = nearest(cgmT, cgmG, t0 - TREND_WINDOW_MIN * 60_000L, cfg.alignToleranceMs);
         double trend = before == null ? 0.0 : (g0 - before) / TREND_WINDOW_MIN;
-        Long eventMs = reliableEvents.eventMs(t0, regime, events);
+        Long eventMs = cfg.labelReliableEvents ? reliableEvents.eventMs(t0, regime, events) : null;
         MealWindow window = eventMs == null ? null
                 : MealWindow.fromTimestamp(toLdt(eventMs, userZone)).orElse(null);
         return new AnchorContext(g0, now, carbs, insulin, insulinCodes, longActing, regime,

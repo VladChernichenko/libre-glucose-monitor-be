@@ -6,6 +6,7 @@ import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.IsfMealWindowDTO;
 import che.glucosemonitorbe.dto.IsfMealWindowProfileResponse;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
+import che.glucosemonitorbe.entity.TwinWindowScale;
 import che.glucosemonitorbe.entity.UserDigitalTwin;
 import che.glucosemonitorbe.entity.UserSettings;
 import che.glucosemonitorbe.repository.IsfMealWindowSuggestionRepository;
@@ -142,6 +143,9 @@ class TwinScaleResetTest {
     }
 
     private void accept() {
+        // Enough reliable corrections behind the fit for its day-wide scale to be proposed.
+        when(windowRepository.findByUserId(userId)).thenReturn(List.of(TwinWindowScale.builder().userId(userId)
+                .mealWindow(MealWindow.LUNCH).isfEvents(3).fittedAt(FITTED).build()));
         IsfMealWindowProfileService profile = mock(IsfMealWindowProfileService.class);
         when(profile.getProfile(userId)).thenReturn(IsfMealWindowProfileResponse.builder()
                 .windows(Arrays.stream(MealWindow.values()).map(w -> IsfMealWindowDTO.builder()

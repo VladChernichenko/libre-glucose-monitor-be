@@ -74,6 +74,7 @@ final class ReliableEventDiagnostics {
         cfg.curveByCode = own.curveByCode;
         cfg.foodFactors = own.foodFactors;
         cfg.unexplained = own.unexplained;
+        cfg.labelReliableEvents = true;
         change.accept(cfg);
         long[] times = (long[]) field(engine, "cgmT");
         double[] values = (double[]) field(engine, "cgmG");

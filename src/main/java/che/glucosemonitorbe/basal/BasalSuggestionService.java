@@ -4,6 +4,8 @@ import che.glucosemonitorbe.basal.BasalNightHistory.History;
 import che.glucosemonitorbe.basal.BasalNightHistory.Night;
 import che.glucosemonitorbe.basal.BasalNightVerdict.Verdict;
 import che.glucosemonitorbe.basal.BasalNightWindow.Blocker;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.coefficients.TwinProposalSource;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.dto.BasalSuggestionDTO;
@@ -17,6 +19,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -24,11 +27,12 @@ import java.util.UUID;
 /**
  * Advice on the long-acting insulin dose: three clean nights in a row that all rise, or all fall, on the
  * same dose propose a 10% step. Only advice: nothing here changes a dose, and accept and dismiss just
- * record the time.
+ * record the time and the newest night counted. The next advice needs three nights after that one.
  *
  * <p>The long-acting dose comes first (stage BASAL) while it is known to be wrong, and also while the
- * twin has nothing to propose and the dose is not confirmed by three flat nights. ISF and carb-ratio
- * proposals wait for the end of that stage.
+ * twin has nothing to propose and the dose is not confirmed by three flat nights. That second reason
+ * does not hold right after a change of coefficients: while it is being verified, or until the twin
+ * is fitted again. ISF and carb-ratio proposals wait for the end of the stage.
  */
 @Service
 public class BasalSuggestionService {
@@ -41,23 +45,29 @@ public class BasalSuggestionService {
     private final UserSettingsService userSettingsService;
     private final TwinProposalSource twinProposalSource;
     private final BasalSuggestionStateRepository stateRepository;
+    private final CoefficientVerificationRepository verificationRepository;
     private final FeatureToggleConfig toggles;
     private final Clock clock;
 
     @Autowired
     public BasalSuggestionService(BasalNightHistory nightHistory, UserSettingsService userSettingsService,
                                   TwinProposalSource twinProposalSource,
-                                  BasalSuggestionStateRepository stateRepository, FeatureToggleConfig toggles) {
-        this(nightHistory, userSettingsService, twinProposalSource, stateRepository, toggles, Clock.systemUTC());
+                                  BasalSuggestionStateRepository stateRepository,
+                                  CoefficientVerificationRepository verificationRepository,
+                                  FeatureToggleConfig toggles) {
+        this(nightHistory, userSettingsService, twinProposalSource, stateRepository, verificationRepository, toggles,
+                Clock.systemUTC());
     }
 
     BasalSuggestionService(BasalNightHistory nightHistory, UserSettingsService userSettingsService,
                            TwinProposalSource twinProposalSource, BasalSuggestionStateRepository stateRepository,
-                           FeatureToggleConfig toggles, Clock clock) {
+                           CoefficientVerificationRepository verificationRepository, FeatureToggleConfig toggles,
+                           Clock clock) {
         this.nightHistory = nightHistory;
         this.userSettingsService = userSettingsService;
         this.twinProposalSource = twinProposalSource;
         this.stateRepository = stateRepository;
+        this.verificationRepository = verificationRepository;
         this.toggles = toggles;
         this.clock = clock;
     }
@@ -72,7 +82,8 @@ public class BasalSuggestionService {
 
     @Transactional(readOnly = true)
     public BasalSuggestionDTO getSuggestion(UUID userId) {
-        return toDto(advise(userId), isCooling(userId));
+        BasalSuggestionState state = stateOf(userId);
+        return toDto(advise(userId, state), isCooling(state));
     }
 
     private static BasalSuggestionDTO toDto(Advice advice, boolean cooling) {
@@ -83,9 +94,13 @@ public class BasalSuggestionService {
                 advice.clean().stream().limit(NIGHTS_NEEDED).map(BasalSuggestionService::toDto).toList());
     }
 
-    private boolean isCooling(UUID userId) {
-        return stateRepository.findById(userId).map(BasalSuggestionState::getLastActionAt)
-                .filter(at -> LocalDateTime.now(clock).isBefore(at.plusDays(COOLDOWN_DAYS))).isPresent();
+    private BasalSuggestionState stateOf(UUID userId) {
+        return stateRepository.findById(userId).orElseGet(() -> new BasalSuggestionState(userId, null, null));
+    }
+
+    private boolean isCooling(BasalSuggestionState state) {
+        return state.getLastActionAt() != null
+                && LocalDateTime.now(clock).isBefore(state.getLastActionAt().plusDays(COOLDOWN_DAYS));
     }
 
     /**
@@ -94,47 +109,69 @@ public class BasalSuggestionService {
      */
     @Transactional(readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public boolean holdsBackCoefficients(UUID userId) {
-        return toggles.isTwinProposalsEnabled() && advise(userId).basalStage();
+        return toggles.isTwinProposalsEnabled() && advise(userId, stateOf(userId)).basalStage();
     }
 
     @Transactional
     public void accept(UUID userId) {
-        requireNotCooling(userId);
-        Advice advice = advise(userId);
+        BasalSuggestionState state = stateOf(userId);
+        requireNotCooling(state);
+        Advice advice = advise(userId, state);
         if (advice.noProposal() != null) throw new IllegalStateException(advice.noProposal());
-        recordAction(userId);
+        recordAction(state, advice);
     }
 
     @Transactional
     public void dismiss(UUID userId) {
-        requireNotCooling(userId);
-        if (!advise(userId).basalStage()) {
+        BasalSuggestionState state = stateOf(userId);
+        requireNotCooling(state);
+        Advice advice = advise(userId, state);
+        if (!advice.basalStage()) {
             throw new IllegalStateException("There is no basal suggestion to dismiss");
         }
-        recordAction(userId);
+        recordAction(state, advice);
     }
 
-    private void requireNotCooling(UUID userId) {
-        if (isCooling(userId)) {
+    private void requireNotCooling(BasalSuggestionState state) {
+        if (isCooling(state)) {
             throw new IllegalStateException("The basal suggestion was already answered in the last "
                     + COOLDOWN_DAYS + " days");
         }
     }
 
-    private void recordAction(UUID userId) {
-        stateRepository.save(new BasalSuggestionState(userId, LocalDateTime.now(clock)));
+    /** Hiding mere progress answers no advice, so the nights collected so far go on counting. */
+    private void recordAction(BasalSuggestionState state, Advice advice) {
+        LocalDate answered = isWrong(advice.verdict()) ? advice.clean().getFirst().date() : state.getAnsweredNight();
+        stateRepository.save(new BasalSuggestionState(state.getUserId(), LocalDateTime.now(clock), answered));
     }
 
-    private Advice advise(UUID userId) {
+    private static boolean isWrong(Verdict verdict) {
+        return verdict == Verdict.RISING || verdict == Verdict.FALLING;
+    }
+
+    /** How many of the latest nights in a row agree, at most {@link #NIGHTS_NEEDED}. */
+    private static int agreeing(List<Night> clean) {
+        return (int) clean.stream().limit(NIGHTS_NEEDED)
+                .takeWhile(n -> n.result().verdict() == clean.getFirst().result().verdict()
+                        && n.units().equals(clean.getFirst().units()))
+                .count();
+    }
+
+    private static Verdict verdictOf(List<Night> clean) {
+        return agreeing(clean) == NIGHTS_NEEDED ? clean.getFirst().result().verdict() : null;
+    }
+
+    private Advice advise(UUID userId, BasalSuggestionState state) {
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         History history = nightHistory.load(userId, settings);
-        List<Night> clean = history.cleanSinceDoseChange();
+        List<Night> all = history.cleanSinceDoseChange();
+        // The nights the user already answered for advise nothing again. While the answer hides the card
+        // they are still reported.
+        LocalDate answered = isCooling(state) ? null : state.getAnsweredNight();
+        List<Night> clean = answered == null ? all : all.stream().filter(n -> n.date().isAfter(answered)).toList();
         Night newest = clean.isEmpty() ? null : clean.getFirst();
-        int agreeing = (int) clean.stream().limit(NIGHTS_NEEDED)
-                .takeWhile(n -> n.result().verdict() == newest.result().verdict()
-                        && n.units().equals(newest.units()))
-                .count();
-        Verdict verdict = agreeing == NIGHTS_NEEDED ? newest.result().verdict() : null;
+        int agreeing = agreeing(clean);
+        Verdict verdict = verdictOf(clean);
         boolean split = clean.stream().limit(agreeing).anyMatch(Night::split);
         Double units = newest == null || split ? null : newest.units();
 
@@ -152,13 +189,21 @@ public class BasalSuggestionService {
             proposed = step(units, verdict == Verdict.RISING);
             if (proposed == null) noProposal = "The long-acting dose is already at the lowest step";
         }
-        boolean twinWorks = twinProposalSource.propose(userId, settings).filter(p -> !p.isEmpty()).isPresent();
-        boolean wrong = verdict == Verdict.RISING || verdict == Verdict.FALLING;
-        boolean basalStage = wrong || (!twinWorks && verdict != Verdict.FLAT);
+        // From every night, answered for or not: an answer does not make a wrong dose right.
+        Verdict standing = verdictOf(all);
+        boolean basalStage = isWrong(standing) || (standing != Verdict.FLAT && !twinWorks(userId, settings));
         List<String> blockers = verdict != null ? List.of()
                 : history.nights().stream().limit(NIGHTS_NEEDED).flatMap(n -> n.result().blockers().stream())
                 .distinct().sorted().map(Blocker::code).toList();
         return new Advice(basalStage, verdict, agreeing, units, proposed, noProposal, clean, blockers);
+    }
+
+    /** Whether the twin has something to propose, or has nothing only because a change was just made. */
+    private boolean twinWorks(UUID userId, UserSettingsDTO settings) {
+        return twinProposalSource.propose(userId, settings).filter(p -> !p.isEmpty()).isPresent()
+                || twinProposalSource.isAwaitingRefit(userId)
+                || verificationRepository.findFirstByUserIdAndStatusIn(userId,
+                        List.of(Status.RUNNING, Status.AWAITING_DECISION)).isPresent();
     }
 
     /**

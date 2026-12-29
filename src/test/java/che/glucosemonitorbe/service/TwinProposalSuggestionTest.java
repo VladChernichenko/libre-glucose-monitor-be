@@ -189,6 +189,21 @@ class TwinProposalSuggestionTest {
     }
 
     @Test
+    void neutralScalesWithoutRowsAwaitARefit() {
+        TwinProposalSource source = new TwinProposalSource(twinRepository, windowScaleRepository, toggles);
+        rows();
+        assertThat(source.isAwaitingRefit(userId)).as("never fitted").isFalse();
+        twin(1.0, 1.0);
+        assertThat(source.isAwaitingRefit(userId)).isTrue();
+        twin(1.1, 1.0);
+        assertThat(source.isAwaitingRefit(userId)).as("not reset").isFalse();
+
+        twin(1.0, 1.0);
+        rows(row(MealWindow.LUNCH, null, null, FITTED));
+        assertThat(source.isAwaitingRefit(userId)).as("fitted, with nothing to propose").isFalse();
+    }
+
+    @Test
     void twinNotAppliedSuppressesBanner() {
         twin(1.1, 1.2).setApplied(false);
 

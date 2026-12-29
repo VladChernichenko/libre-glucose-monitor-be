@@ -7,7 +7,10 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.service.CarbsOnBoardService;
 
 import java.time.LocalDateTime;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Picks the dose a per-window scale may be fitted from at a replay anchor. It only labels anchors:
@@ -36,6 +39,9 @@ final class ReliableEvents {
     private final java.time.ZoneId userZone;
     private final long[] cgmT;
     private final double[] cgmG;
+    /** Time of the dose behind each driver judged so far, by identity: equal events are two doses. */
+    private final Map<PredictionReplayEngine.Event, Optional<Long>> corrections = new IdentityHashMap<>();
+    private final Map<PredictionReplayEngine.Event, Optional<Long>> meals = new IdentityHashMap<>();
 
     ReliableEvents(PredictionReplayEngine.Config cfg, RapidInsulinIobParameters rapidIob, UserSettingsDTO settings,
                    java.time.ZoneId userZone, long[] cgmT, double[] cgmG) {
@@ -50,7 +56,7 @@ final class ReliableEvents {
     /**
      * Time of the trusted correction, or of the meal's bolus, at the anchor {@code t0}: the latest
      * one up to it, else the first after it. Null in any other regime, or when the data around it
-     * cannot isolate that dose.
+     * cannot isolate that dose. {@code events} must be the same at every call: a dose is judged once.
      */
     Long eventMs(long t0, Regime regime, List<PredictionReplayEngine.Event> events) {
         if (regime != Regime.CORRECTION && regime != Regime.MEAL) return null;
@@ -65,18 +71,23 @@ final class ReliableEvents {
             if (drives && (driver == null || n.epochMs() <= t0)) driver = n;
         }
         if (driver == null) return null;
+        Long doseMs = (regime == Regime.CORRECTION ? corrections : meals)
+                .computeIfAbsent(driver, d -> Optional.ofNullable(isolatedDoseMs(d, regime, events))).orElse(null);
+        if (doseMs == null) return null;
+        long from = Math.min(t0, doseMs);
+        return hasCgmGap(from, end) || unexplained(from, end) ? null : doseMs;
+    }
+
+    /** The part of the verdict that is the same at every anchor: the dose's time, or null if it is not isolated. */
+    private Long isolatedDoseMs(PredictionReplayEngine.Event driver, Regime regime,
+                                List<PredictionReplayEngine.Event> events) {
         PredictionReplayEngine.Event dose = driver.insulin() > 0 ? driver : separateBolus(driver, events);
         if (dose == null) return null;
-
-        long from = Math.min(t0, dose.epochMs());
         long start = Math.min(driver.epochMs(), dose.epochMs());
         RapidInsulinIobParameters curve = curveOf(dose);
         if (curve == null) return null;
         long actionEnd = dose.epochMs() + Math.round(curve.diaHours() * 3600_000L);
-        if (hasCgmGap(from, end) || !hasReading(start) || !hasReading(actionEnd) || unexplained(from, end)
-                || disturbed(start, actionEnd, events)) {
-            return null;
-        }
+        if (!hasReading(start) || !hasReading(actionEnd) || disturbed(start, actionEnd, events)) return null;
         boolean isolated = regime == Regime.CORRECTION
                 ? correctionIsAlone(driver, events) : isOnlyMeal(driver, dose.epochMs(), actionEnd, events);
         return isolated ? dose.epochMs() : null;

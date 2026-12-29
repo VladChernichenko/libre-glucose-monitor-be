@@ -93,7 +93,7 @@ public class DigitalTwinCalibrationService {
     private FoodResponseService foodResponseService;
 
     /** Where the per-window scales go. Field-injected, as above. */
-    @Autowired(required = false)
+    @Autowired
     TwinWindowScaleRepository windowScaleRepository;
 
     /** Seam so tests can stand in for the window fit. */
@@ -255,6 +255,8 @@ public class DigitalTwinCalibrationService {
         cfg.curveByCode = insulinPrefsService.rapidCurveByCode(userId);
         if (foodFactors) cfg.foodFactors = foodResponseService.appliedFactors(userId);
         cfg.unexplained = flagged;
+        boolean proposals = featureToggleConfig.isTwinProposalsEnabled();
+        cfg.labelReliableEvents = proposals;
         PredictionReplayEngine train = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, trainCgm, events, cfg, activity, userZone);
         PredictionReplayEngine val = new PredictionReplayEngine(
@@ -276,8 +278,7 @@ public class DigitalTwinCalibrationService {
             activityFit = newCalibrator(calibratorCfg).fitActivity(train, val, fixed, activityCount);
         }
 
-        boolean proposals = featureToggleConfig.isTwinProposalsEnabled();
-        List<TwinWindowScale> windowRows = proposals ? windowScales(userId, result, train, now) : List.of();
+        List<TwinWindowScale> windowRows = proposals ? windowScales(userId, result, train, val, now) : List.of();
         che.glucosemonitorbe.entity.UserInsulinCurve curve = null;
         if (featureToggleConfig.isPersonalInsulinCurveEnabled()) {
             try {
@@ -322,11 +323,12 @@ public class DigitalTwinCalibrationService {
      * failed window fit is logged and leaves the day-wide calibration in place.
      */
     private List<TwinWindowScale> windowScales(UUID userId, DigitalTwinCalibrator.Result result,
-                                               PredictionReplayEngine train, LocalDateTime now) {
+                                               PredictionReplayEngine train, PredictionReplayEngine val,
+                                               LocalDateTime now) {
         List<TwinWindowScale> rows = List.of();
         if (result.improved()) {
             try {
-                rows = windowScaleFitter.fit(train, result.scales()).entrySet().stream()
+                rows = windowScaleFitter.fit(train, val, result.scales()).entrySet().stream()
                         .map(e -> TwinWindowScale.builder()
                                 .userId(userId)
                                 .mealWindow(e.getKey())
