@@ -26,6 +26,8 @@ public class IsfMealWindowSuggestionDTO {
     private boolean twinApplied;
     /** Where the proposals come from: "TWIN" or "HISTORY". */
     private String source;
+    /** Identifies the shown proposals; sent back on accept so that nothing unseen is applied. */
+    private String proposalToken;
 
     private List<WindowProposal> windows;
 

@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS twin_window_scales (
     ag_scale    DOUBLE PRECISION,
     isf_events  INTEGER          NOT NULL DEFAULT 0,
     ag_events   INTEGER          NOT NULL DEFAULT 0,
-    fitted_at   TIMESTAMP        NOT NULL,
+    fitted_at   TIMESTAMPTZ      NOT NULL,
     PRIMARY KEY (user_id, meal_window),
     CONSTRAINT fk_twin_window_scales_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

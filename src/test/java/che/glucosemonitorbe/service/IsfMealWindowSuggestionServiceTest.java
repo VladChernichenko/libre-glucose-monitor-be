@@ -129,7 +129,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -245,7 +245,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, true);
+        service.accept(userId, true, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -263,7 +263,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -284,7 +284,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, true);
+        service.accept(userId, true, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -301,7 +301,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubRatios(8.0, null, null, null);
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
@@ -339,7 +339,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, true);
+        service.accept(userId, true, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -359,7 +359,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
         when(suggestionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -391,7 +391,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubRatios(30.0, null, null, null);
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> service.accept(userId, true)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, true, null)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
@@ -424,7 +424,7 @@ class IsfMealWindowSuggestionServiceTest {
         assertThat(b.getProposedIsf()).isNull();
         assertThat(b.isHasData()).isFalse();
         assertThat(b.getImpliedGramsPerUnit()).isEqualTo(5.0);
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
@@ -436,7 +436,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(userSettingsService.getUserSettings(userId)).thenReturn(current);
         stubSaveMergesOver(current);
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         ArgumentCaptor<CoefficientVerification> cap = ArgumentCaptor.forClass(CoefficientVerification.class);
         verify(verificationRepository).saveAndFlush(cap.capture());
@@ -467,7 +467,7 @@ class IsfMealWindowSuggestionServiceTest {
     void acceptThatChangesNothingIsRefusedAndWritesNothing() {
         stubProposalEqualToCurrent();
 
-        assertThatThrownBy(() -> service.accept(userId, false))
+        assertThatThrownBy(() -> service.accept(userId, false, null))
                 .isInstanceOf(IllegalStateException.class).hasMessage("Nothing to apply");
 
         verify(userSettingsService, never()).saveUserSettings(any(), any());
@@ -480,7 +480,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubProposalEqualToCurrent();
         toggles.setCoefficientVerificationEnabled(false);
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         verify(userSettingsService).saveUserSettings(eq(userId), any());
         verify(suggestionRepository).save(any());
@@ -501,7 +501,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubOpenVerification(status);
         stubForBlockedAccept();
 
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
 
         verify(userSettingsService, never()).saveUserSettings(any(), any());
         verify(verificationRepository, never()).saveAndFlush(any());
@@ -518,7 +518,7 @@ class IsfMealWindowSuggestionServiceTest {
                 "duplicate key value violates unique constraint \"uq_coefficient_verifications_one_open\""));
 
         // An unchecked exception leaving accept() rolls the whole transaction back, settings included.
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
         verify(suggestionRepository, never()).save(any());
     }
 
@@ -531,7 +531,7 @@ class IsfMealWindowSuggestionServiceTest {
         when(verificationRepository.saveAndFlush(any()))
                 .thenThrow(new DataIntegrityViolationException("violates check constraint"));
 
-        assertThatThrownBy(() -> service.accept(userId, false))
+        assertThatThrownBy(() -> service.accept(userId, false, null))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -588,7 +588,7 @@ class IsfMealWindowSuggestionServiceTest {
         stubSettings(2.5, 10.0);
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
@@ -632,7 +632,7 @@ class IsfMealWindowSuggestionServiceTest {
 
         assertThat(b.getProposedIsf()).isNull();
         assertThat(b.isHasData()).isFalse();
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
@@ -666,7 +666,7 @@ class IsfMealWindowSuggestionServiceTest {
         assertThat(b.getProposedCsf()).isEqualTo(3.13);
 
         stubSaveMergesOver(settingsIsfCsf(2.5, 10.0));
-        service.accept(userId, true);
+        service.accept(userId, true, null);
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
         assertThat(cap.getValue().getIsfBreakfast()).isNull();

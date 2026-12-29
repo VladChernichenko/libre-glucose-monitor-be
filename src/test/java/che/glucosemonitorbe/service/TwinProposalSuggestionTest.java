@@ -177,7 +177,7 @@ class TwinProposalSuggestionTest {
             assertThat(w.getProposedIsf()).isNull();
             assertThat(w.getProposedGramsPerUnit()).isNull();
         });
-        assertThatThrownBy(() -> service.accept(userId, true)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, true, null)).isInstanceOf(IllegalStateException.class);
         verify(userSettingsService, never()).saveUserSettings(any(), any());
     }
 
@@ -211,7 +211,7 @@ class TwinProposalSuggestionTest {
     void acceptWithoutRatiosStillWritesTheCoefficientWithTheIsf() {
         twin(1.1, 1.1); // the ratio does not move, the coefficient does
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         UserSettingsDTO patch = savedPatch();
         assertThat(patch.getIsfBreakfast()).isEqualTo(2.2);
@@ -223,7 +223,7 @@ class TwinProposalSuggestionTest {
     void acceptWithoutRatiosAppliesACarbOnlyProposal() {
         twin(1.0, 1.25);
 
-        service.accept(userId, false);
+        service.accept(userId, false, null);
 
         assertThat(savedPatch().getCsfBreakfast()).isCloseTo(2.5, within(1e-9));
     }
@@ -275,7 +275,7 @@ class TwinProposalSuggestionTest {
         IsfMealWindowSuggestionDTO dto = service.getSuggestion(userId);
 
         assertThat(dto.getSuppressReason()).isEqualTo("verification");
-        assertThatThrownBy(() -> service.accept(userId, false)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.accept(userId, false, null)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
@@ -294,6 +294,82 @@ class TwinProposalSuggestionTest {
                 new CoefficientSet(2.8, null, null, null, 3.2, null, null, null)); // 8.75 g/U
 
         assertDropped(breakfast(service.getSuggestion(userId)));
+    }
+
+    @Test
+    void acceptOfTheShownProposalGoesThrough() {
+        twin(1.1, 1.0);
+        String token = service.getSuggestion(userId).getProposalToken();
+
+        service.accept(userId, false, token);
+
+        assertThat(savedPatch().getIsfBreakfast()).isEqualTo(2.2);
+    }
+
+    @Test
+    void refitBetweenGetAndAcceptIsRefused() {
+        twin(1.1, 1.0);
+        String token = service.getSuggestion(userId).getProposalToken();
+        twin(1.15, 1.0);
+
+        assertRefused(token);
+    }
+
+    @Test
+    void refitWithTheSameValuesIsAlsoRefused() {
+        twin(1.1, 1.0);
+        String token = service.getSuggestion(userId).getProposalToken();
+        twin(1.1, 1.0).setFittedAt(FITTED.plusDays(1));
+
+        assertRefused(token);
+    }
+
+    @Test
+    void coefficientsChangedBetweenGetAndAcceptAreRefused() {
+        twin(1.1, 1.0);
+        String token = service.getSuggestion(userId).getProposalToken();
+        settings(2.0, 2.5);
+
+        assertRefused(token);
+    }
+
+    @Test
+    void historyProposalsCarryATokenToo() {
+        toggles.setTwinProposalsEnabled(false);
+        twin(1.1, 1.0);
+        String token = service.getSuggestion(userId).getProposalToken();
+        settings(2.1, 2.0);
+
+        assertRefused(token);
+    }
+
+    @Test
+    void roundingNeverCrossesTheStepCap() {
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsOf(0.53, 1.39));
+        twin(1.5, 1.0); // 0.636 would round to 0.64
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(0.63);
+
+        twin(0.5, 1.0); // 0.424 would round to 0.42
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedIsf()).isEqualTo(0.43);
+    }
+
+    @Test
+    void ratioRoundingNeverCrossesTheStepCap() {
+        when(userSettingsService.getUserSettings(userId)).thenReturn(settingsOf(1.9, 5.0)); // 3.8 g/U
+        twin(1.0, 2.0); // 3.04 would round to 3.0
+
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isEqualTo(3.1);
+
+        twin(1.0, 0.5); // 4.56 would round to 4.6
+        assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isEqualTo(4.5);
+    }
+
+    private void assertRefused(String token) {
+        assertThatThrownBy(() -> service.accept(userId, true, token)).isInstanceOf(IllegalStateException.class);
+        verify(userSettingsService, never()).saveUserSettings(any(), any());
+        verify(verificationRepository, never()).saveAndFlush(any());
+        verify(suggestionRepository, never()).save(any());
     }
 
     private static void assertDropped(IsfMealWindowSuggestionDTO.WindowProposal w) {

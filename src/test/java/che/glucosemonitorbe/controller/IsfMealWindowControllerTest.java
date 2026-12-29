@@ -51,18 +51,24 @@ class IsfMealWindowControllerTest {
     @Test
     void acceptWithoutBodyAppliesIsfOnly() {
         controller.acceptSuggestion(auth, null);
-        verify(suggestionService).accept(id, false);
+        verify(suggestionService).accept(id, false, null);
+    }
+
+    @Test
+    void acceptPassesTheProposalToken() {
+        controller.acceptSuggestion(auth, new AcceptSuggestionRequest(null, "abc"));
+        verify(suggestionService).accept(id, false, "abc");
     }
 
     @Test
     void acceptWithIncludeRatiosPassesTrue() {
-        controller.acceptSuggestion(auth, new AcceptSuggestionRequest(true));
-        verify(suggestionService).accept(id, true);
+        controller.acceptSuggestion(auth, new AcceptSuggestionRequest(true, null));
+        verify(suggestionService).accept(id, true, null);
     }
 
     @Test
     void nothingToApplyIsAConflict() {
-        doThrow(new IllegalStateException("Nothing to apply")).when(suggestionService).accept(id, false);
+        doThrow(new IllegalStateException("Nothing to apply")).when(suggestionService).accept(id, false, null);
         assertThatThrownBy(() -> controller.acceptSuggestion(auth, null))
                 .isInstanceOfSatisfying(ResponseStatusException.class,
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
