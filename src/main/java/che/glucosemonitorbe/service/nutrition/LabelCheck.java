@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.service.nutrition;
 
 import che.glucosemonitorbe.ai.QwenGatewayService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 
@@ -28,13 +29,15 @@ final class LabelCheck {
 
     private LabelCheck() {}
 
-    /** The agreed values, or {@link StatedNutrition#UNREADABLE}. */
+    /** The agreed values, null when both reads find no table, or {@link StatedNutrition#UNREADABLE}. */
     static StatedNutrition read(QwenGatewayService gateway, ObjectMapper mapper, List<String> images, String food) {
         String prompt = PROMPT.formatted(food.replace('"', '\''));
         CompletableFuture<StatedNutrition> first = CompletableFuture.supplyAsync(() -> once(gateway, mapper, images, prompt));
         StatedNutrition second = once(gateway, mapper, images, prompt);
         StatedNutrition a = first.join();
-        if (a == StatedNutrition.UNREADABLE || second == StatedNutrition.UNREADABLE || !same(a, second)) {
+        if (a == null && second == null) return null; // nothing printed: an ordinary photo of food
+        if (a == null || second == null || a == StatedNutrition.UNREADABLE || second == StatedNutrition.UNREADABLE
+                || !same(a, second)) {
             log.warn("Label of '{}' not trusted: first={} second={}", food, a, second);
             return StatedNutrition.UNREADABLE;
         }
@@ -45,7 +48,9 @@ final class LabelCheck {
                                         String prompt) {
         try {
             String raw = gateway.analyzeLabelSync(images, prompt);
-            return LabelReader.read(mapper.readTree(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1)));
+            JsonNode table = mapper.readTree(raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+            JsonNode columns = table.path("columns");
+            return columns.isArray() && columns.isEmpty() ? null : LabelReader.read(table);
         } catch (Exception e) {
             log.warn("Label read failed: {}", e.getMessage());
             return StatedNutrition.UNREADABLE;

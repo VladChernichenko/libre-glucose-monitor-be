@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -38,6 +39,21 @@ class LabelCheckTest {
     @Test
     void refusesWhenTheReadsDiffer() throws Exception {
         when(gateway.analyzeLabelSync(any(), anyString())).thenReturn(SHAKE, MADE_UP);
+        assertSame(StatedNutrition.UNREADABLE, read());
+    }
+
+    private static final String NO_TABLE = "{\"netGrams\":0,\"columns\":[]}";
+
+    /** A plate of pizza: the first model may still announce a label, both label reads find none. */
+    @Test
+    void aPhotoWithoutATableHasNoLabelAtAll() throws Exception {
+        when(gateway.analyzeLabelSync(any(), anyString())).thenReturn(NO_TABLE, NO_TABLE);
+        assertNull(read());
+    }
+
+    @Test
+    void refusesWhenOnlyOneReadSeesATable() throws Exception {
+        when(gateway.analyzeLabelSync(any(), anyString())).thenReturn(SHAKE, NO_TABLE);
         assertSame(StatedNutrition.UNREADABLE, read());
     }
 
