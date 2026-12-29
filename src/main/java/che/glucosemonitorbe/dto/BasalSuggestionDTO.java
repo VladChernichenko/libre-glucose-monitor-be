@@ -1,0 +1,29 @@
+package che.glucosemonitorbe.dto;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * Advice on the long-acting insulin dose, from the user's last clean nights.
+ *
+ * @param show          whether the app shows the card now; false in stage COEFFICIENTS and for 3 days
+ *                      after an accept or dismiss
+ * @param stage         BASAL while the long-acting dose comes first, else COEFFICIENTS
+ * @param cleanNights   0-3: how many of the latest clean nights in a row agree
+ * @param blockers      why nights among the last three did not count: late_meal_or_dose, activity,
+ *                      sensor_gap, sick, no_basal_dose; empty once three agree
+ * @param verdict       FLAT, RISING or FALLING once three nights agree; else null
+ * @param currentUnits  the dose the last counted night ran on; null without one
+ * @param proposedUnits the dose to try; null when there is none to propose, which with RISING means a
+ *                      recent low rules an increase out, and with FALLING that the dose is already 1 U
+ * @param nights        the latest clean nights, newest first, at most three
+ */
+public record BasalSuggestionDTO(boolean show, String stage, int cleanNights, List<String> blockers,
+                                 String verdict, Double currentUnits, Integer proposedUnits, List<Night> nights) {
+
+    /** @param date the evening the night began on */
+    public record Night(@JsonFormat(pattern = "yyyy-MM-dd") LocalDate date, String verdict,
+                        double startMmol, double endMmol, double hours) {}
+}

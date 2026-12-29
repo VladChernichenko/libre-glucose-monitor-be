@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.basal.BasalSuggestionService;
 import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
@@ -35,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -64,7 +66,8 @@ class IsfMealWindowSuggestionServiceTest {
         service = new IsfMealWindowSuggestionService(
                 profileService, userSettingsService, twinRepository, suggestionRepository,
                 carbRatioProfileService, toggles, verificationRepository,
-                new TwinProposalSource(twinRepository, windowScaleRepository, toggles));
+                new TwinProposalSource(twinRepository, windowScaleRepository, toggles),
+                mock(BasalSuggestionService.class));
         stubRatios(null, null, null, null);
     }
 

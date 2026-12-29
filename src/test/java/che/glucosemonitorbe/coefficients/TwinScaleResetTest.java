@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.coefficients;
 
+import che.glucosemonitorbe.basal.BasalSuggestionService;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.IsfMealWindowDTO;
@@ -148,7 +149,8 @@ class TwinScaleResetTest {
                 .historyDays(14).minWeightedSamples(7.0).build());
         new IsfMealWindowSuggestionService(profile, settingsService, twinRepository,
                 mock(IsfMealWindowSuggestionRepository.class), mock(CarbRatioMealWindowProfileService.class), toggles,
-                verificationRepository, new TwinProposalSource(twinRepository, windowRepository, toggles))
+                verificationRepository, new TwinProposalSource(twinRepository, windowRepository, toggles),
+                mock(BasalSuggestionService.class))
                 .accept(userId, true, null);
     }
 

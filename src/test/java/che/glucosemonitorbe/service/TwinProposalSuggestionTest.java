@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.basal.BasalSuggestionService;
 import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
@@ -58,6 +59,7 @@ class TwinProposalSuggestionTest {
     @Mock private CarbRatioMealWindowProfileService carbRatioProfileService;
     @Mock private CoefficientVerificationRepository verificationRepository;
     @Mock private TwinWindowScaleRepository windowScaleRepository;
+    @Mock private BasalSuggestionService basalService;
 
     private final FeatureToggleConfig toggles = new FeatureToggleConfig();
     private final UUID userId = UUID.randomUUID();
@@ -71,7 +73,7 @@ class TwinProposalSuggestionTest {
         toggles.setGammaAbsorptionEnabled(true);
         service = new IsfMealWindowSuggestionService(profileService, userSettingsService, twinRepository,
                 suggestionRepository, carbRatioProfileService, toggles, verificationRepository,
-                new TwinProposalSource(twinRepository, windowScaleRepository, toggles));
+                new TwinProposalSource(twinRepository, windowScaleRepository, toggles), basalService);
         // History would propose ISF 3.0 and 6 g/U in every window.
         when(profileService.getProfile(userId)).thenReturn(IsfMealWindowProfileResponse.builder()
                 .windows(Arrays.stream(MealWindow.values()).map(w -> IsfMealWindowDTO.builder()
@@ -363,6 +365,57 @@ class TwinProposalSuggestionTest {
 
         twin(1.0, 0.5); // 4.56 would round to 4.6
         assertThat(breakfast(service.getSuggestion(userId)).getProposedGramsPerUnit()).isEqualTo(4.5);
+    }
+
+    @Test
+    void isfProposalsSuppressedWhileBasalWrong() {
+        twin(1.1, 1.0);
+        when(basalService.holdsBackCoefficients(userId)).thenReturn(true);
+
+        IsfMealWindowSuggestionDTO dto = service.getSuggestion(userId);
+
+        assertThat(dto.isShow()).isFalse();
+        assertThat(dto.getSuppressReason()).isEqualTo("basal_first");
+        assertThat(dto.getApplyBlockedReason()).isEqualTo("basal_first");
+        assertRefused(dto.getProposalToken());
+        assertRefused(null);
+    }
+
+    @Test
+    void failedFitFallsBackToBasalStage() {
+        twin(1.1, 1.2).setApplied(false);
+        when(basalService.holdsBackCoefficients(userId)).thenReturn(true);
+
+        assertNoProposals("basal_first");
+    }
+
+    @Test
+    void anOpenVerificationIsReportedBeforeBasal() {
+        twin(1.1, 1.0);
+        when(basalService.holdsBackCoefficients(userId)).thenReturn(true);
+        when(verificationRepository.findFirstByUserIdAndStatusIn(
+                userId, List.of(Status.RUNNING, Status.AWAITING_DECISION)))
+                .thenReturn(Optional.of(CoefficientVerification.builder().status(Status.RUNNING).build()));
+
+        assertThat(service.getSuggestion(userId).getSuppressReason()).isEqualTo("verification");
+    }
+
+    @Test
+    void basalFailureHoldsProposalsBackAndKeepsTheEndpoint() {
+        twin(1.1, 1.0);
+        when(basalService.holdsBackCoefficients(userId)).thenThrow(new IllegalArgumentException("boom"));
+
+        assertThat(service.getSuggestion(userId).getSuppressReason()).isEqualTo("basal_first");
+        assertRefused(null);
+    }
+
+    @Test
+    void flagOffNeverAsksAboutBasal() {
+        toggles.setTwinProposalsEnabled(false);
+        twin(1.1, 1.0);
+
+        assertThat(service.getSuggestion(userId).isShow()).isTrue();
+        verifyNoInteractions(basalService);
     }
 
     private void assertRefused(String token) {
