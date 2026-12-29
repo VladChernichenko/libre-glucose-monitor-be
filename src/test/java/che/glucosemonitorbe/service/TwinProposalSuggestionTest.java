@@ -82,7 +82,7 @@ class TwinProposalSuggestionTest {
         when(carbRatioProfileService.getProfile(userId)).thenReturn(Arrays.stream(MealWindow.values())
                 .map(w -> new CarbRatioWindowEstimate(w, 6.0, 6)).toList());
         settings(2.0, 2.0); // ISF 2.0, CSF 2.0 -> 10 g/U
-        when(windowScaleRepository.findByUserId(userId)).thenReturn(List.of());
+        evidence(FITTED); // enough events for the day-wide scales, no window with its own
         when(suggestionRepository.findById(userId)).thenReturn(Optional.empty());
     }
 
@@ -124,7 +124,7 @@ class TwinProposalSuggestionTest {
     @Test
     void rowsOfAnotherFitAreIgnored() {
         twin(1.1, 1.0);
-        rows(row(MealWindow.BREAKFAST, 0.9, 1.2, FITTED.minusDays(1)));
+        rows(row(MealWindow.BREAKFAST, 0.9, 1.2, FITTED.minusDays(1)), row(MealWindow.LUNCH, null, null, FITTED));
 
         var b = breakfast(service.getSuggestion(userId));
 
@@ -145,6 +145,46 @@ class TwinProposalSuggestionTest {
             assertThat(w.getProposedIsf()).isNull();
             assertThat(w.getProposedGramsPerUnit()).isNull();
             assertThat(w.isRatioHasData()).isFalse();
+        });
+    }
+
+    @Test
+    void dayWideIsfNeedsThreeEventsInTotal() {
+        twin(0.8, 1.25);
+        rows(events(MealWindow.BREAKFAST, 1, 2), events(MealWindow.LUNCH, 1, 1));
+
+        assertThat(service.getSuggestion(userId).getWindows()).allSatisfy(w -> {
+            assertThat(w.getProposedIsf()).isNull();
+            assertThat(w.getProposedGramsPerUnit()).isEqualTo(8.0);
+        });
+
+        rows(events(MealWindow.BREAKFAST, 2, 2), events(MealWindow.LUNCH, 1, 1));
+        assertThat(window(service.getSuggestion(userId), MealWindow.NIGHT).getProposedIsf()).isEqualTo(1.6);
+    }
+
+    @Test
+    void dayWideCarbScaleNeedsThreeEventsInTotal() {
+        twin(0.8, 1.25);
+        rows(events(MealWindow.DINNER, 3, 2));
+
+        // Without the carb scale the coefficient stays and the ratio follows the ISF.
+        assertThat(service.getSuggestion(userId).getWindows()).allSatisfy(w -> {
+            assertThat(w.getProposedIsf()).isEqualTo(1.6);
+            assertThat(w.getProposedGramsPerUnit()).isNull();
+        });
+    }
+
+    @Test
+    void noRowsOfThisFitMeanNoDayWideProposal() {
+        twin(0.8, 1.25);
+        evidence(FITTED.minusDays(1));
+
+        IsfMealWindowSuggestionDTO dto = service.getSuggestion(userId);
+
+        assertThat(dto.getSuppressReason()).isEqualTo("no_material_change");
+        assertThat(dto.getWindows()).allSatisfy(w -> {
+            assertThat(w.getProposedIsf()).isNull();
+            assertThat(w.getProposedGramsPerUnit()).isNull();
         });
     }
 
@@ -322,6 +362,7 @@ class TwinProposalSuggestionTest {
         twin(1.1, 1.0);
         String token = service.getSuggestion(userId).getProposalToken();
         twin(1.1, 1.0).setFittedAt(FITTED.plusDays(1));
+        evidence(FITTED.plusDays(1));
 
         assertRefused(token);
     }
@@ -469,6 +510,18 @@ class TwinProposalSuggestionTest {
                 .absorptionModel(AbsorptionModel.GAMMA.name()).isfScale(isfScale).agScale(agScale).build();
         when(twinRepository.findByUserId(userId)).thenReturn(Optional.of(twin));
         return twin;
+    }
+
+    private void evidence(LocalDateTime fittedAt) {
+        rows(Arrays.stream(MealWindow.values())
+                .map(w -> TwinWindowScale.builder().userId(userId).mealWindow(w).isfEvents(1).agEvents(1)
+                        .fittedAt(fittedAt).build())
+                .toArray(TwinWindowScale[]::new));
+    }
+
+    private TwinWindowScale events(MealWindow w, int isfEvents, int agEvents) {
+        return TwinWindowScale.builder().userId(userId).mealWindow(w).isfEvents(isfEvents).agEvents(agEvents)
+                .fittedAt(FITTED).build();
     }
 
     private void rows(TwinWindowScale... rows) {

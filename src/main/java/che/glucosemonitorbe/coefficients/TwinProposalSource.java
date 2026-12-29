@@ -6,6 +6,7 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.TwinWindowScale;
 import che.glucosemonitorbe.entity.UserDigitalTwin;
 import che.glucosemonitorbe.hovorka.AbsorptionModel;
+import che.glucosemonitorbe.hovorka.learning.WindowScaleFitter;
 import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import che.glucosemonitorbe.service.IsfMealWindowSuggestionService;
@@ -21,7 +22,9 @@ import java.util.stream.Collectors;
 
 /**
  * ISF and carb-ratio proposals from the digital twin: a window's own scale from the last nightly fit,
- * else the day-wide one, converted with {@link TwinConversion}.
+ * else the day-wide one, converted with {@link TwinConversion}. A day-wide scale is used only when the
+ * windows of that fit hold {@link WindowScaleFitter#MIN_EVENTS} distinct reliable events of its kind
+ * between them: the day-wide fit itself asks for none.
  */
 @Component
 @RequiredArgsConstructor
@@ -31,7 +34,7 @@ public class TwinProposalSource {
      * @param isf          the proposed ISF; null when there is no ISF data for the window
      * @param gramsPerUnit the proposed ratio; null without carb data or a current coefficient
      * @param csf          the coefficient behind {@code gramsPerUnit}; null together with it
-     * @param isfEvents    events behind the window's own ISF scale; 0 when it has none
+     * @param isfEvents    distinct reliable corrections in the window, whether or not it has its own scale
      * @param agEvents     as {@code isfEvents}, for the carb scale
      */
     public record TwinProposal(Double isf, Double gramsPerUnit, Double csf, int isfEvents, int agEvents) {}
@@ -64,11 +67,14 @@ public class TwinProposalSource {
         Map<MealWindow, TwinWindowScale> rows = windowScaleRepository.findByUserId(twin.getUserId()).stream()
                 .filter(r -> twin.getFittedAt().isEqual(r.getFittedAt()))
                 .collect(Collectors.toMap(TwinWindowScale::getMealWindow, Function.identity()));
+        // Each event falls in one window, so the windows' counts add up to the day's.
+        Double dayIsf = dayWide(twin.getIsfScale(), rows.values().stream().mapToInt(TwinWindowScale::getIsfEvents).sum());
+        Double dayAg = dayWide(twin.getAgScale(), rows.values().stream().mapToInt(TwinWindowScale::getAgEvents).sum());
         Map<MealWindow, TwinProposal> out = new EnumMap<>(MealWindow.class);
         for (MealWindow w : MealWindow.values()) {
             TwinWindowScale row = rows.get(w);
-            Double isfScale = row != null && row.getIsfScale() != null ? row.getIsfScale() : dayWide(twin.getIsfScale());
-            Double agScale = row != null && row.getAgScale() != null ? row.getAgScale() : dayWide(twin.getAgScale());
+            Double isfScale = row != null && row.getIsfScale() != null ? row.getIsfScale() : dayIsf;
+            Double agScale = row != null && row.getAgScale() != null ? row.getAgScale() : dayAg;
             if (isfScale == null && agScale == null) continue;
             TwinConversion.Converted c = TwinConversion.convert(currentIsf(settings, w), settings.getCsf(w),
                     isfScale == null ? 1.0 : isfScale, agScale == null ? 1.0 : agScale,
@@ -82,9 +88,9 @@ public class TwinProposalSource {
         return out;
     }
 
-    /** A day-wide scale of exactly 1.0 is what the fit leaves without data. */
-    private static Double dayWide(Double scale) {
-        return scale == null || scale == 1.0 ? null : scale;
+    /** Null without enough events, or at exactly 1.0, which is what the fit leaves without data. */
+    private static Double dayWide(Double scale, int events) {
+        return events < WindowScaleFitter.MIN_EVENTS || scale == null || scale == 1.0 ? null : scale;
     }
 
     private static double currentIsf(UserSettingsDTO settings, MealWindow w) {
