@@ -82,8 +82,8 @@ final class CoefficientBacktestData {
     private LocalDateTime settingsUpdatedAt;
     /** All of the account's snapshots, excluded ones included, oldest first. */
     final List<ForecastSnapshot> snapshots = new ArrayList<>();
-    private final Map<UUID, Note> notes = new LinkedHashMap<>();
-    private final List<CgmReading> cgm = new ArrayList<>();
+    final Map<UUID, Note> notes = new LinkedHashMap<>();
+    final List<CgmReading> cgm = new ArrayList<>();
     private final List<String> notModelled = new ArrayList<>();
     GlucoseCalculationsService calculations;
     private ForecastSnapshotService snapshotService;
@@ -92,8 +92,11 @@ final class CoefficientBacktestData {
     private final Map<Long, Instant> readingStoredAt = new LinkedHashMap<>();
     private final Map<UUID, String> modelVersions = new LinkedHashMap<>();
     private final List<Instant> noteDeletions = new ArrayList<>();
-    private UserSettingsService settingsService;
-    private final NoteRepository noteRepository = mock(NoteRepository.class);
+    UserSettingsService settingsService;
+    final NoteRepository noteRepository = mock(NoteRepository.class);
+    CgmReadingRepository readings;
+    FeatureToggleConfig toggles;
+    UserInsulinPreferencesService prefs;
 
     private CoefficientBacktestData(UUID userId, String username) {
         this.userId = userId;
@@ -246,14 +249,14 @@ final class CoefficientBacktestData {
         StandardEnvironment env = new StandardEnvironment();
         new YamlPropertySourceLoader().load("app", new FileSystemResource("src/main/resources/application.yml"))
                 .forEach(env.getPropertySources()::addLast);
-        FeatureToggleConfig toggles = Binder.get(env).bind("app.features", FeatureToggleConfig.class).get();
+        toggles = Binder.get(env).bind("app.features", FeatureToggleConfig.class).get();
 
         settingsService = mock(UserSettingsService.class);
         when(settingsService.getUserSettings(any())).thenReturn(settings);
-        UserInsulinPreferencesService prefs = insulinPreferences(c, toggles);
+        prefs = insulinPreferences(c, toggles);
 
         noteRepository(noteRepository);
-        CgmReadingRepository readings = mock(CgmReadingRepository.class);
+        readings = mock(CgmReadingRepository.class);
         when(readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(eq(userId), anyLong(), anyLong()))
                 .thenAnswer(inv -> between(inv.getArgument(1), inv.getArgument(2)));
 
