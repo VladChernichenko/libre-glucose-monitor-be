@@ -473,6 +473,7 @@ public class DigitalTwinCalibrationService {
         // The label is the user's own statement that this dose was a correction; the engine still
         // checks the reading at dose time before trusting it for the ISF fit.
         event = event.withInsulinCode(n.getInsulinCode());
+        if (n.isActivity()) event = event.asActivity(n.getDurationMin() == null ? 0 : n.getDurationMin());
         return n.isCorrectionBolus() ? event.asCorrection() : event;
     }
 

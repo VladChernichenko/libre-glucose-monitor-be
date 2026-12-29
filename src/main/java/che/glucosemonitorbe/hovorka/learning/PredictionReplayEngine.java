@@ -4,6 +4,7 @@ import che.glucosemonitorbe.domain.CarbsEntry;
 import che.glucosemonitorbe.domain.FoodFactor;
 import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.InsulinDose;
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.domain.RescueCarbProfile;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
@@ -51,6 +52,13 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
     /** Minutes of CGM history the anchor trend is taken over. */
     private static final int TREND_WINDOW_MIN = 15;
 
+    // Reliable events (see reliableEvent): how long a dose or meal counts as acting on an anchor,
+    // how long activity disturbs it, how far a meal's separate bolus may sit, the longest sensor gap.
+    private static final long ACTIVE_MS = 3 * 3600_000L;
+    private static final long ACTIVITY_LOOKBACK_MS = 6 * 3600_000L;
+    private static final long MEAL_BOLUS_TOLERANCE_MS = 30 * 60_000L;
+    private static final long MAX_CGM_GAP_MS = 20 * 60_000L;
+
     /** CGM reading in the replay window. */
     public record Reading(long epochMs, double mmol) {}
 
@@ -71,12 +79,21 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
      * <p>{@code correction} marks a bolus the user logged as a correction (no carbs). Only such
      * doses, taken at a high reading, are trusted to identify insulin sensitivity - see
      * {@link Regime#CORRECTION}. {@code insulinCode} is the catalog code of the insulin the dose
-     * was, or null when the note does not record one.
+     * was, or null when the note does not record one. {@code activityMin} is non-null for a logged
+     * activity: its duration, 0 when unrecorded. It only marks anchors, the predictor never reads it.
      */
     public record Event(long epochMs, double carbs, double insulin, boolean longActing,
                         double protein, double fat, double fiber, boolean rescue, double gi,
                         boolean correction, String insulinCode,
-                        List<FoodShare> foodShares) {
+                        List<FoodShare> foodShares, Integer activityMin) {
+
+        /** An event that is not an activity. */
+        public Event(long epochMs, double carbs, double insulin, boolean longActing,
+                     double protein, double fat, double fiber, boolean rescue, double gi,
+                     boolean correction, String insulinCode, List<FoodShare> foodShares) {
+            this(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, foodShares, null);
+        }
 
         /** An event with no food shares. */
         public Event(long epochMs, double carbs, double insulin, boolean longActing,
@@ -111,25 +128,31 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
          *  no macros and no food shares, as the live path sets none then. */
         public Event withoutNutrition() {
             return new Event(epochMs, carbs, insulin, longActing, 0.0, 0.0, 0.0, rescue, 0.0,
-                    correction, insulinCode, List.of());
+                    correction, insulinCode, List.of(), activityMin);
         }
 
         /** The same event, marked as a bolus the user logged as a correction. */
         public Event asCorrection() {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    true, insulinCode, foodShares);
+                    true, insulinCode, foodShares, activityMin);
         }
 
         /** The same event, recording which insulin the dose was. */
         public Event withInsulinCode(String code) {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    correction, code, foodShares);
+                    correction, code, foodShares, activityMin);
         }
 
         /** The same event, recording which foods (and how many carbs of each) the meal was. */
         public Event withFoodShares(List<FoodShare> shares) {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    correction, insulinCode, shares == null ? List.of() : shares);
+                    correction, insulinCode, shares == null ? List.of() : shares, activityMin);
+        }
+
+        /** The same event, recording that it was physical activity of this many minutes. */
+        public Event asActivity(int minutes) {
+            return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, foodShares, minutes);
         }
     }
 
@@ -192,7 +215,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
     private record AnchorContext(
             double g0, LocalDateTime now,
             List<CarbsEntry> carbs, List<InsulinDose> insulin, List<String> insulinCodes,
-            List<Note> longActing, Regime regime, HovorkaParameters params, double trend) {}
+            List<Note> longActing, Regime regime, HovorkaParameters params, double trend,
+            MealWindow window, Long eventMs) {}
 
     /**
      * @param predicted  a predictor wired with {@link PredictionResidualProvider#NONE} (raw model)
@@ -327,7 +351,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
             double predicted = pt.getRawPredictedGlucose() != null
                     ? pt.getRawPredictedGlucose() : pt.getPredictedGlucose();
             out.add(new AnchorSample(h, predicted, actual, a.g0(),
-                    a.regime(), pt.getTimestamp().getHour()));
+                    a.regime(), pt.getTimestamp().getHour(), a.window(), a.eventMs()));
         }
         return out;
     }
@@ -437,8 +461,60 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         // over the preceding reading window. 0 when there is no earlier reading to take it from.
         Double before = nearest(cgmT, cgmG, t0 - TREND_WINDOW_MIN * 60_000L, cfg.alignToleranceMs);
         double trend = before == null ? 0.0 : (g0 - before) / TREND_WINDOW_MIN;
+        Long eventMs = reliableEvent(t0, regime, events);
+        MealWindow window = eventMs == null ? null
+                : MealWindow.fromTimestamp(toLdt(eventMs, userZone)).orElse(null);
         return new AnchorContext(g0, now, carbs, insulin, insulinCodes, longActing, regime,
-                baseParams, trend);
+                baseParams, trend, window, eventMs);
+    }
+
+    // -- Reliable events ---------------------------------------------------------
+
+    /**
+     * Time of the dose a per-window scale may be fitted from at this anchor: the trusted correction,
+     * or the bolus of the meal, latest up to {@code t0} and else first after it. Null in any other
+     * regime, and when activity, a hypo treatment or a sensor gap disturbs the anchor's data.
+     */
+    private Long reliableEvent(long t0, Regime regime, List<Event> events) {
+        if (regime != Regime.CORRECTION && regime != Regime.MEAL) return null;
+        long end = t0 + cfg.horizonMin * 60_000L;
+        Event driver = null;
+        for (Event n : events) {
+            if (n.activityMin() != null && n.epochMs() <= end
+                    && n.epochMs() + n.activityMin() * 60_000L >= t0 - ACTIVITY_LOOKBACK_MS) return null;
+            boolean near = n.epochMs() >= t0 - ACTIVE_MS && n.epochMs() <= end;
+            if (!near || n.longActing()) continue;
+            if (n.rescue()) return null;
+            boolean drives = regime == Regime.MEAL ? n.carbs() > 0 : n.insulin() > 0;
+            if (drives && (driver == null || n.epochMs() <= t0)) driver = n;
+        }
+        if (driver == null) return null;
+        Long dose = driver.insulin() > 0 ? Long.valueOf(driver.epochMs()) : separateBolus(driver, events);
+        if (dose == null || hasCgmGap(Math.min(t0, dose), end)) return null;
+        return dose;
+    }
+
+    /** The first carb-free rapid bolus logged around a meal that carries no insulin itself. */
+    private static Long separateBolus(Event meal, List<Event> events) {
+        for (Event n : events) {
+            if (!n.longActing() && n.insulin() > 0 && n.carbs() == 0
+                    && Math.abs(n.epochMs() - meal.epochMs()) <= MEAL_BOLUS_TOLERANCE_MS) {
+                return n.epochMs();
+            }
+        }
+        return null;
+    }
+
+    /** Whether the sensor was silent for more than {@link #MAX_CGM_GAP_MS} within {@code [from, to]}. */
+    private boolean hasCgmGap(long from, long to) {
+        long last = from;
+        for (long t : cgmT) {
+            if (t < from) continue;
+            if (t > to) break;
+            if (t - last > MAX_CGM_GAP_MS) return true;
+            last = t;
+        }
+        return to - last > MAX_CGM_GAP_MS;
     }
 
     // -- Parameter helpers -------------------------------------------------------
