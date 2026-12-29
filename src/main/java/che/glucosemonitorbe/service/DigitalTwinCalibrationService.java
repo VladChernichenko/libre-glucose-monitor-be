@@ -180,7 +180,8 @@ public class DigitalTwinCalibrationService {
         }
         // Down-weight (exclude) windows the user's log doesn't explain, so an unlogged/mis-logged event
         // can't bias the fit - unless doing so would starve the fit of data.
-        cgm = excludeFlaggedWindows(userId, cgm, userZone);
+        List<PredictionReplayEngine.TimeRange> flagged = flaggedWindows(userId, userZone);
+        cgm = excludeFlaggedWindows(userId, cgm, flagged);
 
         // Sick time (and its 6 h tail) is never learned from: sick-day resistance would otherwise be
         // remembered as normal. Unconditional - too little healthy data means no fit at all.
@@ -238,6 +239,7 @@ public class DigitalTwinCalibrationService {
         cfg.basalDurationHours = insulinPrefsService.getLongActingDurationHours(userId);
         cfg.curveByCode = insulinPrefsService.rapidCurveByCode(userId);
         if (foodFactors) cfg.foodFactors = foodResponseService.appliedFactors(userId);
+        cfg.unexplained = flagged;
         PredictionReplayEngine train = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, trainCgm, events, cfg, activity, userZone);
         PredictionReplayEngine val = new PredictionReplayEngine(
@@ -406,44 +408,43 @@ public class DigitalTwinCalibrationService {
     }
 
     /**
-     * Remove CGM readings inside an OPEN/CONFIRMED glycemic-event window, so calibration doesn't learn
-     * from a window the user's log can't explain. Falls back to the full set when the exclusion would
-     * drop below {@link #MIN_CGM_READINGS} (fitting on that data beats not fitting at all).
-     * Dawn-phenomenon windows are kept: they are systematic, repeatable patterns that the residual-bias
-     * model should learn, not ignore.
+     * The spans of the user's OPEN/CONFIRMED glycemic events: what their log can't explain. Dawn
+     * windows are left out: they are systematic, repeatable patterns that the residual-bias model
+     * should learn, not ignore.
+     */
+    private List<PredictionReplayEngine.TimeRange> flaggedWindows(UUID userId, java.time.ZoneId userZone) {
+        if (!featureToggleConfig.isGlycemicEventDetectionEnabled()) return List.of();
+        // Flag windows are stored in the user's local wall clock (GlycemicEventScanService runs on
+        // that clock), so convert with the same zone rather than assuming UTC.
+        return glycemicEventRepository
+                .findByUserIdAndStateIn(userId, List.of(GlycemicEvent.State.OPEN, GlycemicEvent.State.CONFIRMED))
+                .stream()
+                .filter(f -> f.getCategory() != GlycemicEvent.Category.DAWN_PHENOMENON)
+                .map(f -> new PredictionReplayEngine.TimeRange(
+                        PredictionReplayEngine.toEpochMs(f.getWindowStart(), userZone),
+                        PredictionReplayEngine.toEpochMs(f.getWindowEnd(), userZone)))
+                .toList();
+    }
+
+    /**
+     * Remove CGM readings inside a flagged window, so calibration doesn't learn from it. Falls back to
+     * the full set when the exclusion would drop below {@link #MIN_CGM_READINGS} (fitting on that data
+     * beats not fitting at all); such windows still carry no reliable event.
      */
     private List<PredictionReplayEngine.Reading> excludeFlaggedWindows(
-            UUID userId, List<PredictionReplayEngine.Reading> cgm, java.time.ZoneId userZone) {
-        if (!featureToggleConfig.isGlycemicEventDetectionEnabled()) return cgm;
-        List<GlycemicEvent> flags = glycemicEventRepository.findByUserIdAndStateIn(
-                userId, List.of(GlycemicEvent.State.OPEN, GlycemicEvent.State.CONFIRMED));
-        // Dawn is a systematic, repeatable pattern: ResidualBiasModel should learn it, not ignore it.
-        flags = flags.stream().filter(f -> f.getCategory() != GlycemicEvent.Category.DAWN_PHENOMENON).toList();
-        if (flags.isEmpty()) return cgm;
-
-        long[][] intervals = new long[flags.size()][2];
-        for (int i = 0; i < flags.size(); i++) {
-            // Flag windows are stored in the user's local wall clock (GlycemicEventScanService
-            // runs on that clock), so convert with the same zone rather than assuming UTC.
-            intervals[i][0] = PredictionReplayEngine.toEpochMs(flags.get(i).getWindowStart(), userZone);
-            intervals[i][1] = PredictionReplayEngine.toEpochMs(flags.get(i).getWindowEnd(), userZone);
-        }
-        List<PredictionReplayEngine.Reading> kept = new ArrayList<>(cgm.size());
-        for (PredictionReplayEngine.Reading r : cgm) {
-            boolean flagged = false;
-            for (long[] iv : intervals) {
-                if (r.epochMs() >= iv[0] && r.epochMs() <= iv[1]) { flagged = true; break; }
-            }
-            if (!flagged) kept.add(r);
-        }
+            UUID userId, List<PredictionReplayEngine.Reading> cgm, List<PredictionReplayEngine.TimeRange> flagged) {
+        if (flagged.isEmpty()) return cgm;
+        List<PredictionReplayEngine.Reading> kept = cgm.stream()
+                .filter(r -> flagged.stream().noneMatch(f -> r.epochMs() >= f.fromMs() && r.epochMs() <= f.toMs()))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (kept.size() == cgm.size()) return cgm;
         if (kept.size() < MIN_CGM_READINGS) {
             log.debug("User {}: excluding {} flagged window(s) would drop below {} readings - "
-                    + "calibrating without exclusion", userId, flags.size(), MIN_CGM_READINGS);
+                    + "calibrating without exclusion", userId, flagged.size(), MIN_CGM_READINGS);
             return cgm;
         }
         log.info("User {}: excluded {} CGM reading(s) in {} flagged glycemic-event window(s) from calibration",
-                userId, cgm.size() - kept.size(), flags.size());
+                userId, cgm.size() - kept.size(), flagged.size());
         return kept;
     }
 

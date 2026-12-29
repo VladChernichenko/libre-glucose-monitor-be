@@ -52,13 +52,6 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
     /** Minutes of CGM history the anchor trend is taken over. */
     private static final int TREND_WINDOW_MIN = 15;
 
-    // Reliable events (see reliableEvent): how long a dose or meal counts as acting on an anchor,
-    // how long activity disturbs it, how far a meal's separate bolus may sit, the longest sensor gap.
-    private static final long ACTIVE_MS = 3 * 3600_000L;
-    private static final long ACTIVITY_LOOKBACK_MS = 6 * 3600_000L;
-    private static final long MEAL_BOLUS_TOLERANCE_MS = 30 * 60_000L;
-    private static final long MAX_CGM_GAP_MS = 20 * 60_000L;
-
     /** CGM reading in the replay window. */
     public record Reading(long epochMs, double mmol) {}
 
@@ -156,6 +149,9 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         }
     }
 
+    /** A closed span of time [epoch ms]. */
+    public record TimeRange(long fromMs, long toMs) {}
+
     /** Replay configuration. */
     public static final class Config {
         /** Prediction horizon per anchor [min]. Shorter than the live 4-8 h path keeps the fit fast
@@ -185,6 +181,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         public int[]  sampleHorizons  = {30, 60, 90, 120};
         /** Per-food speed/strength factors applied to every meal's food shares; empty = none. */
         public Map<String, FoodFactor> foodFactors = Map.of();
+        /** Spans the user's log does not explain; anchors touching one carry no reliable event. */
+        public List<TimeRange> unexplained = List.of();
     }
 
     private final HovorkaGlucosePredictionService predictor;
@@ -207,6 +205,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
 
     private final long[] cgmT;
     private final double[] cgmG;
+    private final ReliableEvents reliableEvents;
     private final List<AnchorContext> anchors;
     /** Events sorted by time, kept so an anchor can be assembled at any instant (see {@link #replayAt}). */
     private final List<Event> sortedEvents;
@@ -272,6 +271,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         sorted.sort((a, b) -> Long.compare(a.epochMs(), b.epochMs()));
         this.cgmT = sorted.stream().mapToLong(Reading::epochMs).toArray();
         this.cgmG = sorted.stream().mapToDouble(Reading::mmol).toArray();
+
+        this.reliableEvents = new ReliableEvents(cfg, rapidIob, settings, userZone, cgmT, cgmG);
 
         List<Event> sortedEvents = new ArrayList<>(events);
         sortedEvents.sort((a, b) -> Long.compare(a.epochMs(), b.epochMs()));
@@ -461,60 +462,11 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         // over the preceding reading window. 0 when there is no earlier reading to take it from.
         Double before = nearest(cgmT, cgmG, t0 - TREND_WINDOW_MIN * 60_000L, cfg.alignToleranceMs);
         double trend = before == null ? 0.0 : (g0 - before) / TREND_WINDOW_MIN;
-        Long eventMs = reliableEvent(t0, regime, events);
+        Long eventMs = reliableEvents.eventMs(t0, regime, events);
         MealWindow window = eventMs == null ? null
                 : MealWindow.fromTimestamp(toLdt(eventMs, userZone)).orElse(null);
         return new AnchorContext(g0, now, carbs, insulin, insulinCodes, longActing, regime,
                 baseParams, trend, window, eventMs);
-    }
-
-    // -- Reliable events ---------------------------------------------------------
-
-    /**
-     * Time of the dose a per-window scale may be fitted from at this anchor: the trusted correction,
-     * or the bolus of the meal, latest up to {@code t0} and else first after it. Null in any other
-     * regime, and when activity, a hypo treatment or a sensor gap disturbs the anchor's data.
-     */
-    private Long reliableEvent(long t0, Regime regime, List<Event> events) {
-        if (regime != Regime.CORRECTION && regime != Regime.MEAL) return null;
-        long end = t0 + cfg.horizonMin * 60_000L;
-        Event driver = null;
-        for (Event n : events) {
-            if (n.activityMin() != null && n.epochMs() <= end
-                    && n.epochMs() + n.activityMin() * 60_000L >= t0 - ACTIVITY_LOOKBACK_MS) return null;
-            boolean near = n.epochMs() >= t0 - ACTIVE_MS && n.epochMs() <= end;
-            if (!near || n.longActing()) continue;
-            if (n.rescue()) return null;
-            boolean drives = regime == Regime.MEAL ? n.carbs() > 0 : n.insulin() > 0;
-            if (drives && (driver == null || n.epochMs() <= t0)) driver = n;
-        }
-        if (driver == null) return null;
-        Long dose = driver.insulin() > 0 ? Long.valueOf(driver.epochMs()) : separateBolus(driver, events);
-        if (dose == null || hasCgmGap(Math.min(t0, dose), end)) return null;
-        return dose;
-    }
-
-    /** The first carb-free rapid bolus logged around a meal that carries no insulin itself. */
-    private static Long separateBolus(Event meal, List<Event> events) {
-        for (Event n : events) {
-            if (!n.longActing() && n.insulin() > 0 && n.carbs() == 0
-                    && Math.abs(n.epochMs() - meal.epochMs()) <= MEAL_BOLUS_TOLERANCE_MS) {
-                return n.epochMs();
-            }
-        }
-        return null;
-    }
-
-    /** Whether the sensor was silent for more than {@link #MAX_CGM_GAP_MS} within {@code [from, to]}. */
-    private boolean hasCgmGap(long from, long to) {
-        long last = from;
-        for (long t : cgmT) {
-            if (t < from) continue;
-            if (t > to) break;
-            if (t - last > MAX_CGM_GAP_MS) return true;
-            last = t;
-        }
-        return to - last > MAX_CGM_GAP_MS;
     }
 
     // -- Parameter helpers -------------------------------------------------------

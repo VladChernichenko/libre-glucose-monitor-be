@@ -488,7 +488,7 @@ class PredictionReplayEngineTest {
     void correctionAnchorCarriesItsWindowAndDose() {
         // T0 is 22:13 UTC, so the dose is at 02:13 UTC = 12:13 for a UTC+10 user.
         ZoneId zone = ZoneOffset.ofHours(10);
-        PredictionReplayEngine engine = eventEngine(flatTrace(11.0, 480), zone, bolus().asCorrection());
+        PredictionReplayEngine engine = eventEngine(flatTrace(11.0, 600), zone, bolus().asCorrection());
 
         List<AnchorSample> at = engine.replayAt(T0 + 300 * 60_000L, TwinScales.neutral());
 
@@ -514,14 +514,14 @@ class PredictionReplayEngineTest {
         PredictionReplayEngine.Event sameNote =
                 new PredictionReplayEngine.Event(DOSE_AT, 40.0, 4.0, false, 0, 0, 0);
 
-        assertThat(eventAt(300, flatTrace(8.0, 480), sameNote)).isEqualTo(DOSE_AT);
-        assertThat(eventAt(300, flatTrace(8.0, 480), preBolus, meal)).isEqualTo(DOSE_AT - 15 * 60_000L);
-        assertThat(eventAt(300, flatTrace(8.0, 480), meal)).as("unbolused meal").isNull();
+        assertThat(eventAt(300, flatTrace(8.0, 600), sameNote)).isEqualTo(DOSE_AT);
+        assertThat(eventAt(300, flatTrace(8.0, 600), preBolus, meal)).isEqualTo(DOSE_AT - 15 * 60_000L);
+        assertThat(eventAt(300, flatTrace(8.0, 600), meal)).as("unbolused meal").isNull();
     }
 
     @Test
     void unlabelledBolusIsNoIsfEvent() {
-        assertThat(eventEngine(flatTrace(11.0, 480), ZoneOffset.UTC, bolus()).replay(TwinScales.neutral()))
+        assertThat(eventEngine(flatTrace(11.0, 600), ZoneOffset.UTC, bolus()).replay(TwinScales.neutral()))
                 .isNotEmpty()
                 .allSatisfy(s -> assertThat(s.eventMs()).isNull());
     }
@@ -537,8 +537,8 @@ class PredictionReplayEngineTest {
 
         PredictionReplayEngine.Event hypo =
                 new PredictionReplayEngine.Event(T0 + 330 * 60_000L, 15.0, 0.0, false, 0, 0, 0, true);
-        assertThat(eventAt(240, flatTrace(11.0, 480), correction, hypo)).isNull();
-        assertThat(eventAt(180, flatTrace(11.0, 480), correction, hypo))
+        assertThat(eventAt(240, flatTrace(11.0, 600), correction, hypo)).isNull();
+        assertThat(eventAt(180, flatTrace(11.0, 600), correction, hypo))
                 .as("hypo treatment beyond the horizon").isEqualTo(DOSE_AT);
 
         // Marking must not change what is replayed.
@@ -552,9 +552,9 @@ class PredictionReplayEngineTest {
 
     @Test
     void cgmGapOver20MinHasNoEvent() {
-        List<PredictionReplayEngine.Reading> gap20 = new ArrayList<>(flatTrace(11.0, 480));
+        List<PredictionReplayEngine.Reading> gap20 = new ArrayList<>(flatTrace(11.0, 600));
         gap20.removeIf(r -> r.epochMs() > T0 + 260 * 60_000L && r.epochMs() < T0 + 280 * 60_000L);
-        List<PredictionReplayEngine.Reading> gap25 = new ArrayList<>(flatTrace(11.0, 480));
+        List<PredictionReplayEngine.Reading> gap25 = new ArrayList<>(flatTrace(11.0, 600));
         gap25.removeIf(r -> r.epochMs() > T0 + 260 * 60_000L && r.epochMs() < T0 + 285 * 60_000L);
 
         assertThat(eventAt(300, gap20, bolus().asCorrection())).isEqualTo(DOSE_AT);
@@ -587,6 +587,77 @@ class PredictionReplayEngineTest {
                 .replayAt(T0 + minute * 60_000L, TwinScales.neutral());
         assertThat(at).isNotEmpty();
         return at.get(0).eventMs();
+    }
+
+    @Test
+    void correctionWithCarbsOnBoardIsNoEvent() {
+        // 80 g eaten 4 h before the dose: still 20 g on board for a slow absorber, outside the meal regime.
+        UserSettingsDTO slow = new UserSettingsDTO();
+        slow.setCarbHalfLife(120);
+        slow.setMaxCOBDuration(360);
+        PredictionReplayEngine.Event meal = new PredictionReplayEngine.Event(T0, 80.0, 0.0, false, 0, 0, 0);
+        PredictionReplayEngine engine = new PredictionReplayEngine(rawPredictor(), params70kg(),
+                new RapidInsulinIobParameters(4.5, 55.0), slow, USER, flatTrace(11.0, 600),
+                List.of(meal, bolus().asCorrection()), new PredictionReplayEngine.Config());
+
+        assertThat(engine.replayAt(T0 + 300 * 60_000L, TwinScales.neutral())).isNotEmpty()
+                .allSatisfy(s -> {
+                    assertThat(s.regime()).isEqualTo(Regime.CORRECTION);
+                    assertThat(s.eventMs()).isNull();
+                });
+        assertThat(eventAt(300, flatTrace(11.0, 600), meal, bolus().asCorrection()))
+                .as("absorbed at the default half-life").isEqualTo(DOSE_AT);
+    }
+
+    @Test
+    void anotherDoseWithin90MinIsNoIsfEvent() {
+        assertThat(eventAt(300, flatTrace(11.0, 600), bolus().asCorrection(), correctionAt(325))).isNull();
+        assertThat(eventAt(300, flatTrace(11.0, 600), bolus().asCorrection(), correctionAt(335)))
+                .isEqualTo(DOSE_AT);
+        assertThat(eventAt(300, flatTrace(11.0, 600), correctionAt(155), bolus().asCorrection())).isNull();
+        assertThat(eventAt(300, flatTrace(11.0, 600), correctionAt(145), bolus().asCorrection()))
+                .isEqualTo(DOSE_AT);
+    }
+
+    @Test
+    void nextMealWithinInsulinActionIsNoRatioEvent() {
+        PredictionReplayEngine.Event meal =
+                new PredictionReplayEngine.Event(DOSE_AT, 40.0, 4.0, false, 0, 0, 0);
+        // Insulin acts 4.5 h: up to minute 510. The anchor at 300 sees events up to minute 420.
+        assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 10.0, false))).isNull();
+        assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(520, 10.0, false))).isEqualTo(DOSE_AT);
+        assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 9.0, false))).isEqualTo(DOSE_AT);
+        assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 15.0, true))).isEqualTo(DOSE_AT);
+    }
+
+    @Test
+    void noSensorReadingAtTheEndOfInsulinActionIsNoEvent() {
+        assertThat(eventAt(300, flatTrace(11.0, 480), bolus().asCorrection())).isNull();
+        assertThat(eventAt(300, flatTrace(8.0, 480),
+                new PredictionReplayEngine.Event(DOSE_AT, 40.0, 4.0, false, 0, 0, 0))).isNull();
+    }
+
+    @Test
+    void anchorInAnUnexplainedWindowHasNoEvent() {
+        PredictionReplayEngine.Config cfg = new PredictionReplayEngine.Config();
+        cfg.unexplained = List.of(new PredictionReplayEngine.TimeRange(T0 + 290 * 60_000L, T0 + 310 * 60_000L));
+        PredictionReplayEngine engine = new PredictionReplayEngine(rawPredictor(), params70kg(),
+                new RapidInsulinIobParameters(4.5, 55.0), null, USER, flatTrace(11.0, 600),
+                List.of(bolus().asCorrection()), cfg);
+
+        assertThat(engine.replayAt(T0 + 300 * 60_000L, TwinScales.neutral()))
+                .isNotEmpty().allSatisfy(s -> assertThat(s.eventMs()).isNull());
+        assertThat(engine.replayAt(T0 + 150 * 60_000L, TwinScales.neutral()))
+                .as("data ends before the window")
+                .isNotEmpty().allSatisfy(s -> assertThat(s.eventMs()).isEqualTo(DOSE_AT));
+    }
+
+    private static PredictionReplayEngine.Event correctionAt(int minute) {
+        return new PredictionReplayEngine.Event(T0 + minute * 60_000L, 0.0, 1.0, false, 0, 0, 0).asCorrection();
+    }
+
+    private static PredictionReplayEngine.Event carbsAt(int minute, double grams, boolean rescue) {
+        return new PredictionReplayEngine.Event(T0 + minute * 60_000L, grams, 0.0, false, 0, 0, 0, rescue);
     }
 
     private static PredictionReplayEngine foodEngine(PredictionReplayEngine.Config cfg, boolean withShares) {
