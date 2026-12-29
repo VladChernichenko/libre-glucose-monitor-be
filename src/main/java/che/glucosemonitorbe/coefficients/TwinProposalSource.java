@@ -1,0 +1,96 @@
+package che.glucosemonitorbe.coefficients;
+
+import che.glucosemonitorbe.config.FeatureToggleConfig;
+import che.glucosemonitorbe.domain.MealWindow;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
+import che.glucosemonitorbe.entity.TwinWindowScale;
+import che.glucosemonitorbe.entity.UserDigitalTwin;
+import che.glucosemonitorbe.hovorka.AbsorptionModel;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
+import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
+import che.glucosemonitorbe.service.IsfMealWindowSuggestionService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * ISF and carb-ratio proposals from the digital twin: a window's own scale from the last nightly fit,
+ * else the day-wide one, converted with {@link TwinConversion}.
+ */
+@Component
+@RequiredArgsConstructor
+public class TwinProposalSource {
+
+    /**
+     * @param isf          the proposed ISF; null when there is no ISF data for the window
+     * @param gramsPerUnit the proposed ratio; null without carb data or a current coefficient
+     * @param csf          the coefficient behind {@code gramsPerUnit}; null together with it
+     * @param isfEvents    events behind the window's own ISF scale; 0 when it has none
+     * @param agEvents     as {@code isfEvents}, for the carb scale
+     */
+    public record TwinProposal(Double isf, Double gramsPerUnit, Double csf, int isfEvents, int agEvents) {}
+
+    /** The base ISF of a user who has set none, as in {@link IsfMealWindowSuggestionService}. */
+    private static final double DEFAULT_ISF = 2.2;
+
+    private final UserDigitalTwinRepository twinRepository;
+    private final TwinWindowScaleRepository windowScaleRepository;
+    private final FeatureToggleConfig featureToggleConfig;
+
+    /**
+     * Empty when the flag is off or unmet, or the twin is not applied to the forecast; otherwise the
+     * windows with something to propose (possibly none).
+     */
+    public Optional<Map<MealWindow, TwinProposal>> propose(UUID userId, UserSettingsDTO settings) {
+        if (!featureToggleConfig.isTwinProposalsEnabled()) return Optional.empty();
+        return twinRepository.findByUserId(userId).filter(this::isApplied).map(t -> proposals(t, settings));
+    }
+
+    /** As {@code DigitalTwinService.activeScales}: applied, and fitted under the current absorption model. */
+    private boolean isApplied(UserDigitalTwin twin) {
+        return Boolean.TRUE.equals(twin.getApplied()) && twin.getFittedAt() != null
+                && AbsorptionModel.parse(twin.getAbsorptionModel())
+                == AbsorptionModel.of(featureToggleConfig.isGammaAbsorptionEnabled());
+    }
+
+    private Map<MealWindow, TwinProposal> proposals(UserDigitalTwin twin, UserSettingsDTO settings) {
+        // Rows of an earlier fit were made against other day-wide scales.
+        Map<MealWindow, TwinWindowScale> rows = windowScaleRepository.findByUserId(twin.getUserId()).stream()
+                .filter(r -> twin.getFittedAt().isEqual(r.getFittedAt()))
+                .collect(Collectors.toMap(TwinWindowScale::getMealWindow, Function.identity()));
+        Map<MealWindow, TwinProposal> out = new EnumMap<>(MealWindow.class);
+        for (MealWindow w : MealWindow.values()) {
+            TwinWindowScale row = rows.get(w);
+            Double isfScale = row != null && row.getIsfScale() != null ? row.getIsfScale() : dayWide(twin.getIsfScale());
+            Double agScale = row != null && row.getAgScale() != null ? row.getAgScale() : dayWide(twin.getAgScale());
+            if (isfScale == null && agScale == null) continue;
+            TwinConversion.Converted c = TwinConversion.convert(currentIsf(settings, w), settings.getCsf(w),
+                    isfScale == null ? 1.0 : isfScale, agScale == null ? 1.0 : agScale,
+                    IsfMealWindowSuggestionService.ISF_STEP_CAP);
+            Double isf = isfScale == null ? null : c.isf();
+            Double ratio = agScale == null ? null : c.gramsPerUnit();
+            if (isf == null && ratio == null) continue;
+            out.put(w, new TwinProposal(isf, ratio, ratio == null ? null : c.csf(),
+                    row == null ? 0 : row.getIsfEvents(), row == null ? 0 : row.getAgEvents()));
+        }
+        return out;
+    }
+
+    /** A day-wide scale of exactly 1.0 is what the fit leaves without data. */
+    private static Double dayWide(Double scale) {
+        return scale == null || scale == 1.0 ? null : scale;
+    }
+
+    private static double currentIsf(UserSettingsDTO settings, MealWindow w) {
+        Double override = settings.getWindowIsf(w);
+        if (override != null && override > 0) return override;
+        Double base = settings.getIsf();
+        return base != null && base > 0 ? base : DEFAULT_ISF;
+    }
+}

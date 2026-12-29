@@ -4,6 +4,7 @@ import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
 import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.coefficients.TwinProposalSource;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.CarbRatioWindowEstimate;
@@ -14,6 +15,7 @@ import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.IsfMealWindowSuggestion;
 import che.glucosemonitorbe.entity.UserDigitalTwin;
 import che.glucosemonitorbe.repository.IsfMealWindowSuggestionRepository;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,6 +52,8 @@ class IsfMealWindowSuggestionServiceTest {
     @Mock private CarbRatioMealWindowProfileService carbRatioProfileService;
     @Mock private CoefficientVerificationRepository verificationRepository;
 
+    @Mock private TwinWindowScaleRepository windowScaleRepository;
+
     private final FeatureToggleConfig toggles = new FeatureToggleConfig();
 
     private IsfMealWindowSuggestionService service;
@@ -59,7 +63,8 @@ class IsfMealWindowSuggestionServiceTest {
     void setUp() {
         service = new IsfMealWindowSuggestionService(
                 profileService, userSettingsService, twinRepository, suggestionRepository,
-                carbRatioProfileService, toggles, verificationRepository);
+                carbRatioProfileService, toggles, verificationRepository,
+                new TwinProposalSource(twinRepository, windowScaleRepository, toggles));
         stubRatios(null, null, null, null);
     }
 
