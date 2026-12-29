@@ -253,7 +253,7 @@ class BasalInsulinResolverTest {
     @DisplayName("a settings ISF is scaled once; a pre-scaled parameter ISF is not applied again")
     void settingsIsfIsScaledOnce() {
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(2.2);
+        settings.setAllWindowIsf(2.2);
         InsulinDose bolus = InsulinDose.builder().units(4.0).timestamp(NOW.minusMinutes(60)).build();
         double scaledSettings = glucoseAt4h(List.of(bolus), scale(2.0), settings, 2.2);
         double paramsAlsoScaled = glucoseAt4h(List.of(bolus), scale(2.0), settings, 4.4);

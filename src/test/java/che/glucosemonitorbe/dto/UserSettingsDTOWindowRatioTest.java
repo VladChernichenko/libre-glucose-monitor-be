@@ -23,7 +23,7 @@ class UserSettingsDTOWindowRatioTest {
 
     private static UserSettingsDTO settings() {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(1.0);
+        s.setAllWindowIsf(1.0);
         s.setCsfFromRatio(MealWindow.BREAKFAST, 8.0);
         s.setCsfFromRatio(MealWindow.LUNCH, 10.0);
         s.setCsfFromRatio(MealWindow.DINNER, 12.0);
@@ -103,7 +103,7 @@ class UserSettingsDTOWindowRatioTest {
 
     @Test
     void ratioIsCalculatedFromWindowIsfAndCsf() {
-        var s = new UserSettingsDTO(); s.setIsf(1.0); s.setIsfDinner(0.79);
+        var s = new UserSettingsDTO(); s.setAllWindowIsf(1.0); s.setIsfDinner(0.79);
         s.setCsfBreakfast(2.0); s.setCsfDinner(1.13);
         assertEquals(5.0, s.getWindowGramsPerUnit(MealWindow.BREAKFAST), 1e-9);   // base ISF used
         assertEquals(6.99, s.getWindowGramsPerUnit(MealWindow.DINNER), 0.01);
@@ -112,7 +112,7 @@ class UserSettingsDTOWindowRatioTest {
 
     @Test
     void setCsfFromRatioRoundTrips() {
-        var s = new UserSettingsDTO(); s.setIsf(1.0);
+        var s = new UserSettingsDTO(); s.setAllWindowIsf(1.0);
         s.setCsfFromRatio(MealWindow.NIGHT, 8.0);
         assertEquals(1.25, s.getCsfNight(), 1e-9);
         assertEquals(8.0, s.getWindowGramsPerUnit(MealWindow.NIGHT), 1e-9);
@@ -121,7 +121,7 @@ class UserSettingsDTOWindowRatioTest {
     @Test
     void jsonExposesCalculatedRatioAndIgnoresItOnInput() throws Exception {
         var om = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-        var s = new UserSettingsDTO(); s.setIsf(1.0); s.setCsfLunch(2.0);
+        var s = new UserSettingsDTO(); s.setAllWindowIsf(1.0); s.setCsfLunch(2.0);
         assertEquals(5.0, om.readTree(om.writeValueAsString(s)).get("gramsPerUnitLunch").asDouble(), 1e-9);
         var in = om.readValue("{\"csfLunch\":1.0,\"gramsPerUnitLunch\":20}", UserSettingsDTO.class);
         assertEquals(1.0, in.getCsfLunch());

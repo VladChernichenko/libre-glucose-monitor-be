@@ -49,7 +49,7 @@ final class RealDashboardForecast {
         UserSettingsService settingsService = mock(UserSettingsService.class);
         UserSettingsDTO settings = new UserSettingsDTO();
         settings.setUserId(userId);
-        settings.setIsf(2.5);
+        settings.setAllWindowIsf(2.5);
         settings.setCarbHalfLife(45);
         settings.setMaxCOBDuration(240);
         settings.setBodyWeightKg(70.0);

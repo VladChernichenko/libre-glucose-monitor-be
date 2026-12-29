@@ -132,7 +132,9 @@ class CarbRatioWindowE2ETest {
         settings.put("bodyWeightKg", 70);
         settings.put("carbHalfLife", 45);
         settings.put("maxCOBDuration", 240);
-        settings.put("isf", 1.5);   // the same ISF in every window: no window overrides
+        for (String w : new String[] {"Breakfast", "Lunch", "Dinner", "Night"}) {
+            settings.put("isf" + w, 1.5);   // the same ISF in every window
+        }
         return settings;
     }
 

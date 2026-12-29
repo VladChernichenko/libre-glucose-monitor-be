@@ -68,7 +68,7 @@ class ContextAggregatorServiceTest {
     void setUp() {
         userId = UUID.randomUUID();
         defaultUserSettings = new UserSettingsDTO();
-        defaultUserSettings.setIsf(2.5);
+        defaultUserSettings.setAllWindowIsf(2.5);
         defaultInsulinPrefs = new UserInsulinPreferencesDTO();
         defaultRapidIob = new RapidInsulinIobParameters(4.0, 75);
 

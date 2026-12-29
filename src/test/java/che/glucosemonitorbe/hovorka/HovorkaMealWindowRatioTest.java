@@ -177,7 +177,7 @@ class HovorkaMealWindowRatioTest {
                 params.k12(), params.k21(), params.tMaxG(), HovorkaParameterService.mealMagnitude(1.0, vG, null),
                 1.0, 70.0);
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(1.0);
+        s.setAllWindowIsf(1.0);
         TestWindowRatios.setAll(s, 10.0);
         s.setCsfFromRatio(MealWindow.BREAKFAST, 15.0);
 
@@ -253,11 +253,7 @@ class HovorkaMealWindowRatioTest {
     /** Base ISF 1.0, {@code windowIsf} in every window, and 10 g/U in every window. */
     private static UserSettingsDTO settings(Double windowIsf) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(BASE_ISF);
-        s.setIsfBreakfast(windowIsf);
-        s.setIsfLunch(windowIsf);
-        s.setIsfDinner(windowIsf);
-        s.setIsfNight(windowIsf);
+        s.setAllWindowIsf(windowIsf != null ? windowIsf : BASE_ISF);
         TestWindowRatios.setAll(s, GRAMS_PER_UNIT);   // after the ISFs: the ratio is calculated from them
         return s;
     }

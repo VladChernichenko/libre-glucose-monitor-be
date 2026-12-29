@@ -198,7 +198,7 @@ class EmpiricalEnginePredictionE2ETest {
         double current = 10.0;
         // The engine reads the user's own ISF, so the expected fall is stated against it.
         ResponseEntity<String> isf = rest.exchange("/api/user-settings", HttpMethod.PUT,
-                new HttpEntity<>(Map.of("isf", 1.5), authHeaders), String.class);
+                new HttpEntity<>(Map.of("isfBreakfast", 1.5, "isfLunch", 1.5, "isfDinner", 1.5, "isfNight", 1.5), authHeaders), String.class);
         assertEquals(HttpStatus.OK, isf.getStatusCode());
         postNote(0.0, 2.0, "Correction", null, 5);
 

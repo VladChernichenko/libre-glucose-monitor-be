@@ -91,11 +91,7 @@ class MealEpisodeE2ETest {
                 .trendMmolPerMin(null)
 
                 // User settings (any other UserSettingsDTO field via .setting("name", value)).
-                .isf(2.5)                 // default ISF (mmol/L per U) when no window override
-                .isfBreakfast(null)       // 05:00-10:59 override
-                .isfLunch(null)           // 11:00-15:59 override
-                .isfDinner(null)          // 16:00-21:59 override
-                .isfNight(null)           // 22:00-04:59 override
+                .isf(2.5)                 // ISF (mmol/L per U) in all four windows; .isfDinner(3.0) etc. to differ
                 .bodyWeightKg(70)
                 .carbHalfLife(45)
                 .maxCobDuration(240)
@@ -133,7 +129,7 @@ class MealEpisodeE2ETest {
         run(new MealEpisode("Dinner - salad first, then steak with potatoes")
                 .mealTime("19:00")
                 .startGlucose(8.5)
-                .isf(2.5).isfDinner(null)
+                .isf(2.5)
                 .bodyWeightKg(70)
                 .insulin("FIASP", "TRESIBA", "22:00")
                 .historyLongActing(1260, 18)
@@ -236,11 +232,8 @@ class MealEpisodeE2ETest {
         JsonNode s = get("/api/user-settings", auth);
         JsonNode p = get("/api/user/insulin-preferences", auth);
         MealWindow window = MealWindow.fromTimestamp(t0).orElseThrow();
-        JsonNode override = s.path("isf" + window.name().charAt(0) + window.name().substring(1).toLowerCase());
-        boolean overridden = override.isNumber();
-        report.append(String.format("settings: ISF %s mmol/L/U at %s (%s %s)  default ISF %s%n",
-                num(overridden ? override : s.path("isf")), t0.toLocalTime(), window,
-                overridden ? "override" : "no override -> default", num(s.path("isf"))));
+        JsonNode isf = s.path("isf" + window.name().charAt(0) + window.name().substring(1).toLowerCase());
+        report.append(String.format("settings: ISF %s mmol/L/U at %s (%s)%n", num(isf), t0.toLocalTime(), window));
         report.append(String.format("          ISF windows: breakfast %s  lunch %s  dinner %s  night %s%n",
                 num(s.path("isfBreakfast")), num(s.path("isfLunch")), num(s.path("isfDinner")), num(s.path("isfNight"))));
         report.append(String.format("          carb ratio g/U: breakfast %s  lunch %s  dinner %s  night %s%n",

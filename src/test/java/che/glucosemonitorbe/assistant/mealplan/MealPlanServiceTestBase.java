@@ -59,7 +59,7 @@ abstract class MealPlanServiceTestBase {
                 cob, toggles, Clock.fixed(INSTANT, ZoneOffset.UTC));
         UserSettingsDTO s = new UserSettingsDTO();
         s.setTargetGlucoseMmol(5.55);
-        s.setIsf(2.0);
+        s.setAllWindowIsf(2.0);
         s.setCsfFromRatio(MealWindow.LUNCH, 10.0);
         when(settings.getUserSettings(USER)).thenReturn(s);
         GlucoseCalculationsService.ActiveCobIobInputs inputs = new GlucoseCalculationsService.ActiveCobIobInputs(

@@ -49,7 +49,7 @@ class UserSettingsDTOSickTest {
     @Test
     void sickRatioScalesOnceThroughIsf() {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(1.0);
+        s.setAllWindowIsf(1.0);
         s.setCsfBreakfast(2.0); s.setCsfLunch(2.0); s.setCsfDinner(2.0); s.setCsfNight(2.0);
         double m = 0.7;   // MODERATE
 
@@ -90,7 +90,7 @@ class UserSettingsDTOSickTest {
 
         assertThat(json).doesNotContain("sickProfile");
 
-        UserSettingsDTO read = mapper.readValue("{\"isf\":1.0,\"sickProfile\":{\"spans\":[]}}", UserSettingsDTO.class);
+        UserSettingsDTO read = mapper.readValue("{\"isfLunch\":1.0,\"sickProfile\":{\"spans\":[]}}", UserSettingsDTO.class);
         assertThat(read.getSickProfile()).isEqualTo(SickProfile.EMPTY);
     }
 }

@@ -117,10 +117,10 @@ public class UserSettingsService {
      */
     @CacheEvict(value = "userSettings", key = "#userId")
     public UserSettingsDTO saveUserSettings(UUID userId, UserSettingsDTO settingsDTO) {
-        log.info("saveUserSettings request for userId={}: isf={}, carbHalfLife={}, " +
+        log.info("saveUserSettings request for userId={}: carbHalfLife={}, " +
                         "maxCOBDuration={}, bodyWeightKg={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
-                userId, settingsDTO.getIsf(), settingsDTO.getCarbHalfLife(),
+                userId, settingsDTO.getCarbHalfLife(),
                 settingsDTO.getMaxCOBDuration(), settingsDTO.getBodyWeightKg(),
                 settingsDTO.getIsfBreakfast(), settingsDTO.getIsfLunch(), settingsDTO.getIsfDinner(),
                 settingsDTO.getIsfNight(),
@@ -134,24 +134,19 @@ public class UserSettingsService {
         });
         // Taken before the update: the entity is changed in place.
         CoefficientSet before = CoefficientSet.of(convertToDTO(settings));
-        Double baseIsfBefore = settings.getIsf();
         updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
         evictAfterCommit(userId);
-        log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
+        log.info("saveUserSettings persisted for userId={}: isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
-                userId, savedSettings.getIsf(), savedSettings.getIsfBreakfast(),
+                userId, savedSettings.getIsfBreakfast(),
                 savedSettings.getIsfLunch(), savedSettings.getIsfDinner(), savedSettings.getIsfNight(),
                 savedSettings.getCsfBreakfast(), savedSettings.getCsfLunch(),
                 savedSettings.getCsfDinner(), savedSettings.getCsfNight());
         UserSettingsDTO saved = convertToDTO(savedSettings);
-        boolean windowsChanged = !before.sameAs(CoefficientSet.of(saved));
-        boolean baseIsfChanged = !CoefficientSet.same(baseIsfBefore, saved.getIsf());
-        if (windowsChanged || baseIsfChanged) {
-            // A base ISF change moves a window only where the verified sets leave that window unset.
-            cancelOpenVerification(userId, v -> windowsChanged
-                    || v.getPrevious().hasUnsetIsfWindow() || v.getApplied().hasUnsetIsfWindow());
+        if (!before.sameAs(CoefficientSet.of(saved))) {
+            cancelOpenVerification(userId, v -> true);
         }
         return saved;
     }
@@ -167,10 +162,11 @@ public class UserSettingsService {
             created.setUserId(userId);
             return created;
         });
-        settings.setIsfBreakfast(set.isfBreakfast());
-        settings.setIsfLunch(set.isfLunch());
-        settings.setIsfDinner(set.isfDinner());
-        settings.setIsfNight(set.isfNight());
+        // A record made before every window had a value keeps the current one.
+        if (set.isfBreakfast() != null) settings.setIsfBreakfast(set.isfBreakfast());
+        if (set.isfLunch() != null) settings.setIsfLunch(set.isfLunch());
+        if (set.isfDinner() != null) settings.setIsfDinner(set.isfDinner());
+        if (set.isfNight() != null) settings.setIsfNight(set.isfNight());
         settings.setCsfBreakfast(set.csfBreakfast());
         settings.setCsfLunch(set.csfLunch());
         settings.setCsfDinner(set.csfDinner());
@@ -232,9 +228,6 @@ public class UserSettingsService {
         if (settingsDTO.getCsfNight() != null) {
             settings.setCsfNight(settingsDTO.getCsfNight());
         }
-        if (settingsDTO.getIsf() != null) {
-            settings.setIsf(settingsDTO.getIsf());
-        }
         if (settingsDTO.getCarbHalfLife() != null) {
             settings.setCarbHalfLife(settingsDTO.getCarbHalfLife());
         }
@@ -245,7 +238,7 @@ public class UserSettingsService {
         if (settingsDTO.getBodyWeightKg() != null) {
             settings.setBodyWeightKg(settingsDTO.getBodyWeightKg());
         }
-        // Manual per-meal-window ISF overrides - only update if explicitly provided.
+        // Per-meal-window ISF - only update if explicitly provided.
         if (settingsDTO.getIsfBreakfast() != null) {
             settings.setIsfBreakfast(settingsDTO.getIsfBreakfast());
         }
@@ -312,7 +305,7 @@ public class UserSettingsService {
         UserSettingsDTO dto = new UserSettingsDTO(
             settings.getId(),
             settings.getUserId(),
-            settings.getIsf(),
+            null,
             settings.getCarbHalfLife(),
             settings.getMaxCOBDuration(),
             settings.getBodyWeightKg(),

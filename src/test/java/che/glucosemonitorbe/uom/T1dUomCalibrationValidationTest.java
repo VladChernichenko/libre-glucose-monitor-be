@@ -142,7 +142,7 @@ class T1dUomCalibrationValidationTest {
      */
     static UserSettingsDTO personalSettings(T1dUomDataset.Profile p) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(p.isfMmolPerU());
+        s.setAllWindowIsf(p.isfMmolPerU());
         s.setCsfFromRatio(MealWindow.BREAKFAST, p.carbRatioGPerU());
         s.setCsfFromRatio(MealWindow.LUNCH, p.carbRatioGPerU());
         s.setCsfFromRatio(MealWindow.DINNER, p.carbRatioGPerU());

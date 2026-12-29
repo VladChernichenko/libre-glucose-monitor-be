@@ -110,7 +110,7 @@ class GlucoseCalculationsServiceTest {
                 .thenReturn(UserDto.builder().id(userId).username(username).build());
         UserSettingsDTO settings = new UserSettingsDTO();
         settings.setUserId(userId);
-        settings.setIsf(1.0);
+        settings.setAllWindowIsf(1.0);
         settings.setCarbHalfLife(45);
         settings.setMaxCOBDuration(240);
         settings.setUtcOffsetMinutes(storedOffset);
@@ -391,7 +391,7 @@ class GlucoseCalculationsServiceTest {
         // Stub COB settings to avoid NPE
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);
         when(userSettingsService.getUserSettings(userId)).thenReturn(userSettings);
@@ -449,7 +449,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(480); // 8 hours max for HFHP
         when(userSettingsService.getUserSettings(userId)).thenReturn(userSettings);
@@ -511,7 +511,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);
         when(userSettingsService.getUserSettings(userId)).thenReturn(userSettings);
@@ -573,7 +573,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);
         when(userSettingsMock.getUserSettings(userId)).thenReturn(userSettings);
@@ -847,7 +847,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setIsfBreakfast(1.0);
         userSettings.setIsfLunch(3.0);
         userSettings.setCarbHalfLife(45);
@@ -900,7 +900,7 @@ class GlucoseCalculationsServiceTest {
     @Test
     void calculatePredictionFactors_resolvesIsfAtPredictionTime_notCurrentTime() throws Exception {
         UserSettingsDTO userSettings = new UserSettingsDTO();
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setIsfBreakfast(1.0);
         userSettings.setIsfLunch(3.0);
 
@@ -1007,7 +1007,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);
         when(userSettingsService.getUserSettings(userId)).thenReturn(userSettings);
@@ -1053,7 +1053,7 @@ class GlucoseCalculationsServiceTest {
 
         UserSettingsDTO userSettings = new UserSettingsDTO();
         userSettings.setUserId(userId);
-        userSettings.setIsf(1.0);
+        userSettings.setAllWindowIsf(1.0);
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);
         when(userSettingsService.getUserSettings(userId)).thenReturn(userSettings);

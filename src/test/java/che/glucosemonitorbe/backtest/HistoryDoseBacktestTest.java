@@ -87,7 +87,7 @@ class HistoryDoseBacktestTest {
         UserSettingsDTO settings = new UserSettingsDTO();
         settings.setUserId(userId);
         settings.setTimezone("UTC");
-        settings.setIsf(p.isfMmolPerU());
+        settings.setAllWindowIsf(p.isfMmolPerU());
         settings.setIsfBreakfast(p.isfBreakfast());
         settings.setIsfLunch(p.isfLunch());
         settings.setIsfDinner(p.isfDinner());

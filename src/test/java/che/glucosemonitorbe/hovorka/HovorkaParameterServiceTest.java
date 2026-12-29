@@ -211,7 +211,7 @@ class HovorkaParameterServiceTest {
         UserSettingsDTO dto = new UserSettingsDTO();
         dto.setBodyWeightKg(70.0);
         dto.setCarbHalfLife(45);
-        dto.setIsf(2.2);
+        dto.setAllWindowIsf(2.2);
         return dto;
     }
 
@@ -234,7 +234,7 @@ class HovorkaParameterServiceTest {
 
     private static UserSettingsDTO settingsWithIsf(Double isf) {
         UserSettingsDTO dto = defaultSettings();
-        dto.setIsf(isf);
+        dto.setAllWindowIsf(isf);
         return dto;
     }
 }

@@ -147,7 +147,6 @@ public class IsfMealWindowSuggestionService {
 
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         UserSettingsDTO patch = new UserSettingsDTO();
-        patch.setIsf(settings.getIsf());
         patch.setCarbHalfLife(settings.getCarbHalfLife());
         patch.setMaxCOBDuration(settings.getMaxCOBDuration());
         patch.setBodyWeightKg(settings.getBodyWeightKg());
@@ -257,10 +256,10 @@ public class IsfMealWindowSuggestionService {
 
     /** Rejected only if the restored change had moved the window's ISF, and the proposal is closer than the margin. */
     private static boolean isRejectedIsf(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                         double baseIsf) {
+                                         double currentIsf) {
         for (CoefficientVerification v : restored) {
-            double before = effectiveIsf(v.getPrevious(), w, baseIsf);
-            double rejected = effectiveIsf(v.getApplied(), w, baseIsf);
+            double before = effectiveIsf(v.getPrevious(), w, currentIsf);
+            double rejected = effectiveIsf(v.getApplied(), w, currentIsf);
             if (!CoefficientSet.same(before, rejected)
                     && Math.abs(proposed - rejected) < MIN_DELTA_ISF - 1e-9) return true;
         }
@@ -269,10 +268,10 @@ public class IsfMealWindowSuggestionService {
 
     /** As {@link #isRejectedIsf}, on the ratio: a coefficient re-priced at the same ratio rejects nothing. */
     private static boolean isRejectedRatio(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                           double baseIsf) {
+                                           double currentIsf) {
         for (CoefficientVerification v : restored) {
-            Double before = effectiveRatio(v.getPrevious(), w, baseIsf);
-            Double rejected = effectiveRatio(v.getApplied(), w, baseIsf);
+            Double before = effectiveRatio(v.getPrevious(), w, currentIsf);
+            Double rejected = effectiveRatio(v.getApplied(), w, currentIsf);
             if (rejected == null || (before != null && Math.abs(rejected - before) <= SAME_RATIO_TOLERANCE)) {
                 continue;
             }
@@ -281,16 +280,16 @@ public class IsfMealWindowSuggestionService {
         return false;
     }
 
-    /** A window without an ISF override runs on the base ISF. */
-    private static double effectiveIsf(CoefficientSet s, MealWindow w, double baseIsf) {
+    /** A record made before every window had a value: the window's current ISF stands in. */
+    private static double effectiveIsf(CoefficientSet s, MealWindow w, double currentIsf) {
         Double isf = isf(s, w);
-        return isf != null && isf > 0 ? isf : baseIsf;
+        return isf != null && isf > 0 ? isf : currentIsf;
     }
 
     /** g/U; null without a coefficient. */
-    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double baseIsf) {
+    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double currentIsf) {
         Double csf = csf(s, w);
-        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, baseIsf) / csf;
+        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, currentIsf) / csf;
     }
 
     private static Double isf(CoefficientSet s, MealWindow w) {
@@ -314,13 +313,12 @@ public class IsfMealWindowSuggestionService {
     private List<IsfMealWindowSuggestionDTO.WindowProposal> buildProposals(
             UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
             List<CarbRatioWindowEstimate> ratios, boolean twinReady) {
-        double fallbackIsf = settings.getIsf() != null && settings.getIsf() > 0 ? settings.getIsf() : 2.2;
         List<CoefficientVerification> restored = restoredRecords(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
             Double current = currentOverride(settings, mw);
-            if (current == null || current <= 0) current = fallbackIsf;
+            if (current == null || current <= 0) current = 2.2;
             boolean hasData = twinReady && w.isHasData() && w.getIsfMmolPerU() != null;
             CarbRatioWindowEstimate est = ratios.stream().filter(r -> r.window() == mw).findFirst().orElse(null);
             Double currentRatio = settings.getWindowGramsPerUnit(mw);
@@ -328,11 +326,11 @@ public class IsfMealWindowSuggestionService {
             Double proposedRatio = proposeRatio(currentRatio, learned);
             Double proposedIsf = hasData ? proposeIsf(current, w.getIsfMmolPerU()) : null;
             // Before the coefficient is priced: a rejected ISF must not reach it.
-            if (proposedIsf != null && isRejectedIsf(restored, mw, proposedIsf, fallbackIsf)) {
+            if (proposedIsf != null && isRejectedIsf(restored, mw, proposedIsf, current)) {
                 proposedIsf = null;
                 hasData = false;
             }
-            if (proposedRatio != null && isRejectedRatio(restored, mw, proposedRatio, fallbackIsf)) {
+            if (proposedRatio != null && isRejectedRatio(restored, mw, proposedRatio, current)) {
                 proposedRatio = null;
             }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);

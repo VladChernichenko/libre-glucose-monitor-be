@@ -146,13 +146,13 @@ class UserSettingsServiceTest {
         when(repository.save(existing)).thenReturn(existing);
 
         UserSettingsDTO request = new UserSettingsDTO();
-        request.setIsf(0.9);
+        request.setAllWindowIsf(0.9);
         request.setCarbHalfLife(50);
         request.setMaxCOBDuration(300);
 
         UserSettingsDTO result = service.saveUserSettings(userId, request);
 
-        assertEquals(0.9, result.getIsf());
+        assertEquals(0.9, result.getIsfLunch());
         assertEquals(50, result.getCarbHalfLife());
         assertEquals(300, result.getMaxCOBDuration());
     }
@@ -278,7 +278,7 @@ class UserSettingsServiceTest {
         assertEquals("Asia/Tbilisi", saved.getValue().getTimezone());
         assertEquals(240, saved.getValue().getUtcOffsetMinutes());
         // The same values getUserSettings served without a row, so nothing about dosing changes.
-        assertEquals(1.0, saved.getValue().getIsf());
+        assertEquals(1.0, saved.getValue().getIsfNight());
         assertEquals(che.glucosemonitorbe.entity.UserSettings.DEFAULT_CSF, saved.getValue().getCsfLunch());
         assertEquals(45, saved.getValue().getCarbHalfLife());
         assertEquals(240, saved.getValue().getMaxCOBDuration());
@@ -289,14 +289,14 @@ class UserSettingsServiceTest {
         UUID userId = UUID.randomUUID();
         che.glucosemonitorbe.entity.UserSettings row = new che.glucosemonitorbe.entity.UserSettings();
         row.setUserId(userId);
-        row.setIsf(2.4);
+        row.setAllWindowIsf(2.4);
         when(repository.findByUserId(userId)).thenReturn(Optional.of(row));
 
         service.recordClientZone(userId, "Asia/Tbilisi", null);
 
         verify(repository).save(row);
         assertEquals("Asia/Tbilisi", row.getTimezone());
-        assertEquals(2.4, row.getIsf());
+        assertEquals(2.4, row.getIsfDinner());
     }
 
     @Test
@@ -437,45 +437,19 @@ class UserSettingsServiceTest {
         return new CoefficientSet(2.0, lunch, 2.0, 2.0, null, null, null, null);
     }
 
-    private CoefficientVerification saveBaseIsf(Double isf, Double previousLunch, Double appliedLunch) {
+    @Test
+    void savingOneWindowsIsfLeavesTheOthers_thereIsNoSharedValue() {
         UUID userId = UUID.randomUUID();
-        storedRow(userId);
-        CoefficientVerification open = openVerification(userId, Status.RUNNING);
-        open.setPrevious(isfWindows(previousLunch));
-        open.setApplied(isfWindows(appliedLunch));
+        che.glucosemonitorbe.entity.UserSettings existing = new che.glucosemonitorbe.entity.UserSettings(userId, 1.5, 45, 240);
+        when(repository.findByUserId(userId)).thenReturn(Optional.of(existing));
+        when(repository.save(existing)).thenReturn(existing);
         UserSettingsDTO request = new UserSettingsDTO();
-        request.setIsf(isf);
-        service.saveUserSettings(userId, request);
-        return open;
-    }
+        request.setIsfDinner(2.0);
 
-    @Test
-    void baseIsfChangeCancelsWhenAPreviousWindowIsUnset() {
-        CoefficientVerification v = saveBaseIsf(1.5, null, 2.0);
-        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
-    }
+        UserSettingsDTO result = service.saveUserSettings(userId, request);
 
-    @Test
-    void baseIsfChangeCancelsWhenAnAppliedWindowIsUnset() {
-        CoefficientVerification v = saveBaseIsf(1.5, 2.0, null);
-        verify(verificationRepository).cancelIfOpen(eq(v.getId()), any(LocalDateTime.class));
-    }
-
-    @Test
-    void baseIsfChangeKeepsVerificationWhenEveryWindowIsSet() {
-        saveBaseIsf(1.5, 2.0, 2.0);
-        verify(verificationRepository, never()).cancelIfOpen(any(), any());
-    }
-
-    @Test
-    void sameBaseIsfKeepsVerification() {
-        UUID userId = UUID.randomUUID();
-        storedRow(userId);
-        UserSettingsDTO request = new UserSettingsDTO();
-        request.setIsf(1.001);
-
-        service.saveUserSettings(userId, request);
-
-        verifyNoInteractions(verificationRepository);
+        assertEquals(2.0, result.getIsfDinner());
+        assertEquals(1.5, result.getIsfBreakfast());
+        assertEquals(1.625, result.getReferenceIsf(), 1e-9);
     }
 }

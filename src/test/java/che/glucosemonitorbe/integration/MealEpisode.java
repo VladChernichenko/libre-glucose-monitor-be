@@ -46,11 +46,12 @@ final class MealEpisode {
     MealEpisode startGlucose(double mmol)         { startGlucose = mmol; return this; }
     MealEpisode trendMmolPerMin(Double v)         { trendMmolPerMin = v; return this; }
     MealEpisode setting(String field, Object v)   { settings.put(field, v); return this; }
-    MealEpisode isf(double v)                     { return setting("isf", v); }
+    /** One ISF for all four windows; call a window setter afterwards to differ. */
+    MealEpisode isf(double v)                     { return isfBreakfast(v).isfLunch(v).isfDinner(v).isfNight(v); }
     MealEpisode bodyWeightKg(double v)            { return setting("bodyWeightKg", v); }
     MealEpisode carbHalfLife(int minutes)         { return setting("carbHalfLife", minutes); }
     MealEpisode maxCobDuration(int minutes)       { return setting("maxCOBDuration", minutes); }
-    /** Meal-window ISF overrides (mmol/L per U); null = use {@link #isf}. */
+    /** ISF of one meal window (mmol/L per U). */
     MealEpisode isfBreakfast(Double v)            { return setting("isfBreakfast", v); }
     MealEpisode isfLunch(Double v)                { return setting("isfLunch", v); }
     MealEpisode isfDinner(Double v)               { return setting("isfDinner", v); }
