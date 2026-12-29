@@ -110,7 +110,10 @@ public class FoodCompositionService {
         Map<Long, Double> estimates = new LinkedHashMap<>();
         List<NutritionSnapshot.FoodMassBreakdown> breakdown = new ArrayList<>();
         CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
-        for (FoodPortion item : merge(items)) {
+        List<FoodPortion> merged = merge(items);
+        if (unreadable(userId, merged)) return unreadableLabel(merged);
+        List<String> labelNotes = new ArrayList<>();
+        for (FoodPortion item : merged) {
             boolean enrichable = !noEnrichKeys.contains(key(item.name()));
             boolean stated = learned != null && item.stated() != null && !item.stated().isEmpty();
             FoodCatalog.Match match = null;
@@ -121,6 +124,7 @@ public class FoodCompositionService {
                 match = learned.own(userId, item.name()).orElse(null);
             }
             boolean own = match != null;
+            if (own) labelNotes.add(LabelNote.of(item.stated(), match));
             if (match == null) {
                 // exact name (plural-aware) → USDA → guess from part of the name → OFF → model. The guess
                 // comes after USDA because it can be a different food: "dried apricots" → apricot is
@@ -232,6 +236,7 @@ public class FoodCompositionService {
                 .glycemicLoad(gl)
                 .massEstimated(estimated)
                 .normalizedFoods(names)
+                .labelNote(labelNotes.isEmpty() ? null : String.join("\n", labelNotes))
                 .foodMassBreakdown(breakdown)
                 .giBorrowedFoods(borrowed)
                 .inexactMatches(inexact)
@@ -400,6 +405,18 @@ public class FoodCompositionService {
         } catch (RuntimeException e) {
             log.warn("Could not cache {} estimated GI value(s): {}", estimates.size(), e.toString());
         }
+    }
+
+    /** A label that could not be read, for a product not saved before: nothing is guessed. */
+    private boolean unreadable(UUID userId, List<FoodPortion> items) {
+        return items.stream().anyMatch(i -> i.stated() == StatedNutrition.UNREADABLE
+                && (learned == null || learned.own(userId, i.name()).isEmpty()));
+    }
+
+    private static NutritionSnapshot unreadableLabel(List<FoodPortion> items) {
+        return NutritionSnapshot.builder().source(NutritionSnapshot.UNREADABLE_LABEL)
+                .normalizedFoods(items.stream().map(FoodCompositionService::shown).toList())
+                .confidence(0.0).build();
     }
 
     private static String source(boolean catalog, boolean off, boolean own, boolean llm) {

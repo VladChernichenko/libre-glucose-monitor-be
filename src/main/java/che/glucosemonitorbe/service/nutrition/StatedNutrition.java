@@ -11,6 +11,9 @@ public record StatedNutrition(Double carbs, Double protein, Double fat, Double f
 
     private static final double MAX_PORTION_G = 2000;
 
+    /** A label was there but could not be read for sure (compare by identity); it states nothing. */
+    static final StatedNutrition UNREADABLE = new StatedNutrition(null, null, null, null, null);
+
     /** Reads {@code carbs/protein/fat/fiber} from untrusted model JSON; null when none is usable. */
     public static StatedNutrition of(JsonNode node, Double basisGrams) {
         double max = basisGrams != null ? basisGrams : MAX_PORTION_G;

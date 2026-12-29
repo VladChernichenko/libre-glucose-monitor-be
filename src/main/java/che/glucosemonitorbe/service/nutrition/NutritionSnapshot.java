@@ -16,6 +16,7 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class NutritionSnapshot {
+    public static final String UNREADABLE_LABEL = "UNREADABLE_LABEL";
     private String absorptionMode; // DEFAULT_DECAY | GI_GL_ENHANCED
     private String source; // SPOONACULAR | MANUAL_CARBS | AR_OFF
     private Double confidence;
@@ -32,6 +33,8 @@ public class NutritionSnapshot {
     private Boolean fattyMeal;
     private Boolean fruit;
     private List<String> normalizedFoods;
+    /** What the numbers of a labelled or saved product are and for what weight, for the card. */
+    private String labelNote;
     /** Composed items whose GI is borrowed from a similar food, as "<item> \u2190 <donor>". */
     @Builder.Default
     private List<String> giBorrowedFoods = new ArrayList<>();

@@ -191,7 +191,7 @@ class MealPhotoRecognizerTest {
     void readsANutritionLabelAndTakesTheNetWeightWhenNoPortionIsGiven() {
         List<FoodPortion> foods = recognizer.parse("""
                 {"foods":[{"name":"protein bar","grams":0,"label":
-                {"basisGrams":50,"netGrams":50,"carbs":2.5,"protein":16.5,"fat":7.5,"fiber":12.3}}]}""");
+                {"netGrams":50,"columns":[{"basisGrams":50,"kcal":187,"carbs":2.5,"protein":16.5,"fat":7.5,"fiber":12.3}]}}]}""");
         org.junit.jupiter.api.Assertions.assertEquals(50.0, foods.get(0).grams());
         org.junit.jupiter.api.Assertions.assertEquals(2.5, foods.get(0).stated().carbs());
         org.junit.jupiter.api.Assertions.assertEquals(50.0, foods.get(0).stated().basisGrams());
@@ -199,8 +199,8 @@ class MealPhotoRecognizerTest {
     /** A label may give its numbers per serving; reading them as per 100 g shrinks them to a quarter. */
     @Test
     void thePromptAsksForTheLabelsOwnBasis() {
-        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("Never assume 100"));
-        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("product alone"));
+        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("leave it out if no weight is printed"));
+        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("Only transcribe the table"));
     }
 
 }

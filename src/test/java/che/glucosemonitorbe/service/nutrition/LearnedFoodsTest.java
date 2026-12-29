@@ -95,4 +95,22 @@ class LearnedFoodsTest {
         assertEquals(40.0, n.getTotalCarbs(), 0.05);
         verify(repo, never()).save(any(), any());
     }
+    @Test
+    void anUnreadableLabelGivesNoNumbersAndSavesNothing() {
+        NutritionSnapshot n = service.compose(user, List.of(
+                new FoodPortion("zorblax shake", 40, true, null, StatedNutrition.UNREADABLE)));
+        assertEquals(NutritionSnapshot.UNREADABLE_LABEL, n.getSource());
+        verify(repo, never()).save(any(), any());
+        verify(estimator, never()).estimate(anyString());
+    }
+
+    @Test
+    void anUnreadableLabelOfASavedProductUsesWhatIsSaved() {
+        stored.put("zorblax shake", new UserFoodRepository.UserFood("zorblax shake", 52, 14, 20, 2, 25));
+        NutritionSnapshot n = service.compose(user, List.of(
+                new FoodPortion("zorblax shake", 25, true, null, StatedNutrition.UNREADABLE)));
+        assertEquals(13.0, n.getTotalCarbs(), 0.05);
+        assertEquals("Saved product, per 25 g: carbs 13 g, protein 5 g, fat 0.5 g, fibre 3.5 g", n.getLabelNote());
+    }
+
 }

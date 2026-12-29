@@ -86,6 +86,19 @@ public class MealPrepFlow {
             return;
         }
 
+        if (NutritionSnapshot.UNREADABLE_LABEL.equals(n.get().getSource())) {
+            String text = ru
+                    ? "Не смог надёжно прочитать таблицу на упаковке. Снимите её ближе или напишите цифры."
+                    : "I couldn't read the nutrition table reliably. Photograph it closer, or type the numbers.";
+            mealActions.deletePhotoOfMessage(userId, userMessage.getId().toString());
+            ObjectNode payload = history.newPayload().put("userMessageId", userMessage.getId().toString());
+            ChatMessage reply = history.appendAssistant(userMessage, text, INTENT_MEAL_PREP_FAILED, payload, null,
+                    System.currentTimeMillis() - start);
+            sink.accept(new AssistantEvent.Token(text));
+            sink.accept(new AssistantEvent.Done(userMessage.getId(), reply.getId(), INTENT_MEAL_PREP_FAILED));
+            return;
+        }
+
         MealPlan plan = planService.plan(userId, n.get(), msg.clientNow());
         String description = description(msg, items, n.get());
         ObjectNode payload = history.newPayload()
@@ -98,6 +111,7 @@ public class MealPrepFlow {
         MealMacros macros = new MealMacros(plan.carbs().mid(), plan.fat().mid(),
                 plan.protein().mid(), plan.fiber().mid(), plan.gi(), n.get().getFoodMassBreakdown());
         payload.set("meal", objectMapper.valueToTree(macros));
+        if (n.get().getLabelNote() != null) payload.put("labelNote", n.get().getLabelNote());
         ArrayNode itemsNode = payload.putArray("items");
         for (IntentClassifier.FoodItem i : items) {
             ObjectNode item = itemsNode.addObject().put("name", i.name());
