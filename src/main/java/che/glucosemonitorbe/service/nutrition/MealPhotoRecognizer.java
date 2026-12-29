@@ -88,7 +88,10 @@ public class MealPhotoRecognizer {
             weighed is false in every other case: never guess a reading you cannot see, and ignore one that clearly includes a heavy dish or is zero.
             If a nutrition table is readable on the packaging, or the person typed such numbers, that product
             counts as food even with no food visible: add "label" to its entry. basisGrams is the weight the
-            numbers refer to (the column header, 100 for "per 100 g"), netGrams the net weight of the package.
+            numbers refer to, as the label states it: 100 for "per 100 g", the serving weight for "per
+            serving" or "per portion" (for example 25). Never assume 100. netGrams is the net weight of the
+            package. When the table also gives values for the product prepared with milk or other additions
+            (a second line or column, often marked with asterisks), copy the values of the product alone.
             Copy the numbers exactly (a decimal comma is a point); leave out any you cannot read, never guess.
             Then grams is the amount eaten: the net weight of the packs eaten unless they say otherwise.
             Carbohydrates, fat, protein and fiber appear only inside "label". Never include glycemic load.

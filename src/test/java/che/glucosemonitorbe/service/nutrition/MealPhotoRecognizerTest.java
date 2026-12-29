@@ -196,4 +196,11 @@ class MealPhotoRecognizerTest {
         org.junit.jupiter.api.Assertions.assertEquals(2.5, foods.get(0).stated().carbs());
         org.junit.jupiter.api.Assertions.assertEquals(50.0, foods.get(0).stated().basisGrams());
     }
+    /** A label may give its numbers per serving; reading them as per 100 g shrinks them to a quarter. */
+    @Test
+    void thePromptAsksForTheLabelsOwnBasis() {
+        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("Never assume 100"));
+        assertTrue(MealPhotoRecognizer.PROMPT_TEMPLATE.contains("product alone"));
+    }
+
 }
