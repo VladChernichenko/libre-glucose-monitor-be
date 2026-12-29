@@ -79,6 +79,50 @@ class WindowScaleFitterTest {
         assertThat(lunch.agScale()).isCloseTo(1.0, within(0.05));
     }
 
+    @Test
+    void mealFitStartsFromTheDayWideScalesWithoutAWindowIsf() {
+        TwinScales dayWide = new TwinScales(1.4, 1.0, 1.3, 0.8);
+        Source source = new Source().mealsWithInsulin(MealWindow.LUNCH, 4, 8, 1.4, 1.0);
+
+        WindowScaleFitter.WindowScale lunch = fitter.fit(source, dayWide).get(MealWindow.LUNCH);
+
+        assertThat(lunch.isfScale()).isNull();
+        assertThat(lunch.agScale()).isCloseTo(1.0, within(0.05));
+        assertThat(source.replayed).allSatisfy(s -> {
+            assertThat(s.isfScale()).isEqualTo(1.4);
+            assertThat(s.tMaxGScale()).isEqualTo(1.3);
+            assertThat(s.egpScale()).isEqualTo(0.8);
+        });
+    }
+
+    @Test
+    void pinnedIsfGivesNoCarbScaleEither() {
+        // Held at the day-wide ISF instead, the insulin miss would look like a smaller meal (aG ~0.8).
+        Source source = new Source()
+                .events(MealWindow.BREAKFAST, Regime.CORRECTION, 4, 8, 2.2)
+                .mealsWithInsulin(MealWindow.BREAKFAST, 4, 8, -0.5, 2.2, 1.0);
+
+        WindowScaleFitter.WindowScale breakfast = fitter.fit(source, DAY_WIDE).get(MealWindow.BREAKFAST);
+
+        assertThat(breakfast).isEqualTo(new WindowScaleFitter.WindowScale(null, 4, null, 4));
+    }
+
+    @Test
+    void eachWindowGetsItsOwnScales() {
+        Source source = new Source()
+                .events(MealWindow.BREAKFAST, Regime.CORRECTION, 3, 4, 1.3)
+                .events(MealWindow.BREAKFAST, Regime.MEAL, 3, 4, 1.2)
+                .events(MealWindow.DINNER, Regime.CORRECTION, 3, 4, 0.8)
+                .events(MealWindow.DINNER, Regime.MEAL, 3, 4, 0.7);
+
+        Map<MealWindow, WindowScaleFitter.WindowScale> fit = fitter.fit(source, DAY_WIDE);
+
+        assertThat(fit.get(MealWindow.BREAKFAST).isfScale()).isCloseTo(1.3, within(0.05));
+        assertThat(fit.get(MealWindow.BREAKFAST).agScale()).isCloseTo(1.2, within(0.05));
+        assertThat(fit.get(MealWindow.DINNER).isfScale()).isCloseTo(0.8, within(0.05));
+        assertThat(fit.get(MealWindow.DINNER).agScale()).isCloseTo(0.7, within(0.05));
+    }
+
     /** Samples whose error is linear in the distance of the scale from its true value. */
     private static final class Source implements AnchorSampleSource {
 
@@ -86,6 +130,7 @@ class WindowScaleFitterTest {
                              double trueIsf, double aIsf, double trueAg, double aAg, double noise) {}
 
         private final List<Point> points = new ArrayList<>();
+        private final List<TwinScales> replayed = new ArrayList<>();
         private final Random rnd = new Random(1L);
         private long nextEvent = 1_000L;
 
@@ -96,7 +141,12 @@ class WindowScaleFitterTest {
         }
 
         Source mealsWithInsulin(MealWindow window, int events, int samplesEach, double trueIsf, double trueAg) {
-            return add(window, Regime.MEAL, events, samplesEach, trueIsf, -2.0, trueAg, 3.0);
+            return mealsWithInsulin(window, events, samplesEach, -2.0, trueIsf, trueAg);
+        }
+
+        Source mealsWithInsulin(MealWindow window, int events, int samplesEach,
+                                double aIsf, double trueIsf, double trueAg) {
+            return add(window, Regime.MEAL, events, samplesEach, trueIsf, aIsf, trueAg, 3.0);
         }
 
         private Source add(MealWindow window, Regime regime, int events, int samplesEach,
@@ -114,6 +164,7 @@ class WindowScaleFitterTest {
         @Override public int anchorCount() { return points.size(); }
 
         @Override public List<AnchorSample> replay(TwinScales s) {
+            replayed.add(s);
             return points.stream()
                     .map(p -> new AnchorSample(60,
                             8.0 + p.aIsf() * (s.isfScale() - p.trueIsf())

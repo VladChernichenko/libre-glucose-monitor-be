@@ -39,7 +39,8 @@ public final class WindowScaleFitter {
      * @param train   samples to fit from
      * @param dayWide the twin's scales fitted over the whole day
      * @return an entry for every {@link MealWindow}; a scale is null below {@link #MIN_EVENTS}
-     *         events or when its fit rests on a clamp bound
+     *         events or when its fit rests on a clamp bound; the carb scale is also null when the
+     *         window's ISF fit was rejected that way
      */
     public Map<MealWindow, WindowScale> fit(AnchorSampleSource train, TwinScales dayWide) {
         List<AnchorSample> samples = train.replay(dayWide);
@@ -49,11 +50,14 @@ public final class WindowScaleFitter {
             int isfEvents = events(samples, corrections);
             Double isf = isfEvents < MIN_EVENTS ? null : fitScale(train, corrections,
                     p -> new TwinScales(p, dayWide.agScale(), dayWide.tMaxGScale(), dayWide.egpScale()));
+            // Enough corrections but no ISF means it was rejected: a meal fit at any other ISF would
+            // put the insulin error into the carb scale.
+            boolean isfRejected = isfEvents >= MIN_EVENTS && isf == null;
 
             double heldIsf = isf != null ? isf : dayWide.isfScale();
             Predicate<AnchorSample> meals = drivenBy(window, Regime.MEAL);
             int agEvents = events(samples, meals);
-            Double ag = agEvents < MIN_EVENTS ? null : fitScale(train, meals,
+            Double ag = agEvents < MIN_EVENTS || isfRejected ? null : fitScale(train, meals,
                     p -> new TwinScales(heldIsf, p, dayWide.tMaxGScale(), dayWide.egpScale()));
 
             out.put(window, new WindowScale(isf, isfEvents, ag, agEvents));
@@ -78,8 +82,6 @@ public final class WindowScaleFitter {
                 new double[]{TwinScales.MIN_SCALE},
                 new double[]{TwinScales.MAX_SCALE},
                 filter)[0];
-        boolean pinned = scale <= TwinScales.MIN_SCALE + DigitalTwinCalibrator.PINNED_TOLERANCE
-                || scale >= TwinScales.MAX_SCALE - DigitalTwinCalibrator.PINNED_TOLERANCE;
-        return pinned ? null : scale;
+        return DigitalTwinCalibrator.isPinned(scale) ? null : scale;
     }
 }
