@@ -110,4 +110,8 @@ public class FeatureToggleConfig {
     // Gamma forecast. Needs gamma-absorption-enabled too. Off by default.
     private boolean personalFoodResponseEnabled = false;
 
+    // Verification of accepted coefficients by forecast: an accept opens a 3-day check, further accepts
+    // wait until it is closed, and one ISF proposal moves at most 20%. Off by default.
+    private boolean coefficientVerificationEnabled = false;
+
 }

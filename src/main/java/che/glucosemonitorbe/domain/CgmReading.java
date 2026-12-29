@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -73,6 +74,10 @@ public class CgmReading {
     @Column(name = "last_updated", nullable = false)
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime lastUpdated;
+
+    /** When the row was stored; set by the database default and never written from here. */
+    @Column(name = "created_at", insertable = false, updatable = false)
+    private Instant createdAt;
 
     @PrePersist
     @PreUpdate

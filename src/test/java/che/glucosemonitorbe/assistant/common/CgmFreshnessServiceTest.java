@@ -218,4 +218,97 @@ class CgmFreshnessServiceTest {
         newestReadingAgeMinutes(16);
         assertThat(service.recentLowMmol(userId, NOW, Duration.ofMinutes(120))).isEmpty();
     }
+
+    // -- trend as of a past instant (replay) --------------------------------------------------
+
+    /** Stored readings answered by range, as the repository does; the newest one overall is the last. */
+    private void stored(CgmReading... rows) {
+        when(readings.findFirstByUserIdOrderByDateTimestampDesc(userId)).thenReturn(Optional.of(rows[rows.length - 1]));
+        when(readings.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(eq(userId), anyLong(), anyLong()))
+                .thenAnswer(i -> java.util.Arrays.stream(rows)
+                        .filter(r -> r.getDateTimestamp() >= i.<Long>getArgument(1)
+                                && r.getDateTimestamp() <= i.<Long>getArgument(2)).toList());
+    }
+
+    private CgmReading at(int minutesFromNow, Integer sgv) {
+        return CgmReading.builder().userId(userId).sgv(sgv)
+                .dateTimestamp(NOW.plus(Duration.ofMinutes(minutesFromNow)).toEpochMilli()).build();
+    }
+
+    @Test
+    @DisplayName("the trend at a past instant ignores every later reading")
+    void trendAtIgnoresLaterReadings() {
+        stored(at(-16, 100), at(-6, 124), at(-1, 130), at(1, 300), at(5, 320), at(180, 60));
+
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(6.0 / 18.0 / 5.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("no trend at a past instant when the newest reading before it is over 15 minutes old")
+    void trendAtIsEmptyWhenNewestBeforeAtIsStale() {
+        stored(at(-31, 100), at(-21, 110), at(-16, 130), at(1, 140), at(6, 150));
+
+        assertThat(service.trendAt(userId, NOW)).isEmpty();
+        assertThat(service.recentTrendAt(userId, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("the trend at a past instant does not depend on LibreLinkUp being up today")
+    void trendAtIgnoresTheCurrentUpstreamStatus() {
+        stored(at(-16, 100), at(-1, 130));
+        when(libre.upstreamStatus(userId)).thenReturn(new LibreUpstreamStatusDTO(false, "OPEN", 120L));
+
+        assertThat(service.trendAt(userId, NOW)).isPresent();
+    }
+
+    private CgmReading at(int minutesFromNow, Integer sgv, Duration storedFromNow) {
+        CgmReading r = at(minutesFromNow, sgv);
+        r.setCreatedAt(NOW.plus(storedFromNow));
+        return r;
+    }
+
+    @Test
+    @DisplayName("the trend at a past instant ignores readings synced only after it")
+    void trendAtIgnoresReadingsStoredLater() {
+        Duration late = Duration.ofMinutes(3);
+        stored(at(-20, 100, Duration.ofMinutes(-19)), at(-10, 120, Duration.ofMinutes(-9)),
+                at(-5, 130, Duration.ZERO), at(-1, 200, late));
+
+        // The newest known then is the one 5 min before, not the one 1 min before.
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(10.0 / 18.0 / 5.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("the trend's earlier reading must have been stored by then too")
+    void trendAtIgnoresAnEarlierReadingStoredLater() {
+        stored(at(-16, 100, Duration.ofMinutes(3)), at(-1, 130, Duration.ofMinutes(-1)));
+
+        assertThat(service.trendAt(userId, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("no trend when a sync gap was filled only later, up to a day")
+    void trendAtIsEmptyWhenTheGapWasFilledLater() {
+        stored(at(-16, 100, Duration.ofHours(12)), at(-1, 130, Duration.ofHours(12)));
+
+        assertThat(service.trendAt(userId, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("history imported long after its reading times keeps its trend")
+    void trendAtKeepsImportedHistory() {
+        stored(at(-16, 100, Duration.ofDays(20)), at(-1, 130, Duration.ofDays(20)));
+
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("the live trend uses every stored reading, whenever it was stored")
+    void liveTrendIgnoresTheStoredTime() {
+        stored(at(-16, 100, Duration.ofMinutes(3)), at(-1, 130, Duration.ofMinutes(3)));
+
+        assertThat(service.freshTrendMmolPerMin(userId, NOW)).isPresent();
+    }
 }

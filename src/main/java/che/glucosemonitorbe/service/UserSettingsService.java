@@ -1,5 +1,9 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.CoefficientSet;
+import che.glucosemonitorbe.coefficients.CoefficientVerification;
+import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.Status;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.domain.PredictionEngine;
@@ -15,10 +19,14 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 @Slf4j
 @Service
@@ -30,6 +38,7 @@ public class UserSettingsService {
     private final FeatureToggleConfig featureToggleConfig;
     private final SickProfileService sickProfileService;
     private final CacheManager cacheManager;
+    private final CoefficientVerificationRepository verificationRepository;
 
     private static final String USER_SETTINGS_CACHE = "userSettings";
     
@@ -85,6 +94,22 @@ public class UserSettingsService {
     }
     
     /**
+     * Every writer calls this besides its {@code @CacheEvict}: that one can run before an outer transaction
+     * commits, and a read in between would cache the old values, with no TTL. Evicts through the cache
+     * itself, as a self-call of {@link #evict} bypasses the Spring proxy.
+     */
+    private void evictAfterCommit(UUID userId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) return;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                Cache cache = cacheManager.getCache(USER_SETTINGS_CACHE);
+                if (cache != null) cache.evict(userId);
+            }
+        });
+    }
+
+    /**
      * Create or update COB settings for a user
      * @param userId the user ID
      * @param settingsDTO the settings to save
@@ -102,26 +127,71 @@ public class UserSettingsService {
                 settingsDTO.getCsfBreakfast(), settingsDTO.getCsfLunch(),
                 settingsDTO.getCsfDinner(), settingsDTO.getCsfNight());
 
-        Optional<UserSettings> existingSettings = userSettingsRepository.findByUserId(userId);
-
-        UserSettings settings;
-        if (existingSettings.isPresent()) {
-            settings = existingSettings.get();
-            updateSettings(settings, settingsDTO);
-        } else {
-            settings = new UserSettings();
-            settings.setUserId(userId);
-            updateSettings(settings, settingsDTO);
-        }
+        UserSettings settings = userSettingsRepository.findByUserId(userId).orElseGet(() -> {
+            UserSettings created = new UserSettings();
+            created.setUserId(userId);
+            return created;
+        });
+        // Taken before the update: the entity is changed in place.
+        CoefficientSet before = CoefficientSet.of(convertToDTO(settings));
+        Double baseIsfBefore = settings.getIsf();
+        updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
         log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, savedSettings.getIsf(), savedSettings.getIsfBreakfast(),
                 savedSettings.getIsfLunch(), savedSettings.getIsfDinner(), savedSettings.getIsfNight(),
                 savedSettings.getCsfBreakfast(), savedSettings.getCsfLunch(),
                 savedSettings.getCsfDinner(), savedSettings.getCsfNight());
-        return convertToDTO(savedSettings);
+        UserSettingsDTO saved = convertToDTO(savedSettings);
+        boolean windowsChanged = !before.sameAs(CoefficientSet.of(saved));
+        boolean baseIsfChanged = !CoefficientSet.same(baseIsfBefore, saved.getIsf());
+        if (windowsChanged || baseIsfChanged) {
+            // A base ISF change moves a window only where the verified sets leave that window unset.
+            cancelOpenVerification(userId, v -> windowsChanged
+                    || v.getPrevious().hasUnsetIsfWindow() || v.getApplied().hasUnsetIsfWindow());
+        }
+        return saved;
+    }
+
+    /**
+     * Writes all eight coefficients of {@code set}, nulls included ({@link #saveUserSettings} skips nulls),
+     * and nothing else. Does not touch verification records: the caller has closed the one it restores.
+     */
+    @CacheEvict(value = "userSettings", key = "#userId")
+    public void restoreCoefficients(UUID userId, CoefficientSet set) {
+        UserSettings settings = userSettingsRepository.findByUserId(userId).orElseGet(() -> {
+            UserSettings created = new UserSettings();
+            created.setUserId(userId);
+            return created;
+        });
+        settings.setIsfBreakfast(set.isfBreakfast());
+        settings.setIsfLunch(set.isfLunch());
+        settings.setIsfDinner(set.isfDinner());
+        settings.setIsfNight(set.isfNight());
+        settings.setCsfBreakfast(set.csfBreakfast());
+        settings.setCsfLunch(set.csfLunch());
+        settings.setCsfDinner(set.csfDinner());
+        settings.setCsfNight(set.csfNight());
+        userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
+        log.info("restoreCoefficients for userId={}: {}", userId, set);
+    }
+
+    /** A verification judges the coefficients it was started with, so changing them ends it. */
+    private void cancelOpenVerification(UUID userId, Predicate<CoefficientVerification> affected) {
+        verificationRepository
+                .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
+                .filter(affected)
+                .ifPresent(v -> {
+                    // Conditional: the user may have decided on the record since it was read.
+                    if (verificationRepository.cancelIfOpen(v.getId(), LocalDateTime.now()) > 0) {
+                        log.info("Cancelled coefficient verification {} for userId={}: coefficients changed",
+                                v.getId(), userId);
+                    }
+                });
     }
     
     /**
@@ -131,6 +201,8 @@ public class UserSettingsService {
     @CacheEvict(value = "userSettings", key = "#userId")
     public void deleteUserSettings(UUID userId) {
         userSettingsRepository.deleteByUserId(userId);
+        evictAfterCommit(userId);
+        cancelOpenVerification(userId, v -> true);
     }
     
     /**
@@ -231,6 +303,7 @@ public class UserSettingsService {
         if (timezone != null)      settings.setTimezone(timezone);
         if (offsetMinutes != null) settings.setUtcOffsetMinutes(offsetMinutes);
         userSettingsRepository.save(settings);
+        evictAfterCommit(userId);
         log.info("Recorded client zone tz={} offset={} min for user {}",
                 timezone, offsetMinutes, userId);
     }

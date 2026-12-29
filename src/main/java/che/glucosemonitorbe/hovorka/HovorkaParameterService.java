@@ -132,7 +132,13 @@ public class HovorkaParameterService {
      */
     @Transactional(readOnly = true)
     public HovorkaParameters buildForUser(UUID userId) {
-        HovorkaParameters base = buildRawForUser(userId);
+        return buildForUser(userId, userSettingsService.getUserSettings(userId));
+    }
+
+    /** As {@link #buildForUser(UUID)}, from the given settings instead of the stored ones. */
+    @Transactional(readOnly = true)
+    public HovorkaParameters buildForUser(UUID userId, UserSettingsDTO settings) {
+        HovorkaParameters base = buildRaw(userId, settings);
         // The stored speed reaches the forecast only with switch B and the Gamma kernel it scales.
         boolean applySpeed = toggles.isTwinAbsorptionSpeedEnabled() && toggles.isGammaAbsorptionEnabled();
         return digitalTwinService.activeScales(userId)
@@ -146,8 +152,10 @@ public class HovorkaParameterService {
      */
     @Transactional(readOnly = true)
     public HovorkaParameters buildRawForUser(UUID userId) {
-        UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
+        return buildRaw(userId, userSettingsService.getUserSettings(userId));
+    }
 
+    private static HovorkaParameters buildRaw(UUID userId, UserSettingsDTO settings) {
         // -- Body weight -------------------------------------------------------
         double weight = (settings.getBodyWeightKg() != null && settings.getBodyWeightKg() > 0)
                 ? settings.getBodyWeightKg()
