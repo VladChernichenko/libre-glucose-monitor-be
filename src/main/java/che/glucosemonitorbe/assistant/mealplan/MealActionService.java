@@ -77,6 +77,7 @@ public class MealActionService {
     /** The card turns amber when the meal is not logged within pause + this. */
     static final Duration OVERDUE_GRACE = Duration.ofMinutes(45);
     static final int MAX_PAUSE_MINUTES = 60;
+    static final int MAX_EARLIER_MEAL_HOURS = 24;
     static final double MAX_CARBS_G = 300.0;
     static final double MAX_FAT_PROTEIN_G = 300.0;
     static final double MAX_FIBER_G = 100.0;
@@ -143,8 +144,9 @@ public class MealActionService {
     /**
      * Eating: saves the meal note at {@code ateAt} (default {@code now}). Each null macro is taken from
      * the planned meal, so the card may send only what the user edited. From TOOK (after the dose) or
-     * straight from PLANNED (meal without insulin: no dose note, no doseSource). {@code ateAt} must lie
-     * between tookAt (TOOK) or plannedAt (PLANNED) and {@code now}: never in the future.
+     * straight from PLANNED (meal without insulin: no dose note, no doseSource). {@code ateAt} is never
+     * in the future; after a dose (TOOK) not before tookAt, and from PLANNED up to a day back, so a meal
+     * that could not be entered at the time can be photographed later.
      */
     @Transactional
     public ActionResult eating(UUID userId, UUID messageId, Double carbs, Double fat, Double protein, Double fiber,
@@ -154,13 +156,16 @@ public class MealActionService {
         requireState(p, Set.of(PLANNED, TOOK));
         boolean preBolused = TOOK.equals(p.path("state").asText());
         LocalDateTime ate = ateAt != null ? ateAt : now;
-        String lowerField = TOOK.equals(p.path("state").asText()) ? "tookAt" : "plannedAt";
-        LocalDateTime lower = p.hasNonNull(lowerField) ? LocalDateTime.parse(p.get(lowerField).asText()) : null;
+        LocalDateTime tookAt = preBolused && p.hasNonNull("tookAt")
+                ? LocalDateTime.parse(p.get("tookAt").asText()) : null;
         if (ate.isAfter(now)) {
             throw badRequest("ateAt " + iso(ate) + " is in the future (now is " + iso(now) + ")");
         }
-        if (lower != null && ate.isBefore(lower)) {
-            throw badRequest("ateAt " + iso(ate) + " is before " + lowerField + " " + iso(lower));
+        if (tookAt != null && ate.isBefore(tookAt)) {
+            throw badRequest("ateAt " + iso(ate) + " is before tookAt " + iso(tookAt));
+        }
+        if (!preBolused && ate.isBefore(now.minusHours(MAX_EARLIER_MEAL_HOURS))) {
+            throw badRequest("ateAt " + iso(ate) + " is more than " + MAX_EARLIER_MEAL_HOURS + " hours ago");
         }
         JsonNode planned = p.path("meal");
         MealMacros meal = new MealMacros(

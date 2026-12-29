@@ -317,13 +317,25 @@ class MealActionServiceTest {
         verify(notesService, never()).createNote(any(), any());
     }
 
+    /** A meal that could not be entered at the time: photographed later, logged when it was eaten. */
     @Test
-    void ateAtBeforePlannedAtIsBadRequestForAPlannedPlan() {
+    void aPlannedMealCanBeDatedBeforeItsPhoto() {
         ChatMessage m = planMessage(); // plannedAt = NOW
+        stubMealNote();
+        eatAt(m, NOW.minusHours(2), NOW.plusMinutes(30));
+        ArgumentCaptor<CreateNoteRequest> note = ArgumentCaptor.forClass(CreateNoteRequest.class);
+        verify(notesService).createNote(any(), note.capture());
+        assertEquals(NOW.minusHours(2), note.getValue().getTimestamp());
+    }
+
+    @Test
+    void ateAtMoreThanADayAgoIsBadRequest() {
+        ChatMessage m = planMessage();
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> eatAt(m, NOW.minusMinutes(1), NOW.plusMinutes(30)));
+                () -> eatAt(m, NOW.minusHours(24), NOW.plusMinutes(30)));
         assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
-        assertTrue(e.getReason().contains("before plannedAt"), e.getReason());
+        assertTrue(e.getReason().contains("24 hours"), e.getReason());
+        verify(notesService, never()).createNote(any(), any());
     }
 
     @Test
