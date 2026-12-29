@@ -81,6 +81,8 @@ public class MealActionService {
     static final double MAX_CARBS_G = 300.0;
     static final double MAX_FAT_PROTEIN_G = 300.0;
     static final double MAX_FIBER_G = 100.0;
+    static final double MIN_PORTION_G = 1.0;
+    static final double MAX_PORTION_G = 2000.0;
 
     private final ChatMessageRepository repository;
     private final ChatHistoryService history;
@@ -130,6 +132,29 @@ public class MealActionService {
         p.put("overdueAt", iso(now.plusMinutes(pauseMinutes).plus(OVERDUE_GRACE)));
         p.put("doseNoteId", noteId.toString());
         return save(m, p, noteId);
+    }
+
+    /**
+     * While the pause after Took runs, the user may still decide how much to eat: the planned meal is
+     * rescaled to {@code grams}. Nothing is logged and the injected dose stays as it was.
+     * {@code dosedGrams} keeps the weight the dose was taken for.
+     */
+    @Transactional
+    public ActionResult portion(UUID userId, UUID messageId, double grams) {
+        if (!Double.isFinite(grams) || grams < MIN_PORTION_G || grams > MAX_PORTION_G) {
+            throw badRequest("grams must be between " + (int) MIN_PORTION_G + " and " + (int) MAX_PORTION_G);
+        }
+        ChatMessage m = locked(userId, messageId, INTENT_MEAL_PLAN);
+        ObjectNode p = history.readPayload(m);
+        requireState(p, Set.of(TOOK));
+        double current = MealPortion.totalGrams(p)
+                .orElseThrow(() -> badRequest("This plan has no weight to change"));
+        if (!p.hasNonNull("dosedGrams")) p.put("dosedGrams", current);
+        MealPortion.scale(p, grams / current);
+        JsonNode meal = p.path("meal");
+        validate(new MealMacros(meal.path("carbs").asDouble(0.0), meal.path("fat").asDouble(0.0),
+                meal.path("protein").asDouble(0.0), meal.path("fiber").asDouble(0.0), nullable(meal, "gi")));
+        return save(m, p, null);
     }
 
     /** Eating now with the planned macros. */
