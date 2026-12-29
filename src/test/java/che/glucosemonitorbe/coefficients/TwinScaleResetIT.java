@@ -27,9 +27,16 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The reset against a real database: its SQL, the user-row lock and the rollback. */
 @SpringBootTest(properties = {
@@ -105,6 +112,43 @@ class TwinScaleResetIT {
         });
 
         assertScales(1.2, 1.1, 1);
+    }
+
+    @Test
+    void aFitWaitsForAnUncommittedChangeAndIsThenRefused() throws Exception {
+        UserSettingsDTO fittedOn = userSettingsService.getUserSettings(userId);
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch mayCommit = new CountDownLatch(1);
+        AtomicBoolean written = new AtomicBoolean();
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> change = threads.submit(() -> new TransactionTemplate(transactionManager)
+                    .executeWithoutResult(status -> {
+                        userSettingsService.saveUserSettings(userId, lunchIsf(2.4));
+                        changed.countDown();
+                        await(mayCommit);
+                    }));
+            assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<Boolean> fit = threads.submit(() -> reset.writeIfCurrent(userId, fittedOn, () -> written.set(true)));
+
+            assertThatThrownBy(() -> fit.get(1, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            mayCommit.countDown();
+
+            change.get(10, TimeUnit.SECONDS);
+            assertThat(fit.get(10, TimeUnit.SECONDS)).isFalse();
+            assertThat(written).isFalse();
+        } finally {
+            mayCommit.countDown();
+            threads.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await(20, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

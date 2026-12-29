@@ -16,7 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
@@ -45,6 +47,9 @@ public class TwinScaleReset {
         return thread;
     });
 
+    /** Users with a refit queued and not yet started: further changes share it. */
+    private final Set<UUID> pendingRefits = ConcurrentHashMap.newKeySet();
+
     public TwinScaleReset(FeatureToggleConfig featureToggleConfig, UserDigitalTwinRepository twinRepository,
                           TwinWindowScaleRepository windowScaleRepository, UserRepository userRepository,
                           UserSettingsRepository userSettingsRepository, DigitalTwinService digitalTwinService,
@@ -60,7 +65,10 @@ public class TwinScaleReset {
 
     /**
      * Neutralises the dose scales in the caller's transaction; once it commits, drops the cached twin
-     * and queues a refit. If that fails the scales stay neutral until the nightly run.
+     * and then queues a refit. If that fails the scales stay neutral until the nightly run.
+     *
+     * <p>A caller that evicts cached settings after the commit registers that after this call, so the
+     * order is: twin, settings, refit.
      */
     @Transactional
     public void onCoefficientsChanged(UUID userId) {
@@ -68,10 +76,7 @@ public class TwinScaleReset {
         userRepository.lockForTwinWrite(userId);
         twinRepository.neutraliseDoseScales(userId);
         windowScaleRepository.deleteByUserId(userId);
-        afterCommit(() -> {
-            digitalTwinService.invalidate(userId);
-            refitExecutor.execute(() -> refit(userId));
-        });
+        afterCommit(() -> digitalTwinService.invalidate(userId), () -> queueRefit(userId));
     }
 
     /**
@@ -97,7 +102,13 @@ public class TwinScaleReset {
         return current.sameAs(CoefficientSet.of(fittedOn)) && CoefficientSet.same(now.getIsf(), fittedOn.getIsf());
     }
 
+    private void queueRefit(UUID userId) {
+        if (pendingRefits.add(userId)) refitExecutor.execute(() -> refit(userId));
+    }
+
     private void refit(UUID userId) {
+        // Before the fit reads anything: a change from here on queues another one.
+        pendingRefits.remove(userId);
         try {
             calibration.getObject().calibrateUser(userId);
         } catch (RuntimeException e) {
@@ -105,15 +116,22 @@ public class TwinScaleReset {
         }
     }
 
-    private static void afterCommit(Runnable action) {
+    /** {@code last} runs once every synchronization's afterCommit is done. */
+    private static void afterCommit(Runnable first, Runnable last) {
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            action.run();
+            first.run();
+            last.run();
             return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                action.run();
+                first.run();
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_COMMITTED) last.run();
             }
         });
     }

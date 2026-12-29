@@ -13,6 +13,7 @@ import che.glucosemonitorbe.hovorka.HovorkaOdeSolver;
 import che.glucosemonitorbe.hovorka.HovorkaParameterService;
 import che.glucosemonitorbe.hovorka.HovorkaParameters;
 import che.glucosemonitorbe.hovorka.learning.AnchorSampleSource;
+import che.glucosemonitorbe.hovorka.learning.CurveScale;
 import che.glucosemonitorbe.hovorka.learning.DigitalTwinCalibrator;
 import che.glucosemonitorbe.hovorka.learning.PredictionUncertaintyModel;
 import che.glucosemonitorbe.hovorka.learning.ResidualBiasModel;
@@ -22,6 +23,7 @@ import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
+import che.glucosemonitorbe.repository.UserInsulinCurveRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -36,10 +38,12 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -58,7 +62,8 @@ class DigitalTwinWindowScaleTest {
     private final DigitalTwinCalibrator fitter = mock(DigitalTwinCalibrator.class);
     private final FeatureToggleConfig toggles = new FeatureToggleConfig();
 
-    private TwinScaleReset reset;
+    private final UserInsulinCurveRepository curveRepo = mock(UserInsulinCurveRepository.class);
+    private TwinScaleReset reset = TwinScaleResets.passing();
 
     @BeforeEach
     void flagsOn() {
@@ -129,6 +134,33 @@ class DigitalTwinWindowScaleTest {
         verifyNoInteractions(windowRepo);
     }
 
+    @Test
+    void failedCurveFitKeepsTheTwin() {
+        toggles.setTwinProposalsEnabled(false);
+        toggles.setPersonalInsulinCurveEnabled(true);
+        when(fitter.fitInsulinCurve(any(), any(), any(), any(), anyInt())).thenThrow(new IllegalStateException("boom"));
+
+        assertThat(calibrate(true)).isNotNull();
+
+        verify(twinRepo).save(any());
+        verify(curveRepo, never()).save(any());
+    }
+
+    @Test
+    void failedCurveSaveKeepsTheTwin() {
+        toggles.setPersonalInsulinCurveEnabled(true);
+        when(fitter.fitInsulinCurve(any(), any(), any(), any(), anyInt()))
+                .thenReturn(new DigitalTwinCalibrator.CurveFit(CurveScale.NEUTRAL, false, 1.0, 1.0, 0, "status"));
+        when(curveRepo.save(any())).thenThrow(new IllegalStateException("boom"));
+
+        assertThat(calibrate(true)).isNotNull();
+
+        verify(curveRepo).save(any());
+        verify(twinRepo).save(any());
+        // its own transaction, so that it cannot roll the twin back
+        verify(reset, times(2)).writeIfCurrent(eq(USER), any(), any());
+    }
+
     @SuppressWarnings("unchecked")
     private List<TwinWindowScale> storedRows() {
         ArgumentCaptor<List<TwinWindowScale>> rows = ArgumentCaptor.forClass(List.class);
@@ -154,6 +186,8 @@ class DigitalTwinWindowScaleTest {
             r.setDateTimestamp(firstMs + i * STEP_MS);
             readings.add(r);
         }
+        when(insulinPrefs.currentRapidCode(USER)).thenReturn("RAPID");
+        when(insulinPrefs.getCatalogRapidIobParameters(USER)).thenReturn(new RapidInsulinIobParameters(4.5, 75.0));
         when(cgmRepo.findByUserIdAndDateTimestampGreaterThanOrderByDateTimestampAsc(eq(USER), anyLong()))
                 .thenReturn(readings);
         when(fitter.calibrate(any(), any())).thenReturn(new DigitalTwinCalibrator.Result(DAY_WIDE,
@@ -162,13 +196,12 @@ class DigitalTwinWindowScaleTest {
 
         DallaManGutModel gut = new DallaManGutModel();
         DigitalTwinCalibrationService calibration = new DigitalTwinCalibrationService(cgmRepo,
-                mock(NoteRepository.class), null, twinRepo, null, null, params, new HovorkaOdeSolver(gut), gut,
+                mock(NoteRepository.class), null, twinRepo, curveRepo, null, params, new HovorkaOdeSolver(gut), gut,
                 new BasalInsulinResolver(), insulinPrefs, mock(UserSettingsService.class),
-                mock(DigitalTwinService.class), toggles);
+                mock(DigitalTwinService.class), toggles, reset);
         calibration.calibratorFactory = () -> fitter;
         calibration.windowScaleFitter = windowFitter;
         calibration.windowScaleRepository = windowRepo;
-        calibration.twinScaleReset = reset;
         return calibration.calibrateUser(USER);
     }
 }

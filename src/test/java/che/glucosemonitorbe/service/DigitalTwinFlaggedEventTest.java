@@ -104,7 +104,7 @@ class DigitalTwinFlaggedEventTest {
         DallaManGutModel gut = new DallaManGutModel();
         DigitalTwinCalibrationService calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null,
                 twinRepo, null, flagRepo, params, new HovorkaOdeSolver(gut), gut, new BasalInsulinResolver(),
-                insulinPrefs, mock(UserSettingsService.class), mock(DigitalTwinService.class), toggles);
+                insulinPrefs, mock(UserSettingsService.class), mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
         calibration.calibrateUser(USER);
 

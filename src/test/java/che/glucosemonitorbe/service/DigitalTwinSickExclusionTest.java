@@ -76,7 +76,7 @@ class DigitalTwinSickExclusionTest {
         when(insulinPrefs.getCatalogRapidIobParameters(USER)).thenReturn(new RapidInsulinIobParameters(4.5, 75.0));
         calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null, twinRepo,
                 mock(UserInsulinCurveRepository.class), null, params, null, null, null,
-                insulinPrefs, settingsService, mock(DigitalTwinService.class), toggles);
+                insulinPrefs, settingsService, mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
 
         long lastMs = Instant.now().toEpochMilli() - STEP_MS;

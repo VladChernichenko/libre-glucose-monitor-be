@@ -140,7 +140,6 @@ public class UserSettingsService {
         updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
-        evictAfterCommit(userId);
         log.info("saveUserSettings persisted for userId={}: isf={}, isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, savedSettings.getIsf(), savedSettings.getIsfBreakfast(),
@@ -156,6 +155,7 @@ public class UserSettingsService {
                     || v.getPrevious().hasUnsetIsfWindow() || v.getApplied().hasUnsetIsfWindow());
             twinScaleReset.onCoefficientsChanged(userId);
         }
+        evictAfterCommit(userId); // after the twin reset, whose cache must be dropped first
         return saved;
     }
 
@@ -179,8 +179,8 @@ public class UserSettingsService {
         settings.setCsfDinner(set.csfDinner());
         settings.setCsfNight(set.csfNight());
         userSettingsRepository.save(settings);
-        evictAfterCommit(userId);
         twinScaleReset.onCoefficientsChanged(userId);
+        evictAfterCommit(userId);
         log.info("restoreCoefficients for userId={}: {}", userId, set);
     }
 
@@ -205,9 +205,9 @@ public class UserSettingsService {
     @CacheEvict(value = "userSettings", key = "#userId")
     public void deleteUserSettings(UUID userId) {
         userSettingsRepository.deleteByUserId(userId);
-        evictAfterCommit(userId);
         cancelOpenVerification(userId, v -> true);
         twinScaleReset.onCoefficientsChanged(userId);
+        evictAfterCommit(userId);
     }
     
     /**

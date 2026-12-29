@@ -40,7 +40,7 @@ class DigitalTwinActivityPersistenceTest {
         when(toggles.isDigitalTwinEnabled()).thenReturn(true);
         twinService = new DigitalTwinService(repo, toggles);
         calibration = new DigitalTwinCalibrationService(null, null, null, repo, null, null, null, null, null,
-                null, null, null, twinService, toggles);
+                null, null, null, twinService, toggles, TwinScaleResets.passing());
         when(repo.findByUserId(USER)).thenReturn(Optional.empty());
     }
 

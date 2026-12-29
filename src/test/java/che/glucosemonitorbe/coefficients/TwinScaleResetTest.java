@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.cache.Cache;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -44,6 +45,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -68,6 +70,8 @@ class TwinScaleResetTest {
     private final UserSettings row = new UserSettings(userId);
     private final UserDigitalTwin twin = UserDigitalTwin.builder()
             .userId(userId).isfScale(1.2).agScale(1.1).applied(true).fittedAt(FITTED).build();
+
+    private final ConcurrentMapCacheManager cacheManager = new ConcurrentMapCacheManager("userSettings");
 
     private DigitalTwinService twinService;
     private TwinScaleReset reset;
@@ -94,7 +98,7 @@ class TwinScaleResetTest {
 
         ObjectProvider<DigitalTwinCalibrationService> provider = mock(ObjectProvider.class);
         when(provider.getObject()).thenReturn(calibration);
-        twinService = new DigitalTwinService(twinRepository, toggles);
+        twinService = spy(new DigitalTwinService(twinRepository, toggles));
         reset = new TwinScaleReset(toggles, twinRepository, windowRepository, userRepository,
                 settingsRepository, twinService, provider);
         reset.refitExecutor = queued::add;
@@ -102,7 +106,7 @@ class TwinScaleResetTest {
         SickProfileService sick = mock(SickProfileService.class);
         when(sick.profile(any(), any())).thenReturn(SickProfile.EMPTY);
         settingsService = new UserSettingsService(settingsRepository, toggles, sick,
-                new ConcurrentMapCacheManager("userSettings"), verificationRepository, reset);
+                cacheManager, verificationRepository, reset);
         TransactionSynchronizationManager.initSynchronization();
     }
 
@@ -111,8 +115,13 @@ class TwinScaleResetTest {
         TransactionSynchronizationManager.clearSynchronization();
     }
 
+    /** As Spring does: every afterCommit, then every afterCompletion; the transaction is then over. */
     private void commit() {
-        TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+        List<TransactionSynchronization> done = TransactionSynchronizationManager.getSynchronizations();
+        TransactionSynchronizationManager.clearSynchronization();
+        done.forEach(TransactionSynchronization::afterCommit);
+        done.forEach(s -> s.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
+        TransactionSynchronizationManager.initSynchronization();
     }
 
     private void assertNeutral() {
@@ -239,6 +248,66 @@ class TwinScaleResetTest {
         verify(calibration, never()).calibrateUser(userId); // asynchronous
         queued.forEach(Runnable::run);
         verify(calibration).calibrateUser(userId);
+    }
+
+    @Test
+    void afterACommitTheTwinIsDroppedBeforeTheSettingsAndTheRefitComesLast() {
+        Cache cache = cacheManager.getCache("userSettings");
+        List<String> order = new ArrayList<>();
+        doAnswer(i -> order.add(cache.get(userId) != null ? "twin, settings still cached" : "twin, too late"))
+                .when(twinService).invalidate(userId);
+        reset.refitExecutor = task -> {
+            order.add(cache.get(userId) == null ? "refit, settings evicted" : "refit, too early");
+            task.run();
+        };
+
+        for (Runnable write : List.<Runnable>of(
+                () -> {
+                    UserSettingsDTO request = new UserSettingsDTO();
+                    request.setIsfLunch(2.4);
+                    settingsService.saveUserSettings(userId, request);
+                },
+                () -> settingsService.restoreCoefficients(userId,
+                        new CoefficientSet(null, 1.8, null, null, 2.0, 2.0, 2.0, 2.0)),
+                () -> settingsService.deleteUserSettings(userId))) {
+            order.clear();
+            write.run();
+            cache.put(userId, new UserSettingsDTO()); // a read before the commit caches the old values
+
+            commit();
+
+            assertThat(order).containsExactly("twin, settings still cached", "refit, settings evicted");
+        }
+    }
+
+    @Test
+    void changesBeforeTheRefitStartsShareOne() {
+        for (int i = 0; i < 3; i++) {
+            reset.onCoefficientsChanged(userId);
+            commit();
+        }
+
+        assertThat(queued).hasSize(1);
+        queued.remove(0).run();
+
+        reset.onCoefficientsChanged(userId);
+        commit();
+        assertThat(queued).as("a later change is fitted again").hasSize(1);
+    }
+
+    @Test
+    void aChangeDuringARefitQueuesAnotherOne() {
+        doAnswer(i -> {
+            reset.onCoefficientsChanged(userId);
+            commit();
+            return null;
+        }).when(calibration).calibrateUser(userId);
+        reset.onCoefficientsChanged(userId);
+        commit();
+
+        queued.remove(0).run();
+
+        assertThat(queued).hasSize(1);
     }
 
     @Test

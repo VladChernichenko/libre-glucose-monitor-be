@@ -84,6 +84,8 @@ public class DigitalTwinCalibrationService {
 
     private final DigitalTwinService digitalTwinService;
     private final FeatureToggleConfig featureToggleConfig;
+    /** Stores a fit, unless a coefficient change overtook it. */
+    private final TwinScaleReset twinScaleReset;
 
     /** Switch C: last night's food factors for the replay. Field-injected so that tests may build
      *  the service with {@code new}. */
@@ -93,10 +95,6 @@ public class DigitalTwinCalibrationService {
     /** Where the per-window scales go. Field-injected, as above. */
     @Autowired(required = false)
     TwinWindowScaleRepository windowScaleRepository;
-
-    /** Refuses a fit that a coefficient change overtook. Field-injected, as above. */
-    @Autowired(required = false)
-    TwinScaleReset twinScaleReset;
 
     /** Seam so tests can stand in for the window fit. */
     WindowScaleFitter windowScaleFitter = new WindowScaleFitter();
@@ -161,8 +159,8 @@ public class DigitalTwinCalibrationService {
      * Calibrate one user and persist the outcome. Returns the calibration result, or {@code null}
      * when the feature is disabled or the user lacks enough data to attempt a fit.
      *
-     * <p>Not transactional: the fit takes long, and only its outcome is written, in one transaction of
-     * {@link TwinScaleReset#writeIfCurrent}.
+     * <p>Not transactional: the fit takes long, and only its outcome is written, by
+     * {@link TwinScaleReset#writeIfCurrent}: the twin with its window scales, then the insulin curve.
      */
     public DigitalTwinCalibrator.Result calibrateUser(UUID userId) {
         if (!featureToggleConfig.isDigitalTwinEnabled()) return null;
@@ -280,29 +278,42 @@ public class DigitalTwinCalibrationService {
 
         boolean proposals = featureToggleConfig.isTwinProposalsEnabled();
         List<TwinWindowScale> windowRows = proposals ? windowScales(userId, result, train, now) : List.of();
-        che.glucosemonitorbe.entity.UserInsulinCurve curve = featureToggleConfig.isPersonalInsulinCurveEnabled()
-                ? fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
-                        events, cfg.basalDurationHours, activity, userZone, now)
-                : null;
+        che.glucosemonitorbe.entity.UserInsulinCurve curve = null;
+        if (featureToggleConfig.isPersonalInsulinCurveEnabled()) {
+            try {
+                curve = fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm,
+                        valCgm, events, cfg.basalDurationHours, activity, userZone, now);
+            } catch (RuntimeException e) {
+                log.warn("Insulin-curve fit failed for user {}: {}", userId, e.getMessage());
+            }
+        }
 
         DigitalTwinCalibrator.ActivityFit fittedActivity = activityFit;
         Runnable write = () -> {
             persist(userId, result, fittedActivity, now);
             if (proposals) windowScaleRepository.replace(userId, windowRows);
-            if (curve != null) insulinCurveRepository.save(curve);
         };
-        if (twinScaleReset == null) {
-            write.run();
-        } else if (!twinScaleReset.writeIfCurrent(userId, settings, write)) {
+        if (!twinScaleReset.writeIfCurrent(userId, settings, write)) {
             log.info("Digital-twin calibration user={} discarded: coefficients changed during the fit", userId);
             return result;
         }
         digitalTwinService.invalidate(userId);
+        if (curve != null) storeInsulinCurve(userId, settings, curve);
         log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{}, tMaxG×{})",
                 userId, result.status(),
                 round(result.scales().isfScale()), round(result.scales().agScale()),
                 round(result.scales().tMaxGScale()));
         return result;
+    }
+
+    /** In a transaction of its own, so that a failure cannot take the twin just stored with it. */
+    private void storeInsulinCurve(UUID userId, UserSettingsDTO fittedOn,
+                                   che.glucosemonitorbe.entity.UserInsulinCurve curve) {
+        try {
+            twinScaleReset.writeIfCurrent(userId, fittedOn, () -> insulinCurveRepository.save(curve));
+        } catch (RuntimeException e) {
+            log.warn("Storing the insulin curve failed for user {}: {}", userId, e.getMessage());
+        }
     }
 
     /**
