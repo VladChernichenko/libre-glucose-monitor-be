@@ -406,7 +406,7 @@ class HovorkaGlucosePredictionServiceTest {
                 .build();
 
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(params.isf());   // 2.2, matches the Hovorka-calibrated fallback
+        settings.setAllWindowIsf(params.isf());   // 2.2, matches the Hovorka-calibrated fallback
         settings.setIsfBreakfast(0.5);   // manual override for the morning window
 
         when(userSettingsService.getUserSettings(USER_ID)).thenReturn(settings);
@@ -453,7 +453,7 @@ class HovorkaGlucosePredictionServiceTest {
                 .build();
 
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(params.isf());   // 2.2, the NIGHT fallback (no override for NIGHT)
+        settings.setAllWindowIsf(params.isf());   // 2.2, the NIGHT fallback (no override for NIGHT)
         settings.setIsfDinner(4.0);      // manual override for the dinner window
 
         when(userSettingsService.getUserSettings(USER_ID)).thenReturn(settings);
@@ -505,7 +505,7 @@ class HovorkaGlucosePredictionServiceTest {
                 .build();
 
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(params.isf());   // 2.2, fallback (unused here - both doses have overrides)
+        settings.setAllWindowIsf(params.isf());   // 2.2, fallback (unused here - both doses have overrides)
         settings.setIsfBreakfast(0.5);
         settings.setIsfLunch(1.5);
 

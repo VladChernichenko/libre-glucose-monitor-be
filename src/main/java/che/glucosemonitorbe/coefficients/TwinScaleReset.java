@@ -99,7 +99,7 @@ public class TwinScaleReset {
         CoefficientSet current = new CoefficientSet(
                 now.getIsfBreakfast(), now.getIsfLunch(), now.getIsfDinner(), now.getIsfNight(),
                 now.getCsfBreakfast(), now.getCsfLunch(), now.getCsfDinner(), now.getCsfNight());
-        return current.sameAs(CoefficientSet.of(fittedOn)) && CoefficientSet.same(now.getIsf(), fittedOn.getIsf());
+        return current.sameAs(CoefficientSet.of(fittedOn));
     }
 
     private void queueRefit(UUID userId) {

@@ -155,7 +155,7 @@ class HovorkaSickModeTest {
 
     private static UserSettingsDTO settings(SickProfile profile) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(ISF);
+        s.setAllWindowIsf(ISF);
         return s.withSickProfile(profile);
     }
 

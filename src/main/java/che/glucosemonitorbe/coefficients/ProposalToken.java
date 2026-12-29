@@ -22,7 +22,7 @@ public final class ProposalToken {
     public static String of(UserSettingsDTO settings, LocalDateTime twinFittedAt,
                             List<IsfMealWindowSuggestionDTO.WindowProposal> windows) {
         StringBuilder shown = new StringBuilder()
-                .append(CoefficientSet.of(settings)).append(settings.getIsf()).append(twinFittedAt);
+                .append(CoefficientSet.of(settings)).append(twinFittedAt);
         for (IsfMealWindowSuggestionDTO.WindowProposal w : windows) {
             shown.append('|').append(w.getMealWindow()).append(' ').append(w.getProposedIsf())
                     .append(' ').append(w.getProposedGramsPerUnit()).append(' ').append(w.getProposedCsf());

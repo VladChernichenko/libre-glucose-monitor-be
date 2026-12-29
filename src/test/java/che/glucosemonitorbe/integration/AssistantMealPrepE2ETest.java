@@ -91,7 +91,7 @@ class AssistantMealPrepE2ETest {
         userId = userRepository.findByUsername(username).orElseThrow().getId();
 
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(2.5);
+        s.setAllWindowIsf(2.5);
         s.setTargetGlucoseMmol(TARGET);
         userSettingsService.saveUserSettings(userId, s);
 

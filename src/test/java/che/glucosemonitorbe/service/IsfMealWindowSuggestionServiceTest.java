@@ -310,7 +310,7 @@ class IsfMealWindowSuggestionServiceTest {
 
     private UserSettingsDTO settingsIsfCsf(double isf, double ratio) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(isf);
+        s.setAllWindowIsf(isf);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, ratio);
         s.setCarbHalfLife(45);
         s.setMaxCOBDuration(240);
@@ -672,7 +672,7 @@ class IsfMealWindowSuggestionServiceTest {
         service.accept(userId, true, null);
         ArgumentCaptor<UserSettingsDTO> cap = ArgumentCaptor.forClass(UserSettingsDTO.class);
         verify(userSettingsService).saveUserSettings(eq(userId), cap.capture());
-        assertThat(cap.getValue().getIsfBreakfast()).isNull();
+        assertThat(cap.getValue().getIsfBreakfast()).isEqualTo(2.5);
     }
 
     @Test
@@ -803,7 +803,7 @@ class IsfMealWindowSuggestionServiceTest {
 
     private UserSettingsDTO settingsWith(Double gramsPerUnit) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(2.5);
+        s.setAllWindowIsf(2.5);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, gramsPerUnit);
         s.setCarbHalfLife(45);
         s.setMaxCOBDuration(240);
@@ -822,7 +822,7 @@ class IsfMealWindowSuggestionServiceTest {
 
     private void stubSettings(double isf, Double gramsPerUnit) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(isf);
+        s.setAllWindowIsf(isf);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, gramsPerUnit);
         s.setCarbHalfLife(45);
         s.setMaxCOBDuration(240);

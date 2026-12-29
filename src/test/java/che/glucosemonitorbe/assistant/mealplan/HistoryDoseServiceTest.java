@@ -52,7 +52,7 @@ class HistoryDoseServiceTest {
         service = new HistoryDoseService(search, settingsService, calculator, isfSuggestions, toggles);
         settings = new UserSettingsDTO();
         settings.setTargetGlucoseMmol(5.5);
-        settings.setIsf(2.0);
+        settings.setAllWindowIsf(2.0);
         when(settingsService.getUserSettings(USER)).thenReturn(settings);
         when(calculator.maxBolusUnits(any())).thenReturn(21.0);
         when(toggles.isEnabled("history-dose-enabled")).thenReturn(true);

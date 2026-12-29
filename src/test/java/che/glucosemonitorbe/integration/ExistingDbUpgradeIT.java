@@ -128,7 +128,7 @@ class ExistingDbUpgradeIT {
     @DisplayName("main's V12 database + script + repair: the app boots (latest Flyway version, Hibernate validate) and keeps the data")
     void legacyDatabaseUpgradesAndBoots() {
         assertThat(jdbc.queryForObject(
-                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(31);
+                "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(32);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM insulin_catalog", Integer.class)).isEqualTo(10);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'FIASP'", Double.class)).isEqualTo(5.0);
         assertThat(jdbc.queryForObject("SELECT dia_hours FROM insulin_catalog WHERE code = 'APIDRA'", Double.class)).isEqualTo(4.5);
@@ -199,7 +199,7 @@ class ExistingDbUpgradeIT {
         }
         String url = postgres.getJdbcUrl().replace("/legacydb", "/" + name);
         Flyway.configure().dataSource(url, postgres.getUsername(), postgres.getPassword())
-                .locations("classpath:db/migration").load().migrate();
+                .locations("classpath:db/migration").target("28").load().migrate();
         try (Connection c = DriverManager.getConnection(url, postgres.getUsername(), postgres.getPassword());
              Statement st = c.createStatement()) {
             // put user_settings back to what main had: the four ratio columns with their CHECKs, no coefficients
@@ -239,6 +239,9 @@ class ExistingDbUpgradeIT {
         assertThat(a.get(2)).as("10 * 0.79 / 7 rounded to 4 decimals").isEqualTo(1.1286);
         assertThat(a.get(3)).isNull();
         assertThat(jdbc2Default(db)).as("the default applies to later inserts only").isEqualTo(4);
+        assertThat(column(db, "isf")).as("the single ISF is gone").isZero();
+        assertThat(isfWindows(db, USER_A)).as("unset windows took the single ISF").containsExactly(1.0, 1.0, 0.79, 1.0);
+        assertThat(isfWindows(db, USER_B)).containsExactly(0.5, 4.0, 4.0, 4.0);
         assertThat(windows(db, USER_B)).as("0.17 and 13.33 are out of range: NULL").containsExactly(null, null, null, null);
         for (String w : new String[] {"breakfast", "lunch", "dinner", "night"}) {
             assertThat(column(db, "grams_per_unit_" + w)).isZero();
@@ -310,7 +313,7 @@ class ExistingDbUpgradeIT {
         JdbcTemplate db = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
                 url, postgres.getUsername(), postgres.getPassword()));
         assertThat(db.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success",
-                Integer.class)).isEqualTo(31);
+                Integer.class)).isEqualTo(32);
         return db;
     }
 
@@ -320,6 +323,12 @@ class ExistingDbUpgradeIT {
                 (rs, i) -> java.util.Arrays.asList(
                         (Double) rs.getObject(1), (Double) rs.getObject(2),
                         (Double) rs.getObject(3), (Double) rs.getObject(4)));
+    }
+
+    private static java.util.List<Double> isfWindows(JdbcTemplate db, String userId) {
+        return db.queryForObject("SELECT isf_breakfast, isf_lunch, isf_dinner, isf_night "
+                        + "FROM user_settings WHERE user_id = '" + userId + "'",
+                (rs, i) -> java.util.List.of(rs.getDouble(1), rs.getDouble(2), rs.getDouble(3), rs.getDouble(4)));
     }
 
     private static int jdbc2Default(JdbcTemplate db) {

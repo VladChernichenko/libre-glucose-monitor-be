@@ -57,10 +57,10 @@ public final class Azt1dReplayData {
         Azt1dDataset.Profile p = s.profile();
         UserSettingsDTO settings = new UserSettingsDTO();
         settings.setUserId(userId);
-        settings.setIsf(p.isfMmolPerU());
-        settings.setIsfBreakfast(p.isfBreakfast());
-        settings.setIsfLunch(p.isfLunch());
-        settings.setIsfDinner(p.isfDinner());
+        settings.setAllWindowIsf(p.isfMmolPerU());
+        if (p.isfBreakfast() > 0) settings.setIsfBreakfast(p.isfBreakfast());
+        if (p.isfLunch() > 0) settings.setIsfLunch(p.isfLunch());
+        if (p.isfDinner() > 0) settings.setIsfDinner(p.isfDinner());
         settings.setCsfFromRatio(MealWindow.BREAKFAST, p.carbRatioGPerU());
         settings.setCsfFromRatio(MealWindow.LUNCH, p.carbRatioGPerU());
         settings.setCsfFromRatio(MealWindow.DINNER, p.carbRatioGPerU());

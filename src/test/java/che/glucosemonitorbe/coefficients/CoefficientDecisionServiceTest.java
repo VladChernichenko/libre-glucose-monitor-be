@@ -51,7 +51,7 @@ class CoefficientDecisionServiceTest {
 
     private UserSettings stored() {
         UserSettings s = new UserSettings(userId);
-        s.setIsf(2.3);
+        s.setAllWindowIsf(2.3);
         s.setIsfBreakfast(2.8);
         s.setIsfLunch(2.5);
         s.setIsfDinner(3.0);
@@ -61,7 +61,7 @@ class CoefficientDecisionServiceTest {
     }
 
     @Test
-    void restoreWritesPreviousSetIncludingNulls() {
+    void restoreWritesPreviousSetKeepingIsfWhereTheRecordHasNone() {
         awaiting();
         UserSettings s = stored();
         when(repository.closeIfAwaiting(eq(recordId), eq(Status.CLOSED_RESTORED), any())).thenReturn(1);
@@ -70,8 +70,8 @@ class CoefficientDecisionServiceTest {
 
         verify(settingsRepository).save(s);
         assertThat(new CoefficientSet(s.getIsfBreakfast(), s.getIsfLunch(), s.getIsfDinner(), s.getIsfNight(),
-                s.getCsfBreakfast(), s.getCsfLunch(), s.getCsfDinner(), s.getCsfNight())).isEqualTo(previous);
-        assertThat(s.getIsf()).isEqualTo(2.3);
+                s.getCsfBreakfast(), s.getCsfLunch(), s.getCsfDinner(), s.getCsfNight()))
+                .isEqualTo(new CoefficientSet(2.8, 2.1, 3.0, 1.8, 2.0, null, 2.4, null));
     }
 
     @Test

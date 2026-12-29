@@ -115,8 +115,8 @@ class TwinConversionEquivalenceTest {
 
     private static UserSettingsDTO settings(Double windowIsf) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(BASE_ISF);
-        s.setIsfLunch(windowIsf);
+        s.setAllWindowIsf(BASE_ISF);
+        if (windowIsf != null) s.setIsfLunch(windowIsf);
         TestWindowRatios.setAll(s, 10.0);
         s.setCsfLunch(CSF);
         return s;

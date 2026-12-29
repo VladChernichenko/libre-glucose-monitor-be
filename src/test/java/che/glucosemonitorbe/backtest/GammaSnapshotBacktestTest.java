@@ -145,7 +145,6 @@ class GammaSnapshotBacktestTest {
     private static UserSettingsDTO scaledSettings(UserSettingsDTO s, double isfK, double gpuK) {
         UserSettingsDTO o = new UserSettingsDTO();
         o.setUserId(s.getUserId());
-        o.setIsf(mul(s.getIsf(), isfK));
         o.setIsfBreakfast(mul(s.getIsfBreakfast(), isfK));
         o.setIsfLunch(mul(s.getIsfLunch(), isfK));
         o.setIsfDinner(mul(s.getIsfDinner(), isfK));
@@ -264,7 +263,7 @@ class GammaSnapshotBacktestTest {
             rs.next();
             UserSettingsDTO s = new UserSettingsDTO();
             s.setUserId(userId);
-            s.setIsf(dbl(rs, "isf"));
+            s.setAllWindowIsf(dbl(rs, "isf"));
             s.setIsfBreakfast(dbl(rs, "isf_breakfast"));
             s.setIsfLunch(dbl(rs, "isf_lunch"));
             s.setIsfDinner(dbl(rs, "isf_dinner"));

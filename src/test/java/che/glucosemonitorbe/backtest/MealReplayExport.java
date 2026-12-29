@@ -36,7 +36,7 @@ final class MealReplayExport {
 
         UserSettingsDTO s = new UserSettingsDTO();
         s.setUserId(userId);
-        s.setIsf(dbl(p, "isf"));
+        s.setAllWindowIsf(dbl(p, "isf"));
         s.setIsfBreakfast(dbl(p, "isfBreakfast"));
         s.setIsfLunch(dbl(p, "isfLunch"));
         s.setIsfDinner(dbl(p, "isfDinner"));

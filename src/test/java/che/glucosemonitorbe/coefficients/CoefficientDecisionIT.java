@@ -78,7 +78,7 @@ class CoefficientDecisionIT {
         service.restore(userId);
 
         assertEquals(Status.CLOSED_RESTORED, repository.findById(id).orElseThrow().getStatus());
-        assertNull(userSettingsService.getUserSettings(userId).getIsfBreakfast());
+        assertEquals(2.8, userSettingsService.getUserSettings(userId).getIsfBreakfast());
         assertNull(userSettingsService.getUserSettings(userId).getCsfLunch());
         assertEquals(2.5, userSettingsService.getUserSettings(userId).getCsfBreakfast());
     }

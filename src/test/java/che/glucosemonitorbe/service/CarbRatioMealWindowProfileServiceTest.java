@@ -557,7 +557,7 @@ class CarbRatioMealWindowProfileServiceTest {
 
     private static UserSettingsDTO userSettings() {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(2.5);
+        s.setAllWindowIsf(2.5);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, 10.0);
         s.setCarbHalfLife(45);
         s.setMaxCOBDuration(240);

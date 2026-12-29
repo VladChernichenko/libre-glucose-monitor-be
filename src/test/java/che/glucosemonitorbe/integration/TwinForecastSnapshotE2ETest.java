@@ -56,7 +56,7 @@ class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
     void serveFrozenPointsAfterIsfChange() throws Exception {
         UUID userId = userId();
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(2.0);
+        settings.setAllWindowIsf(2.0);
         userSettingsService.saveUserSettings(userId, settings);
 
         long nowMs = nowMs();
@@ -77,7 +77,7 @@ class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
 
         // The CGM moves on and the user's ISF is retuned: the view must not change.
         seed(userId, nowMs + 5 * 60_000L, repeat(20, 90));
-        settings.setIsf(6.0);
+        settings.setAllWindowIsf(6.0);
         userSettingsService.saveUserSettings(userId, settings);
 
         JsonNode anchors = get("/api/twin/anchors?days=1");

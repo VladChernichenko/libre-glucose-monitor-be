@@ -90,7 +90,7 @@ class RescueCarbIsolationTest {
 
         RapidInsulinIobParameters rapid = new RapidInsulinIobParameters(4.5, 75.0);
         UserSettingsDTO userSettings = new UserSettingsDTO();
-        userSettings.setIsf(2.5);
+        userSettings.setAllWindowIsf(2.5);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(userSettings, 12.5); // the estimator skips every event without a ratio
         userSettings.setCarbHalfLife(45);
         userSettings.setMaxCOBDuration(240);

@@ -18,10 +18,10 @@ final class RejectedCoefficients {
 
     /** Rejected only if the restored change had moved the window's ISF, and the proposal is closer than the margin. */
     static boolean isRejectedIsf(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                         double baseIsf) {
+                                         double currentIsf) {
         for (CoefficientVerification v : restored) {
-            double before = effectiveIsf(v.getPrevious(), w, baseIsf);
-            double rejected = effectiveIsf(v.getApplied(), w, baseIsf);
+            double before = effectiveIsf(v.getPrevious(), w, currentIsf);
+            double rejected = effectiveIsf(v.getApplied(), w, currentIsf);
             if (!CoefficientSet.same(before, rejected)
                     && Math.abs(proposed - rejected) < IsfMealWindowSuggestionService.MIN_DELTA_ISF - 1e-9) return true;
         }
@@ -30,10 +30,10 @@ final class RejectedCoefficients {
 
     /** As {@link #isRejectedIsf}, on the ratio: a coefficient re-priced at the same ratio rejects nothing. */
     static boolean isRejectedRatio(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                           double baseIsf) {
+                                           double currentIsf) {
         for (CoefficientVerification v : restored) {
-            Double before = effectiveRatio(v.getPrevious(), w, baseIsf);
-            Double rejected = effectiveRatio(v.getApplied(), w, baseIsf);
+            Double before = effectiveRatio(v.getPrevious(), w, currentIsf);
+            Double rejected = effectiveRatio(v.getApplied(), w, currentIsf);
             if (rejected == null || (before != null && Math.abs(rejected - before) <= SAME_RATIO_TOLERANCE)) {
                 continue;
             }
@@ -42,16 +42,16 @@ final class RejectedCoefficients {
         return false;
     }
 
-    /** A window without an ISF override runs on the base ISF. */
-    private static double effectiveIsf(CoefficientSet s, MealWindow w, double baseIsf) {
+    /** A record made before every window had a value: the window's current ISF stands in. */
+    private static double effectiveIsf(CoefficientSet s, MealWindow w, double currentIsf) {
         Double isf = isf(s, w);
-        return isf != null && isf > 0 ? isf : baseIsf;
+        return isf != null && isf > 0 ? isf : currentIsf;
     }
 
     /** g/U; null without a coefficient. */
-    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double baseIsf) {
+    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double currentIsf) {
         Double csf = csf(s, w);
-        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, baseIsf) / csf;
+        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, currentIsf) / csf;
     }
 
     private static Double isf(CoefficientSet s, MealWindow w) {

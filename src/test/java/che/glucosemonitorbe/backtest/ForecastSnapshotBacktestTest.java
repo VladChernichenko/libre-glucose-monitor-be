@@ -204,7 +204,7 @@ class ForecastSnapshotBacktestTest {
             rs.next();
             UserSettingsDTO s = new UserSettingsDTO();
             s.setUserId(userId);
-            s.setIsf(dbl(rs, "isf"));
+            s.setAllWindowIsf(dbl(rs, "isf"));
             s.setIsfBreakfast(dbl(rs, "isf_breakfast"));
             s.setIsfLunch(dbl(rs, "isf_lunch"));
             s.setIsfDinner(dbl(rs, "isf_dinner"));

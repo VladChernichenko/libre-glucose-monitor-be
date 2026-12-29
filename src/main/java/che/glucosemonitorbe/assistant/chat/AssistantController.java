@@ -183,6 +183,8 @@ public class AssistantController {
 
     public record ClientTimeRequest(String clientTime, String timezone) {}
 
+    public record PortionRequest(Double grams) {}
+
     /** Low re-check of a dose the user is about to choose (e.g. the history banner's). */
     public record RecheckRequest(Double doseUnits, String clientTime, String timezone) {}
 
@@ -215,6 +217,17 @@ public class AssistantController {
         }
         return mealActionService.eating(userId(authentication), messageId, body.carbs(), body.fat(), body.protein(),
                 body.fiber(), body.gi(), ateAt, now);
+    }
+
+    @Operation(summary = "Meal card: change the planned weight while waiting to eat; nothing is logged (409 unless TOOK)")
+    @PostMapping("/plans/{messageId}/portion")
+    public MealActionService.ActionResult portion(Authentication authentication,
+                                                  @PathVariable("messageId") UUID messageId,
+                                                  @RequestBody PortionRequest body) {
+        if (body == null || body.grams() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "grams is required");
+        }
+        return mealActionService.portion(userId(authentication), messageId, body.grams());
     }
 
     @Operation(summary = "Meal card: Not eating - ends the plan; a taken dose stays logged (409 unless PLANNED or TOOK)")

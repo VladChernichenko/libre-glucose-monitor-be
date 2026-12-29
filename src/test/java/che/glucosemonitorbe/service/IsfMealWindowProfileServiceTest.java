@@ -673,7 +673,7 @@ class IsfMealWindowProfileServiceTest {
 
     private static UserSettingsDTO userSettings(double isf, int halfLife, int maxDuration) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(isf);
+        s.setAllWindowIsf(isf);
         che.glucosemonitorbe.dto.TestWindowRatios.setAll(s, 12.5);
         s.setCarbHalfLife(halfLife);
         s.setMaxCOBDuration(maxDuration);

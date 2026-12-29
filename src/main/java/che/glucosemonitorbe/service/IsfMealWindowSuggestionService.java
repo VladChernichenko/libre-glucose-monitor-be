@@ -178,7 +178,6 @@ public class IsfMealWindowSuggestionService {
 
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         UserSettingsDTO patch = new UserSettingsDTO();
-        patch.setIsf(settings.getIsf());
         patch.setCarbHalfLife(settings.getCarbHalfLife());
         patch.setMaxCOBDuration(settings.getMaxCOBDuration());
         patch.setBodyWeightKg(settings.getBodyWeightKg());
@@ -305,13 +304,12 @@ public class IsfMealWindowSuggestionService {
             UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
             List<CarbRatioWindowEstimate> ratios,
             Map<MealWindow, TwinProposalSource.TwinProposal> twin, boolean twinReady) {
-        double fallbackIsf = settings.getIsf() != null && settings.getIsf() > 0 ? settings.getIsf() : 2.2;
         List<CoefficientVerification> restored = restoredRecords(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
             Double current = currentOverride(settings, mw);
-            if (current == null || current <= 0) current = fallbackIsf;
+            if (current == null || current <= 0) current = 2.2;
             boolean fromTwin = twin != null;
             TwinProposalSource.TwinProposal t = fromTwin ? twin.get(mw) : null;
             boolean hasData = fromTwin ? t != null && t.isf() != null
@@ -335,11 +333,11 @@ public class IsfMealWindowSuggestionService {
                 proposedRatio = null;
             }
             // Before the coefficient is priced: a rejected ISF must not reach it.
-            if (proposedIsf != null && RejectedCoefficients.isRejectedIsf(restored, mw, proposedIsf, fallbackIsf)) {
+            if (proposedIsf != null && RejectedCoefficients.isRejectedIsf(restored, mw, proposedIsf, current)) {
                 proposedIsf = null;
                 hasData = false;
             }
-            if (proposedRatio != null && RejectedCoefficients.isRejectedRatio(restored, mw, proposedRatio, fallbackIsf)) {
+            if (proposedRatio != null && RejectedCoefficients.isRejectedRatio(restored, mw, proposedRatio, current)) {
                 proposedRatio = null;
             }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);

@@ -334,7 +334,7 @@ class PredictionReplayEngineTest {
         // settings.isf is what a dose's ISF resolves to for almost every user. A scale applied only
         // to the parameter fallback is invisible here, and the fit then cannot learn sensitivity.
         UserSettingsDTO settings = new UserSettingsDTO();
-        settings.setIsf(2.0);
+        settings.setAllWindowIsf(2.0);
         List<PredictionReplayEngine.Reading> cgm = flatTrace(8.0, 240);
         List<PredictionReplayEngine.Event> bolus = List.of(
                 new PredictionReplayEngine.Event(T0, 0.0, 3.0, false, 0, 0, 0));

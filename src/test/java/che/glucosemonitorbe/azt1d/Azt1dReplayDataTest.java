@@ -36,7 +36,7 @@ class Azt1dReplayDataTest {
         assertThat(d.notes().get(0).getCarbs()).isEqualTo(45.0);
         assertThat(d.notes().get(1).getInsulin()).isEqualTo(4.0);
         assertThat(d.notes().get(0).getTimestamp()).isEqualTo(T);
-        assertThat(d.settings().getIsf()).isEqualTo(2.5);
+        assertThat(d.settings().getIsfNight()).isEqualTo(2.5);
         assertThat(d.settings().getIsfDinner()).isEqualTo(2.8);
         assertThat(d.settings().getGramsPerUnitLunch()).isEqualTo(12.0);
         assertThat(d.settings().getBodyWeightKg()).isEqualTo(72.0);

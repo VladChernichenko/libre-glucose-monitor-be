@@ -195,10 +195,9 @@ public class HovorkaParameterService {
                 : 45;
         double tMaxG = halfLife / HALF_LIFE_TO_TMAX_G;
 
-        // -- ISF from user settings ----------------------------------------
-        double isf = (settings.getIsf() != null && settings.getIsf() > 0)
-                ? settings.getIsf()
-                : DEFAULT_ISF;
+        // -- Reference ISF (mean of the time-of-day values) ----------------------------------------
+        Double referenceIsf = settings.getReferenceIsf();
+        double isf = referenceIsf != null ? referenceIsf : DEFAULT_ISF;
 
         // -- Meal magnitude A_G: neutral; each meal is sized by its window's ratio in the forecast --
         double aG = mealMagnitude(isf, vG, null);

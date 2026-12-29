@@ -46,19 +46,17 @@ public class UserSettingsDTO {
     private String timezone;
     /** Minutes EAST of UTC (UTC+4 = 240); fallback when timezone is absent or unparseable. */
     private Integer utcOffsetMinutes;
-    /** Autotuned single ISF (mmol/L per unit). */
-    private Double isf;
     private Integer carbHalfLife;
     private Integer maxCOBDuration;
     /** Body weight in kg - used for Hovorka model VG/VI scaling. NULL = 70 kg population default. */
     private Double bodyWeightKg;
-    /** Manual ISF override for 05:00-11:00 (mmol/L per unit). NULL = use autotuned {@link #isf}. */
+    /** ISF for 05:00-11:00 [mmol/L per unit]. NULL on input = leave unchanged. */
     private Double isfBreakfast;
-    /** Manual ISF override for 11:00-16:00 (mmol/L per unit). NULL = use autotuned {@link #isf}. */
+    /** ISF for 11:00-16:00 [mmol/L per unit]. NULL on input = leave unchanged. */
     private Double isfLunch;
-    /** Manual ISF override for 16:00-22:00 (mmol/L per unit). NULL = use autotuned {@link #isf}. */
+    /** ISF for 16:00-22:00 [mmol/L per unit]. NULL on input = leave unchanged. */
     private Double isfDinner;
-    /** Manual ISF override for 22:00-05:00 (mmol/L per unit). NULL = use autotuned {@link #isf}. */
+    /** ISF for 22:00-05:00 [mmol/L per unit]. NULL on input = leave unchanged. */
     private Double isfNight;
 
     /** Dashboard forecast engine. NULL = {@link PredictionEngine#HOVORKA}. */
@@ -84,25 +82,21 @@ public class UserSettingsDTO {
     // Constructors
     public UserSettingsDTO() {}
 
-    /** bodyWeightKg defaults to null (population 70 kg). */
+    /** {@code isf} fills all four meal windows; bodyWeightKg defaults to null (population 70 kg). */
     public UserSettingsDTO(UUID id, UUID userId, Double isf, Integer carbHalfLife, Integer maxCOBDuration) {
-        this.id = id;
-        this.userId = userId;
-        this.isf = isf;
-        this.carbHalfLife = carbHalfLife;
-        this.maxCOBDuration = maxCOBDuration;
-        this.bodyWeightKg = null;
+        this(id, userId, isf, carbHalfLife, maxCOBDuration, null);
     }
 
     public UserSettingsDTO(UUID id, UUID userId, Double isf, Integer carbHalfLife, Integer maxCOBDuration, Double bodyWeightKg) {
         this.id = id;
         this.userId = userId;
-        this.isf = isf;
         this.carbHalfLife = carbHalfLife;
         this.maxCOBDuration = maxCOBDuration;
         this.bodyWeightKg = bodyWeightKg;
+        setAllWindowIsf(isf);
     }
 
+    /** {@code isf} fills the windows whose own value is null. */
     public UserSettingsDTO(UUID id, UUID userId, Double isf, Integer carbHalfLife, Integer maxCOBDuration,
                            Double bodyWeightKg, Double isfBreakfast, Double isfLunch, Double isfDinner) {
         this(id, userId, isf, carbHalfLife, maxCOBDuration, bodyWeightKg,
@@ -111,22 +105,43 @@ public class UserSettingsDTO {
 
     public UserSettingsDTO(UUID id, UUID userId, Double isf, Integer carbHalfLife, Integer maxCOBDuration,
                            Double bodyWeightKg, Double isfBreakfast, Double isfLunch, Double isfDinner, Double isfNight) {
-        this.id = id;
-        this.userId = userId;
-        this.isf = isf;
-        this.carbHalfLife = carbHalfLife;
-        this.maxCOBDuration = maxCOBDuration;
-        this.bodyWeightKg = bodyWeightKg;
-        this.isfBreakfast = isfBreakfast;
-        this.isfLunch = isfLunch;
-        this.isfDinner = isfDinner;
-        this.isfNight = isfNight;
+        this(id, userId, isf, carbHalfLife, maxCOBDuration, bodyWeightKg);
+        if (isfBreakfast != null) this.isfBreakfast = isfBreakfast;
+        if (isfLunch != null) this.isfLunch = isfLunch;
+        if (isfDinner != null) this.isfDinner = isfDinner;
+        if (isfNight != null) this.isfNight = isfNight;
+    }
+
+    /** Puts one ISF in all four meal windows. */
+    @JsonIgnore
+    public void setAllWindowIsf(Double isf) {
+        this.isfBreakfast = isf;
+        this.isfLunch = isf;
+        this.isfDinner = isf;
+        this.isfNight = isf;
     }
 
     /**
-     * Returns the ISF (mmol/L per unit) in effect at {@code time}: the manual per-meal-window
-     * override if the user has set one for that window, otherwise the autotuned {@link #isf},
-     * scaled by the illness multiplier at {@code time}. Null when no base value is set.
+     * The mean of the four window ISFs: the model's internal reference point for scaling meals, not a
+     * setting. Null when no window has a value.
+     */
+    @JsonIgnore
+    public Double getReferenceIsf() {
+        double sum = 0;
+        int n = 0;
+        for (MealWindow w : MealWindow.values()) {
+            Double isf = getWindowIsf(w);
+            if (isf != null && isf > 0) {
+                sum += isf;
+                n++;
+            }
+        }
+        return n == 0 ? null : sum / n;
+    }
+
+    /**
+     * Returns the ISF (mmol/L per unit) in effect at {@code time}: its meal window's value,
+     * scaled by the illness multiplier at {@code time}. Null when that window has none.
      */
     public Double getEffectiveIsf(LocalDateTime time) {
         Double base = getWindowIsf(time);
@@ -134,11 +149,11 @@ public class UserSettingsDTO {
     }
 
     /**
-     * The ISF the user's settings give for {@code time}'s meal window (the override, else the
-     * autotuned {@link #isf}), without the illness multiplier. Null when no base value is set.
+     * The ISF the user's settings give for {@code time}'s meal window, without the illness
+     * multiplier. Null when that window has none or {@code time} is null.
      */
     public Double getWindowIsf(LocalDateTime time) {
-        return MealWindow.fromTimestamp(time).map(this::getWindowIsf).orElse(isf);
+        return MealWindow.fromTimestamp(time).map(this::getWindowIsf).orElse(null);
     }
 
     /** The carb coefficient set for {@code window}; null when that window has none (no other window stands in). */
@@ -156,10 +171,14 @@ public class UserSettingsDTO {
         return MealWindow.fromTimestamp(time).map(this::getCsf).orElse(null);
     }
 
-    /** The ISF for {@code window} (its override, else the autotuned {@link #isf}), without the illness multiplier. */
+    /** The ISF set for {@code window}, without the illness multiplier; no other window stands in. */
     public Double getWindowIsf(MealWindow window) {
-        Double override = overrideFor(window);
-        return override != null ? override : isf;
+        return switch (window) {
+            case BREAKFAST -> isfBreakfast;
+            case LUNCH -> isfLunch;
+            case DINNER -> isfDinner;
+            case NIGHT -> isfNight;
+        };
     }
 
     /**
@@ -243,14 +262,5 @@ public class UserSettingsDTO {
 
     private double sickMultiplierAt(LocalDateTime time) {
         return (sickProfile == null ? SickProfile.EMPTY : sickProfile).isfMultiplierAt(time);
-    }
-
-    private Double overrideFor(MealWindow window) {
-        return switch (window) {
-            case BREAKFAST -> isfBreakfast;
-            case LUNCH -> isfLunch;
-            case DINNER -> isfDinner;
-            case NIGHT -> isfNight;
-        };
     }
 }

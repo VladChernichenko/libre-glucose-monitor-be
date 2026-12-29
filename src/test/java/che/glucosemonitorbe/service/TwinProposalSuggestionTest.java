@@ -506,7 +506,7 @@ class TwinProposalSuggestionTest {
 
     private static UserSettingsDTO settingsOf(double isf, double csf) {
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(isf);
+        s.setAllWindowIsf(isf);
         s.setCsfBreakfast(csf);
         s.setCsfLunch(csf);
         s.setCsfDinner(csf);

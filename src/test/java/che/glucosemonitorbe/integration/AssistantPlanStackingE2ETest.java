@@ -92,7 +92,7 @@ class AssistantPlanStackingE2ETest {
         UUID userId = userRepository.findByUsername(username).orElseThrow().getId();
 
         UserSettingsDTO s = new UserSettingsDTO();
-        s.setIsf(2.5);
+        s.setAllWindowIsf(2.5);
         s.setTargetGlucoseMmol(5.5);
         userSettingsService.saveUserSettings(userId, s);
 

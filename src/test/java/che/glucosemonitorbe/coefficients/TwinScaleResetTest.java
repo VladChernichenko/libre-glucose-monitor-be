@@ -87,8 +87,7 @@ class TwinScaleResetTest {
         toggles.setTwinProposalsEnabled(true);
         toggles.setGammaAbsorptionEnabled(true);
         twin.setAbsorptionModel("GAMMA");
-        row.setIsf(2.0);
-        row.setIsfLunch(2.0);
+        row.setAllWindowIsf(2.0);
         when(settingsRepository.findByUserId(userId)).thenReturn(Optional.of(row));
         when(settingsRepository.save(any(UserSettings.class))).thenAnswer(i -> i.getArgument(0));
         when(twinRepository.findByUserId(userId)).thenReturn(Optional.of(twin));
@@ -197,11 +196,7 @@ class TwinScaleResetTest {
         UserSettingsDTO csf = new UserSettingsDTO();
         csf.setCsfDinner(2.5);
         settingsService.saveUserSettings(userId, csf);
-        UserSettingsDTO base = new UserSettingsDTO();
-        base.setIsf(2.6);
-        settingsService.saveUserSettings(userId, base);
-
-        verify(twinRepository, org.mockito.Mockito.times(3)).neutraliseDoseScales(userId);
+        verify(twinRepository, org.mockito.Mockito.times(2)).neutraliseDoseScales(userId);
         assertThat(twin.getIsfScale()).isEqualTo(1.0);
     }
 

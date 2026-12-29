@@ -39,7 +39,7 @@ public class TwinProposalSource {
      */
     public record TwinProposal(Double isf, Double gramsPerUnit, Double csf, int isfEvents, int agEvents) {}
 
-    /** The base ISF of a user who has set none, as in {@link IsfMealWindowSuggestionService}. */
+    /** The ISF of a window that has none, as in {@link IsfMealWindowSuggestionService}. */
     private static final double DEFAULT_ISF = 2.2;
 
     private final UserDigitalTwinRepository twinRepository;
@@ -113,9 +113,7 @@ public class TwinProposalSource {
     }
 
     private static double currentIsf(UserSettingsDTO settings, MealWindow w) {
-        Double override = settings.getWindowIsf(w);
-        if (override != null && override > 0) return override;
-        Double base = settings.getIsf();
-        return base != null && base > 0 ? base : DEFAULT_ISF;
+        Double isf = settings.getWindowIsf(w);
+        return isf != null && isf > 0 ? isf : DEFAULT_ISF;
     }
 }

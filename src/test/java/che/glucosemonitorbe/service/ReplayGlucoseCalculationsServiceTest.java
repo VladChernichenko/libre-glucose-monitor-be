@@ -208,13 +208,13 @@ class ReplayGlucoseCalculationsServiceTest {
         List<Double> before = values(service.replayPath(input(given)));
         // Stored base ISF and weight differ; neither may reach a replay.
         UserSettingsDTO stored = settings(10.0);
-        stored.setIsf(0.8);
+        stored.setAllWindowIsf(0.8);
         stored.setBodyWeightKg(120.0);
         when(userSettingsService.getUserSettings(USER)).thenReturn(stored);
 
         assertThat(values(service.replayPath(input(given)))).isEqualTo(before);
         UserSettingsDTO weaker = settings(10.0);
-        weaker.setIsf(1.0);
+        weaker.setAllWindowIsf(1.0);
         assertThat(values(service.replayPath(input(weaker)))).isNotEqualTo(before);
     }
 

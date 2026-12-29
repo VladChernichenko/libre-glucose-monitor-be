@@ -627,4 +627,34 @@ class MealActionServiceTest {
 
         verify(notesService, never()).attachStoredPhoto(any(), any(), any());
     }
+
+    @Test
+    void portionRescalesThePlannedMealWithoutLoggingAnything() throws Exception {
+        ChatMessage m = planMessage();
+        stubDoseNote();
+        service.took(user, m.getId(), 4.5, 15, NOW);
+
+        service.portion(user, m.getId(), 20);
+        service.portion(user, m.getId(), 30);
+
+        JsonNode p = objectMapper.readTree(m.getPayload().toString());
+        assertEquals("TOOK", p.get("state").asText());
+        assertEquals(40.0, p.get("dosedGrams").asDouble(), "the weight the dose was taken for");
+        assertEquals(30.0, p.get("items").get(1).get("grams").asDouble());
+        assertEquals("chicken soup, rye bread 30 g", p.get("description").asText());
+        assertEquals(33.8, p.get("meal").get("carbs").asDouble(), 0.11);
+        assertEquals(9.0, p.get("meal").get("fat").asDouble(), 0.11);
+        assertEquals(4.5, p.get("doseUnits").asDouble(), "the injected dose does not change");
+        verify(notesService, never()).createNote(any(), any());
+    }
+
+    @Test
+    void portionIsOnlyForADosedPlanAndASaneWeight() {
+        ChatMessage m = planMessage();
+        assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 30));
+        stubDoseNote();
+        service.took(user, m.getId(), 4.5, 15, NOW);
+        assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 0));
+        assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 3000));
+    }
 }
