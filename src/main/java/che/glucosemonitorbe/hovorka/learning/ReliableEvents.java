@@ -24,7 +24,8 @@ final class ReliableEvents {
     /** A correction needs no other rapid dose this close, either side. */
     private static final long CORRECTION_ISOLATION_MS = 90 * 60_000L;
     private static final double MAX_CORRECTION_COB_G = 10.0;
-    private static final double NEXT_MEAL_MIN_G = 10.0;
+    /** Carbs a note needs to count as a meal: to drive a ratio event, or to spoil another's. */
+    private static final double MEAL_MIN_G = 10.0;
 
     /** The app's own carbs-on-board model; its settings service is unused when settings are passed in. */
     private static final CarbsOnBoardService COB = new CarbsOnBoardService(null);
@@ -56,12 +57,11 @@ final class ReliableEvents {
         long end = t0 + cfg.horizonMin * 60_000L;
         PredictionReplayEngine.Event driver = null;
         for (PredictionReplayEngine.Event n : events) {
-            if (n.activityMin() != null && n.epochMs() <= end
-                    && n.epochMs() + n.activityMin() * 60_000L >= t0 - ACTIVITY_LOOKBACK_MS) return null;
+            if (activeWithin(n, t0 - ACTIVITY_LOOKBACK_MS, end)) return null;
             boolean near = n.epochMs() >= t0 - ACTIVE_MS && n.epochMs() <= end;
             if (!near || n.longActing()) continue;
             if (n.rescue()) return null;
-            boolean drives = regime == Regime.MEAL ? n.carbs() > 0 : n.insulin() > 0;
+            boolean drives = regime == Regime.MEAL ? n.carbs() >= MEAL_MIN_G : n.insulin() > 0;
             if (drives && (driver == null || n.epochMs() <= t0)) driver = n;
         }
         if (driver == null) return null;
@@ -72,12 +72,13 @@ final class ReliableEvents {
         long start = Math.min(driver.epochMs(), dose.epochMs());
         RapidInsulinIobParameters curve = curveOf(dose);
         if (curve == null) return null;
-        long actionEnd = start + Math.round(curve.diaHours() * 3600_000L);
-        if (hasCgmGap(from, end) || !hasReading(start) || !hasReading(actionEnd) || unexplained(from, end)) {
+        long actionEnd = dose.epochMs() + Math.round(curve.diaHours() * 3600_000L);
+        if (hasCgmGap(from, end) || !hasReading(start) || !hasReading(actionEnd) || unexplained(from, end)
+                || disturbed(start, actionEnd, events)) {
             return null;
         }
         boolean isolated = regime == Regime.CORRECTION
-                ? correctionIsAlone(driver, events) : noNextMeal(driver, actionEnd, events);
+                ? correctionIsAlone(driver, events) : isOnlyMeal(driver, dose.epochMs(), actionEnd, events);
         return isolated ? dose.epochMs() : null;
     }
 
@@ -99,10 +100,24 @@ final class ReliableEvents {
         return COB.calculateTotalCarbsOnBoard(eaten, at, settings) < MAX_CORRECTION_COB_G;
     }
 
-    private static boolean noNextMeal(PredictionReplayEngine.Event meal, long actionEnd,
+    /**
+     * Whether {@code meal} is the only meal the dose could have covered or been overtaken by. The
+     * verdict belongs to the dose, so it is the same at every anchor.
+     */
+    private static boolean isOnlyMeal(PredictionReplayEngine.Event meal, long doseMs, long actionEnd,
                                       List<PredictionReplayEngine.Event> events) {
-        return events.stream().noneMatch(n -> !n.rescue() && n.carbs() >= NEXT_MEAL_MIN_G
-                && n.epochMs() > meal.epochMs() && n.epochMs() <= actionEnd);
+        return events.stream().noneMatch(n -> n != meal && !n.rescue() && n.carbs() >= MEAL_MIN_G
+                && n.epochMs() >= doseMs - MEAL_BOLUS_TOLERANCE_MS && n.epochMs() <= actionEnd);
+    }
+
+    /** A hypo treatment or physical activity within {@code [from, to]}. */
+    private static boolean disturbed(long from, long to, List<PredictionReplayEngine.Event> events) {
+        return events.stream().anyMatch(n -> activeWithin(n, from, to)
+                || n.rescue() && n.epochMs() >= from && n.epochMs() <= to);
+    }
+
+    private static boolean activeWithin(PredictionReplayEngine.Event n, long from, long to) {
+        return n.activityMin() != null && n.epochMs() <= to && n.epochMs() + n.activityMin() * 60_000L >= from;
     }
 
     /** The first carb-free rapid bolus logged around a meal that carries no insulin itself. */

@@ -539,7 +539,12 @@ class PredictionReplayEngineTest {
                 new PredictionReplayEngine.Event(T0 + 330 * 60_000L, 15.0, 0.0, false, 0, 0, 0, true);
         assertThat(eventAt(240, flatTrace(11.0, 600), correction, hypo)).isNull();
         assertThat(eventAt(180, flatTrace(11.0, 600), correction, hypo))
-                .as("hypo treatment beyond the horizon").isEqualTo(DOSE_AT);
+                .as("beyond the horizon, but while the dose still acts").isNull();
+        assertThat(eventAt(180, flatTrace(11.0, 600), correction, carbsAt(520, 15.0, true)))
+                .as("after the dose has finished").isEqualTo(DOSE_AT);
+        assertThat(eventAt(180, flatTrace(11.0, 600), correction,
+                new PredictionReplayEngine.Event(T0 + 500 * 60_000L, 0.0, 0.0, false, 0, 0, 0).asActivity(30)))
+                .as("activity while the dose still acts").isNull();
 
         // Marking must not change what is replayed.
         assertThat(eventEngine(flatTrace(11.0, 600), ZoneOffset.UTC, correction, activity)
@@ -627,7 +632,6 @@ class PredictionReplayEngineTest {
         assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 10.0, false))).isNull();
         assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(520, 10.0, false))).isEqualTo(DOSE_AT);
         assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 9.0, false))).isEqualTo(DOSE_AT);
-        assertThat(eventAt(300, flatTrace(8.0, 900), meal, carbsAt(500, 15.0, true))).isEqualTo(DOSE_AT);
     }
 
     @Test
@@ -650,6 +654,41 @@ class PredictionReplayEngineTest {
         assertThat(engine.replayAt(T0 + 150 * 60_000L, TwinScales.neutral()))
                 .as("data ends before the window")
                 .isNotEmpty().allSatisfy(s -> assertThat(s.eventMs()).isEqualTo(DOSE_AT));
+    }
+
+    @Test
+    void twoMealsOnOneBolusAreNoRatioEventAtAnyAnchor() {
+        PredictionReplayEngine.Event bolus =
+                new PredictionReplayEngine.Event(DOSE_AT, 0.0, 4.0, false, 0, 0, 0);
+        PredictionReplayEngine engine = eventEngine(flatTrace(8.0, 900), ZoneOffset.UTC,
+                bolus, carbsAt(240, 40.0, false), carbsAt(265, 10.0, false));
+
+        assertThat(engine.replay(TwinScales.neutral()))
+                .anySatisfy(s -> assertThat(s.regime()).isEqualTo(Regime.MEAL))
+                .allSatisfy(s -> assertThat(s.eventMs()).isNull());
+    }
+
+    @Test
+    void onlyANoteWithTenGramsDrivesARatioEvent() {
+        PredictionReplayEngine.Event bolus =
+                new PredictionReplayEngine.Event(DOSE_AT, 0.0, 4.0, false, 0, 0, 0);
+        assertThat(eventAt(300, flatTrace(8.0, 600), bolus, carbsAt(240, 9.0, false))).isNull();
+        assertThat(eventAt(300, flatTrace(8.0, 600), bolus, carbsAt(240, 10.0, false))).isEqualTo(DOSE_AT);
+        // A later snack does not take the meal's place.
+        assertThat(eventAt(300, flatTrace(8.0, 600), bolus, carbsAt(240, 40.0, false), carbsAt(270, 5.0, false)))
+                .isEqualTo(DOSE_AT);
+    }
+
+    @Test
+    void oneDoseGivesTheSameEventAcrossAnchors() {
+        PredictionReplayEngine.Event meal =
+                new PredictionReplayEngine.Event(DOSE_AT, 40.0, 4.0, false, 0, 0, 0);
+        for (PredictionReplayEngine.Event event : List.of(bolus().asCorrection(), meal)) {
+            for (int minute = 120; minute <= 420; minute += 30) {
+                assertThat(eventAt(minute, flatTrace(11.0, 600), event))
+                        .as("anchor at %d min", minute).isEqualTo(DOSE_AT);
+            }
+        }
     }
 
     private static PredictionReplayEngine.Event correctionAt(int minute) {
