@@ -69,7 +69,7 @@ class DigitalTwinActivityStageTest {
                 45 / HovorkaParameterService.HALF_LIFE_TO_TMAX_G, 1.0, 2.2, w));
         calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null, twinRepo, null, null,
                 params, null, null, null,
-                mock(UserInsulinPreferencesService.class), settings, mock(DigitalTwinService.class), toggles);
+                mock(UserInsulinPreferencesService.class), settings, mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
 
         // 250 readings, 5 min apart, ending one step before now (the user's zone is UTC: no settings).
@@ -184,7 +184,7 @@ class DigitalTwinActivityStageTest {
         calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null, twinRepo, null, null,
                 params, new che.glucosemonitorbe.hovorka.HovorkaOdeSolver(gut), gut,
                 new che.glucosemonitorbe.hovorka.BasalInsulinResolver(),
-                prefs, settings, mock(DigitalTwinService.class), toggles);
+                prefs, settings, mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
         twinImproved(false, TwinScales.neutral());
         notesAre(meal(firstMs + 30 * STEP_MS));

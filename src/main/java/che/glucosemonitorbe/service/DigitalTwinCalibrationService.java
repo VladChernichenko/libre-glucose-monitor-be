@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.coefficients.TwinScaleReset;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.User;
@@ -8,6 +9,7 @@ import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.entity.GlycemicEvent;
+import che.glucosemonitorbe.entity.TwinWindowScale;
 import che.glucosemonitorbe.entity.UserDigitalTwin;
 import che.glucosemonitorbe.hovorka.BasalInsulinResolver;
 import che.glucosemonitorbe.hovorka.DallaManGutModel;
@@ -19,9 +21,11 @@ import che.glucosemonitorbe.hovorka.learning.DigitalTwinCalibrator;
 import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine;
 import che.glucosemonitorbe.hovorka.learning.PredictionResidualProvider;
 import che.glucosemonitorbe.hovorka.learning.TwinScales;
+import che.glucosemonitorbe.hovorka.learning.WindowScaleFitter;
 import che.glucosemonitorbe.sick.SickProfile;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.repository.TwinWindowScaleRepository;
 import che.glucosemonitorbe.repository.UserDigitalTwinRepository;
 import che.glucosemonitorbe.repository.UserRepository;
 import che.glucosemonitorbe.service.food.FoodResponseService;
@@ -80,11 +84,20 @@ public class DigitalTwinCalibrationService {
 
     private final DigitalTwinService digitalTwinService;
     private final FeatureToggleConfig featureToggleConfig;
+    /** Stores a fit, unless a coefficient change overtook it. */
+    private final TwinScaleReset twinScaleReset;
 
     /** Switch C: last night's food factors for the replay. Field-injected so that tests may build
      *  the service with {@code new}. */
     @Autowired(required = false)
     private FoodResponseService foodResponseService;
+
+    /** Where the per-window scales go. Field-injected, as above. */
+    @Autowired
+    TwinWindowScaleRepository windowScaleRepository;
+
+    /** Seam so tests can stand in for the window fit. */
+    WindowScaleFitter windowScaleFitter = new WindowScaleFitter();
 
     /** Seam so tests can stand in for the fitter; production always builds a fresh one. */
     java.util.function.Supplier<DigitalTwinCalibrator> calibratorFactory = null;
@@ -145,8 +158,10 @@ public class DigitalTwinCalibrationService {
     /**
      * Calibrate one user and persist the outcome. Returns the calibration result, or {@code null}
      * when the feature is disabled or the user lacks enough data to attempt a fit.
+     *
+     * <p>Not transactional: the fit takes long, and only its outcome is written, by
+     * {@link TwinScaleReset#writeIfCurrent}: the twin with its window scales, then the insulin curve.
      */
-    @Transactional
     public DigitalTwinCalibrator.Result calibrateUser(UUID userId) {
         if (!featureToggleConfig.isDigitalTwinEnabled()) return null;
 
@@ -180,7 +195,8 @@ public class DigitalTwinCalibrationService {
         }
         // Down-weight (exclude) windows the user's log doesn't explain, so an unlogged/mis-logged event
         // can't bias the fit - unless doing so would starve the fit of data.
-        cgm = excludeFlaggedWindows(userId, cgm, userZone);
+        List<PredictionReplayEngine.TimeRange> flagged = flaggedWindows(userId, userZone);
+        cgm = excludeFlaggedWindows(userId, cgm, flagged);
 
         // Sick time (and its 6 h tail) is never learned from: sick-day resistance would otherwise be
         // remembered as normal. Unconditional - too little healthy data means no fit at all.
@@ -238,6 +254,9 @@ public class DigitalTwinCalibrationService {
         cfg.basalDurationHours = insulinPrefsService.getLongActingDurationHours(userId);
         cfg.curveByCode = insulinPrefsService.rapidCurveByCode(userId);
         if (foodFactors) cfg.foodFactors = foodResponseService.appliedFactors(userId);
+        cfg.unexplained = flagged;
+        boolean proposals = featureToggleConfig.isTwinProposalsEnabled();
+        cfg.labelReliableEvents = proposals;
         PredictionReplayEngine train = new PredictionReplayEngine(
                 rawPredictor, baseParams, rapidIob, replaySettings, userId, trainCgm, events, cfg, activity, userZone);
         PredictionReplayEngine val = new PredictionReplayEngine(
@@ -259,13 +278,28 @@ public class DigitalTwinCalibrationService {
             activityFit = newCalibrator(calibratorCfg).fitActivity(train, val, fixed, activityCount);
         }
 
-        persist(userId, result, activityFit, now);
-        digitalTwinService.invalidate(userId);
-
+        List<TwinWindowScale> windowRows = proposals ? windowScales(userId, result, train, val, now) : List.of();
+        che.glucosemonitorbe.entity.UserInsulinCurve curve = null;
         if (featureToggleConfig.isPersonalInsulinCurveEnabled()) {
-            fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm, valCgm,
-                    events, cfg.basalDurationHours, activity, userZone, now);
+            try {
+                curve = fitPersonalInsulinCurve(userId, result, rawPredictor, baseParams, replaySettings, trainCgm,
+                        valCgm, events, cfg.basalDurationHours, activity, userZone, now);
+            } catch (RuntimeException e) {
+                log.warn("Insulin-curve fit failed for user {}: {}", userId, e.getMessage());
+            }
         }
+
+        DigitalTwinCalibrator.ActivityFit fittedActivity = activityFit;
+        Runnable write = () -> {
+            persist(userId, result, fittedActivity, now);
+            if (proposals) windowScaleRepository.replace(userId, windowRows);
+        };
+        if (!twinScaleReset.writeIfCurrent(userId, settings, write)) {
+            log.info("Digital-twin calibration user={} discarded: coefficients changed during the fit", userId);
+            return result;
+        }
+        digitalTwinService.invalidate(userId);
+        if (curve != null) storeInsulinCurve(userId, settings, curve);
         log.info("Digital-twin calibration user={} -> {} (isf×{}, aG×{}, tMaxG×{})",
                 userId, result.status(),
                 round(result.scales().isfScale()), round(result.scales().agScale()),
@@ -273,15 +307,54 @@ public class DigitalTwinCalibrationService {
         return result;
     }
 
+    /** In a transaction of its own, so that a failure cannot take the twin just stored with it. */
+    private void storeInsulinCurve(UUID userId, UserSettingsDTO fittedOn,
+                                   che.glucosemonitorbe.entity.UserInsulinCurve curve) {
+        try {
+            twinScaleReset.writeIfCurrent(userId, fittedOn, () -> insulinCurveRepository.save(curve));
+        } catch (RuntimeException e) {
+            log.warn("Storing the insulin curve failed for user {}: {}", userId, e.getMessage());
+        }
+    }
+
+    /**
+     * The per-window scales of this fit, to replace the user's earlier ones: none when the twin is not applied
+     * or the window fit fails, so that no rows outlive the day-wide fit they were made under. A
+     * failed window fit is logged and leaves the day-wide calibration in place.
+     */
+    private List<TwinWindowScale> windowScales(UUID userId, DigitalTwinCalibrator.Result result,
+                                               PredictionReplayEngine train, PredictionReplayEngine val,
+                                               LocalDateTime now) {
+        List<TwinWindowScale> rows = List.of();
+        if (result.improved()) {
+            try {
+                rows = windowScaleFitter.fit(train, val, result.scales()).entrySet().stream()
+                        .map(e -> TwinWindowScale.builder()
+                                .userId(userId)
+                                .mealWindow(e.getKey())
+                                .isfScale(e.getValue().isfScale())
+                                .isfEvents(e.getValue().isfEvents())
+                                .agScale(e.getValue().agScale())
+                                .agEvents(e.getValue().agEvents())
+                                .fittedAt(now)
+                                .build())
+                        .toList();
+            } catch (RuntimeException e) {
+                log.warn("Window-scale fit failed for user {}: {}", userId, e.getMessage());
+            }
+        }
+        return rows;
+    }
+
     /** Horizon of the insulin-curve replay [min]: long enough to see a rapid insulin's tail. */
     static final int CURVE_HORIZON_MIN = 240;
 
     /**
      * Insulin-curve stage: fit the personal peak / duration of the user's current rapid insulin on
-     * top of the twin just fitted, and store the outcome. Runs on its own replay pair - a 4-hour
+     * top of the twin just fitted, and return the row to store. Runs on its own replay pair - a 4-hour
      * horizon, and catalog curves as the base the fit reshapes.
      */
-    private void fitPersonalInsulinCurve(
+    private che.glucosemonitorbe.entity.UserInsulinCurve fitPersonalInsulinCurve(
             UUID userId, DigitalTwinCalibrator.Result result, HovorkaGlucosePredictionService rawPredictor,
             HovorkaParameters baseParams, UserSettingsDTO settings,
             List<PredictionReplayEngine.Reading> trainCgm, List<PredictionReplayEngine.Reading> valCgm,
@@ -321,9 +394,9 @@ public class DigitalTwinCalibrationService {
         row.setDoseCount(fit.doseCount());
         row.setStatus(fit.status());
         row.setFittedAt(now);
-        insulinCurveRepository.save(row);
         log.info("Insulin-curve calibration user={} insulin={} -> {} (peak {} min, duration {} h)",
                 userId, code, fit.status(), row.getPeakMinutes(), row.getDiaHours());
+        return row;
     }
 
     /**
@@ -406,44 +479,43 @@ public class DigitalTwinCalibrationService {
     }
 
     /**
-     * Remove CGM readings inside an OPEN/CONFIRMED glycemic-event window, so calibration doesn't learn
-     * from a window the user's log can't explain. Falls back to the full set when the exclusion would
-     * drop below {@link #MIN_CGM_READINGS} (fitting on that data beats not fitting at all).
-     * Dawn-phenomenon windows are kept: they are systematic, repeatable patterns that the residual-bias
-     * model should learn, not ignore.
+     * The spans of the user's OPEN/CONFIRMED glycemic events: what their log can't explain. Dawn
+     * windows are left out: they are systematic, repeatable patterns that the residual-bias model
+     * should learn, not ignore.
+     */
+    private List<PredictionReplayEngine.TimeRange> flaggedWindows(UUID userId, java.time.ZoneId userZone) {
+        if (!featureToggleConfig.isGlycemicEventDetectionEnabled()) return List.of();
+        // Flag windows are stored in the user's local wall clock (GlycemicEventScanService runs on
+        // that clock), so convert with the same zone rather than assuming UTC.
+        return glycemicEventRepository
+                .findByUserIdAndStateIn(userId, List.of(GlycemicEvent.State.OPEN, GlycemicEvent.State.CONFIRMED))
+                .stream()
+                .filter(f -> f.getCategory() != GlycemicEvent.Category.DAWN_PHENOMENON)
+                .map(f -> new PredictionReplayEngine.TimeRange(
+                        PredictionReplayEngine.toEpochMs(f.getWindowStart(), userZone),
+                        PredictionReplayEngine.toEpochMs(f.getWindowEnd(), userZone)))
+                .toList();
+    }
+
+    /**
+     * Remove CGM readings inside a flagged window, so calibration doesn't learn from it. Falls back to
+     * the full set when the exclusion would drop below {@link #MIN_CGM_READINGS} (fitting on that data
+     * beats not fitting at all); such windows still carry no reliable event.
      */
     private List<PredictionReplayEngine.Reading> excludeFlaggedWindows(
-            UUID userId, List<PredictionReplayEngine.Reading> cgm, java.time.ZoneId userZone) {
-        if (!featureToggleConfig.isGlycemicEventDetectionEnabled()) return cgm;
-        List<GlycemicEvent> flags = glycemicEventRepository.findByUserIdAndStateIn(
-                userId, List.of(GlycemicEvent.State.OPEN, GlycemicEvent.State.CONFIRMED));
-        // Dawn is a systematic, repeatable pattern: ResidualBiasModel should learn it, not ignore it.
-        flags = flags.stream().filter(f -> f.getCategory() != GlycemicEvent.Category.DAWN_PHENOMENON).toList();
-        if (flags.isEmpty()) return cgm;
-
-        long[][] intervals = new long[flags.size()][2];
-        for (int i = 0; i < flags.size(); i++) {
-            // Flag windows are stored in the user's local wall clock (GlycemicEventScanService
-            // runs on that clock), so convert with the same zone rather than assuming UTC.
-            intervals[i][0] = PredictionReplayEngine.toEpochMs(flags.get(i).getWindowStart(), userZone);
-            intervals[i][1] = PredictionReplayEngine.toEpochMs(flags.get(i).getWindowEnd(), userZone);
-        }
-        List<PredictionReplayEngine.Reading> kept = new ArrayList<>(cgm.size());
-        for (PredictionReplayEngine.Reading r : cgm) {
-            boolean flagged = false;
-            for (long[] iv : intervals) {
-                if (r.epochMs() >= iv[0] && r.epochMs() <= iv[1]) { flagged = true; break; }
-            }
-            if (!flagged) kept.add(r);
-        }
+            UUID userId, List<PredictionReplayEngine.Reading> cgm, List<PredictionReplayEngine.TimeRange> flagged) {
+        if (flagged.isEmpty()) return cgm;
+        List<PredictionReplayEngine.Reading> kept = cgm.stream()
+                .filter(r -> flagged.stream().noneMatch(f -> r.epochMs() >= f.fromMs() && r.epochMs() <= f.toMs()))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         if (kept.size() == cgm.size()) return cgm;
         if (kept.size() < MIN_CGM_READINGS) {
             log.debug("User {}: excluding {} flagged window(s) would drop below {} readings - "
-                    + "calibrating without exclusion", userId, flags.size(), MIN_CGM_READINGS);
+                    + "calibrating without exclusion", userId, flagged.size(), MIN_CGM_READINGS);
             return cgm;
         }
         log.info("User {}: excluded {} CGM reading(s) in {} flagged glycemic-event window(s) from calibration",
-                userId, cgm.size() - kept.size(), flags.size());
+                userId, cgm.size() - kept.size(), flagged.size());
         return kept;
     }
 
@@ -473,6 +545,7 @@ public class DigitalTwinCalibrationService {
         // The label is the user's own statement that this dose was a correction; the engine still
         // checks the reading at dose time before trusting it for the ISF fit.
         event = event.withInsulinCode(n.getInsulinCode());
+        if (n.isActivity()) event = event.asActivity(n.getDurationMin() == null ? 0 : n.getDurationMin());
         return n.isCorrectionBolus() ? event.asCorrection() : event;
     }
 

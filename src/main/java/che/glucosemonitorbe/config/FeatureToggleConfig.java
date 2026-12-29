@@ -114,4 +114,13 @@ public class FeatureToggleConfig {
     // wait until it is closed, and one ISF proposal moves at most 20%. Off by default.
     private boolean coefficientVerificationEnabled = false;
 
+    // Coefficient proposals from the digital twin: the nightly fit also stores per-meal-window scales.
+    // Needs digital-twin-enabled and coefficient-verification-enabled too. application.yml turns it on.
+    private boolean twinProposalsEnabled = false;
+
+    /** On only together with the digital twin and coefficient verification. */
+    public boolean isTwinProposalsEnabled() {
+        return twinProposalsEnabled && digitalTwinEnabled && coefficientVerificationEnabled;
+    }
+
 }

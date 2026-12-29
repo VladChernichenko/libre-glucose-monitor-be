@@ -4,6 +4,7 @@ import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
 import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.coefficients.TwinScaleReset;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.domain.PredictionEngine;
@@ -39,6 +40,7 @@ public class UserSettingsService {
     private final SickProfileService sickProfileService;
     private final CacheManager cacheManager;
     private final CoefficientVerificationRepository verificationRepository;
+    private final TwinScaleReset twinScaleReset;
 
     private static final String USER_SETTINGS_CACHE = "userSettings";
     
@@ -137,7 +139,6 @@ public class UserSettingsService {
         updateSettings(settings, settingsDTO);
 
         UserSettings savedSettings = userSettingsRepository.save(settings);
-        evictAfterCommit(userId);
         log.info("saveUserSettings persisted for userId={}: isfBreakfast={}, isfLunch={}, isfDinner={}, isfNight={}, " +
                         "csfBreakfast={}, csfLunch={}, csfDinner={}, csfNight={}",
                 userId, savedSettings.getIsfBreakfast(),
@@ -147,7 +148,9 @@ public class UserSettingsService {
         UserSettingsDTO saved = convertToDTO(savedSettings);
         if (!before.sameAs(CoefficientSet.of(saved))) {
             cancelOpenVerification(userId, v -> true);
+            twinScaleReset.onCoefficientsChanged(userId);
         }
+        evictAfterCommit(userId); // after the twin reset, whose cache must be dropped first
         return saved;
     }
 
@@ -172,6 +175,7 @@ public class UserSettingsService {
         settings.setCsfDinner(set.csfDinner());
         settings.setCsfNight(set.csfNight());
         userSettingsRepository.save(settings);
+        twinScaleReset.onCoefficientsChanged(userId);
         evictAfterCommit(userId);
         log.info("restoreCoefficients for userId={}: {}", userId, set);
     }
@@ -197,8 +201,9 @@ public class UserSettingsService {
     @CacheEvict(value = "userSettings", key = "#userId")
     public void deleteUserSettings(UUID userId) {
         userSettingsRepository.deleteByUserId(userId);
-        evictAfterCommit(userId);
         cancelOpenVerification(userId, v -> true);
+        twinScaleReset.onCoefficientsChanged(userId);
+        evictAfterCommit(userId);
     }
     
     /**

@@ -54,7 +54,7 @@ class IsfMealWindowControllerHttpTest {
     void anEmptyJsonBodyAppliesIsfOnly() throws Exception {
         mockMvc.perform(post(ACCEPT).principal(auth).contentType(MediaType.APPLICATION_JSON).content(""))
                 .andExpect(status().isOk());
-        verify(suggestionService).accept(userId, false);
+        verify(suggestionService).accept(userId, false, null);
     }
 
     @Test
@@ -62,7 +62,7 @@ class IsfMealWindowControllerHttpTest {
         mockMvc.perform(post(ACCEPT).principal(auth).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"includeRatios\":false}"))
                 .andExpect(status().isOk());
-        verify(suggestionService).accept(userId, false);
+        verify(suggestionService).accept(userId, false, null);
     }
 
     @Test
@@ -70,7 +70,7 @@ class IsfMealWindowControllerHttpTest {
         mockMvc.perform(post(ACCEPT).principal(auth).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"includeRatios\":true}"))
                 .andExpect(status().isOk());
-        verify(suggestionService).accept(userId, true);
+        verify(suggestionService).accept(userId, true, null);
     }
 
     @Test

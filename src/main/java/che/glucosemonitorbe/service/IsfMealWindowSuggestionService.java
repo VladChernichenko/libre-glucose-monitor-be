@@ -1,9 +1,12 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.basal.BasalSuggestionService;
 import che.glucosemonitorbe.coefficients.CoefficientSet;
 import che.glucosemonitorbe.coefficients.CoefficientVerification;
 import che.glucosemonitorbe.coefficients.CoefficientVerificationRepository;
+import che.glucosemonitorbe.coefficients.ProposalToken;
 import che.glucosemonitorbe.coefficients.Status;
+import che.glucosemonitorbe.coefficients.TwinProposalSource;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
 import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.dto.CarbRatioWindowEstimate;
@@ -25,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,6 +43,12 @@ import java.util.UUID;
  * <p>With coefficient verification enabled, an accept opens a {@link #VERIFICATION_DAYS}-day check;
  * until it is closed the banner is hidden and further accepts are refused. Values the user restored
  * away from are not proposed again for {@link #REJECTED_DAYS} days.</p>
+ *
+ * <p>With twin proposals enabled the proposals come from {@link TwinProposalSource} only, never from
+ * the history estimators, and a window's ISF and coefficient are proposed and accepted together. They
+ * are held back, and accept refused, while the long-acting dose comes first ({@code basal_first}).</p>
+ *
+ * <p>An accept that echoes the suggestion's token is refused once the suggestion has changed.</p>
  */
 @Service
 @Slf4j
@@ -61,10 +71,6 @@ public class IsfMealWindowSuggestionService {
     public static final int VERIFICATION_DAYS = 3;
     /** How long values the user rejected by restoring the previous ones are not proposed again. */
     public static final int REJECTED_DAYS = 7;
-    /** A ratio proposal closer than this fraction to a rejected ratio is the same proposal. */
-    private static final double REJECTED_RATIO_TOLERANCE = 0.10;
-    /** Ratios of the previous and the accepted set this close [g/U] mean the change left the ratio alone. */
-    private static final double SAME_RATIO_TOLERANCE = 0.05;
     private static final String ONE_OPEN_VERIFICATION_INDEX = "uq_coefficient_verifications_one_open";
     /** Relative g/U change required for a ratio line to count as material. */
     public static final double MIN_RATIO_CHANGE = 0.10;
@@ -72,6 +78,8 @@ public class IsfMealWindowSuggestionService {
     private static final double MAX_USABLE_RATIO = 30.0;
     private static final double MIN_CSF = 0.2;
     private static final double MAX_CSF = 10.0;
+    private static final String SOURCE_TWIN = "TWIN";
+    private static final String SOURCE_HISTORY = "HISTORY";
 
     private final IsfMealWindowProfileService profileService;
     private final UserSettingsService userSettingsService;
@@ -80,6 +88,8 @@ public class IsfMealWindowSuggestionService {
     private final CarbRatioMealWindowProfileService carbRatioProfileService;
     private final FeatureToggleConfig featureToggleConfig;
     private final CoefficientVerificationRepository verificationRepository;
+    private final TwinProposalSource twinProposalSource;
+    private final BasalSuggestionService basalSuggestionService;
 
     @Transactional(readOnly = true)
     public IsfMealWindowSuggestionDTO getSuggestion(UUID userId) {
@@ -89,9 +99,17 @@ public class IsfMealWindowSuggestionService {
 
         IsfMealWindowProfileResponse profile = profileService.getProfile(userId);
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
-        List<CarbRatioWindowEstimate> ratios = carbRatioProfileService.getProfile(userId);
+        boolean fromTwin = featureToggleConfig.isTwinProposalsEnabled();
+        Map<MealWindow, TwinProposalSource.TwinProposal> twin = null;
+        if (fromTwin) {
+            Optional<Map<MealWindow, TwinProposalSource.TwinProposal>> proposed =
+                    twinProposalSource.propose(userId, settings);
+            twinApplied = proposed.isPresent();
+            twin = proposed.orElse(Map.of());
+        }
+        List<CarbRatioWindowEstimate> ratios = fromTwin ? List.of() : carbRatioProfileService.getProfile(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> proposals =
-                buildProposals(userId, profile, settings, ratios, twinReady);
+                buildProposals(userId, profile, settings, ratios, twin, twinReady);
 
         long withData = proposals.stream().filter(IsfMealWindowSuggestionDTO.WindowProposal::isHasData).count();
         boolean materialChange = proposals.stream()
@@ -107,13 +125,14 @@ public class IsfMealWindowSuggestionService {
         boolean ratioQualifies = proposals.stream().anyMatch(IsfMealWindowSuggestionService::isRatioMaterial);
 
         String blocked = applyBlockedReason(userId);
+        if (blocked == null && fromTwin && isBasalFirst(userId)) blocked = "basal_first";
         String suppress = null;
         if (blocked != null) {
             suppress = blocked;
         } else if (!isfQualifies && !ratioQualifies) {
             if (!twinReady) {
                 suppress = "twin_not_ready";
-            } else if (withData < MIN_WINDOWS_WITH_DATA) {
+            } else if (!fromTwin && withData < MIN_WINDOWS_WITH_DATA) {
                 suppress = "insufficient_window_data";
             } else {
                 suppress = "no_material_change";
@@ -129,6 +148,9 @@ public class IsfMealWindowSuggestionService {
                 .suppressReason(suppress)
                 .twinReady(twinReady)
                 .twinApplied(twinApplied)
+                .source(fromTwin ? SOURCE_TWIN : SOURCE_HISTORY)
+                .proposalToken(ProposalToken.of(settings,
+                        fromTwin ? twinOpt.map(UserDigitalTwin::getFittedAt).orElse(null) : null, proposals))
                 .windows(proposals)
                 .historyDays(profile.getHistoryDays())
                 .minWeightedSamples(profile.getMinWeightedSamples())
@@ -139,11 +161,20 @@ public class IsfMealWindowSuggestionService {
     }
 
     @Transactional
-    public void accept(UUID userId, boolean includeRatios) {
+    public void accept(UUID userId, boolean includeRatios, String proposalToken) {
         if (applyBlockedReason(userId) != null) {
             throw new IllegalStateException("Coefficient verification is in progress");
         }
         IsfMealWindowSuggestionDTO suggestion = getSuggestion(userId);
+        if (suggestion.getApplyBlockedReason() != null) {
+            throw new IllegalStateException("basal_first".equals(suggestion.getApplyBlockedReason())
+                    ? "The long-acting insulin dose has to be checked first"
+                    : "Coefficient verification is in progress");
+        }
+        // A null token is an older client.
+        if (proposalToken != null && !proposalToken.equals(suggestion.getProposalToken())) {
+            throw new IllegalStateException("The suggestion has changed, please review it again");
+        }
 
         UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
         UserSettingsDTO patch = new UserSettingsDTO();
@@ -161,6 +192,8 @@ public class IsfMealWindowSuggestionService {
         patch.setCsfDinner(settings.getCsfDinner());
         patch.setCsfNight(settings.getCsfNight());
 
+        // A twin proposal is one fit of both numbers: its coefficient goes in with its ISF, asked for or not.
+        boolean applyRatios = includeRatios || SOURCE_TWIN.equals(suggestion.getSource());
         boolean applied = false;
         List<IsfMealWindowSuggestionDTO.WindowProposal> ratioProposals = new ArrayList<>();
         for (IsfMealWindowSuggestionDTO.WindowProposal w : suggestion.getWindows()) {
@@ -175,7 +208,7 @@ public class IsfMealWindowSuggestionService {
                 }
                 applied = true;
             }
-            if (includeRatios && w.isRatioHasData() && w.getProposedGramsPerUnit() != null
+            if (applyRatios && w.isRatioHasData() && w.getProposedGramsPerUnit() != null
                     && w.getProposedCsf() != null) {
                 ratioProposals.add(w);
                 applied = true;
@@ -211,6 +244,19 @@ public class IsfMealWindowSuggestionService {
                 .findFirstByUserIdAndStatusIn(userId, List.of(Status.RUNNING, Status.AWAITING_DECISION))
                 .map(v -> v.getStatus() == Status.AWAITING_DECISION ? "decision" : "verification")
                 .orElse(null);
+    }
+
+    /**
+     * A failed check holds the proposals back: it may be hiding a wrong long-acting dose, and waiting
+     * changes no dose.
+     */
+    private boolean isBasalFirst(UUID userId) {
+        try {
+            return basalSuggestionService.holdsBackCoefficients(userId);
+        } catch (RuntimeException e) {
+            log.error("Basal check failed, holding coefficient proposals back userId={}", userId, e);
+            return true;
+        }
     }
 
     /**
@@ -254,83 +300,44 @@ public class IsfMealWindowSuggestionService {
                 .toList();
     }
 
-    /** Rejected only if the restored change had moved the window's ISF, and the proposal is closer than the margin. */
-    private static boolean isRejectedIsf(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                         double currentIsf) {
-        for (CoefficientVerification v : restored) {
-            double before = effectiveIsf(v.getPrevious(), w, currentIsf);
-            double rejected = effectiveIsf(v.getApplied(), w, currentIsf);
-            if (!CoefficientSet.same(before, rejected)
-                    && Math.abs(proposed - rejected) < MIN_DELTA_ISF - 1e-9) return true;
-        }
-        return false;
-    }
-
-    /** As {@link #isRejectedIsf}, on the ratio: a coefficient re-priced at the same ratio rejects nothing. */
-    private static boolean isRejectedRatio(List<CoefficientVerification> restored, MealWindow w, double proposed,
-                                           double currentIsf) {
-        for (CoefficientVerification v : restored) {
-            Double before = effectiveRatio(v.getPrevious(), w, currentIsf);
-            Double rejected = effectiveRatio(v.getApplied(), w, currentIsf);
-            if (rejected == null || (before != null && Math.abs(rejected - before) <= SAME_RATIO_TOLERANCE)) {
-                continue;
-            }
-            if (Math.abs(proposed - rejected) < REJECTED_RATIO_TOLERANCE * rejected - 1e-9) return true;
-        }
-        return false;
-    }
-
-    /** A record made before every window had a value: the window's current ISF stands in. */
-    private static double effectiveIsf(CoefficientSet s, MealWindow w, double currentIsf) {
-        Double isf = isf(s, w);
-        return isf != null && isf > 0 ? isf : currentIsf;
-    }
-
-    /** g/U; null without a coefficient. */
-    private static Double effectiveRatio(CoefficientSet s, MealWindow w, double currentIsf) {
-        Double csf = csf(s, w);
-        return csf == null || csf <= 0 ? null : 10.0 * effectiveIsf(s, w, currentIsf) / csf;
-    }
-
-    private static Double isf(CoefficientSet s, MealWindow w) {
-        return switch (w) {
-            case BREAKFAST -> s.isfBreakfast();
-            case LUNCH -> s.isfLunch();
-            case DINNER -> s.isfDinner();
-            case NIGHT -> s.isfNight();
-        };
-    }
-
-    private static Double csf(CoefficientSet s, MealWindow w) {
-        return switch (w) {
-            case BREAKFAST -> s.csfBreakfast();
-            case LUNCH -> s.csfLunch();
-            case DINNER -> s.csfDinner();
-            case NIGHT -> s.csfNight();
-        };
-    }
-
     private List<IsfMealWindowSuggestionDTO.WindowProposal> buildProposals(
             UUID userId, IsfMealWindowProfileResponse profile, UserSettingsDTO settings,
-            List<CarbRatioWindowEstimate> ratios, boolean twinReady) {
+            List<CarbRatioWindowEstimate> ratios,
+            Map<MealWindow, TwinProposalSource.TwinProposal> twin, boolean twinReady) {
         List<CoefficientVerification> restored = restoredRecords(userId);
         List<IsfMealWindowSuggestionDTO.WindowProposal> out = new ArrayList<>();
         for (IsfMealWindowDTO w : profile.getWindows()) {
             MealWindow mw = MealWindow.valueOf(w.getMealWindow());
             Double current = currentOverride(settings, mw);
             if (current == null || current <= 0) current = 2.2;
-            boolean hasData = twinReady && w.isHasData() && w.getIsfMmolPerU() != null;
+            boolean fromTwin = twin != null;
+            TwinProposalSource.TwinProposal t = fromTwin ? twin.get(mw) : null;
+            boolean hasData = fromTwin ? t != null && t.isf() != null
+                    : twinReady && w.isHasData() && w.getIsfMmolPerU() != null;
             CarbRatioWindowEstimate est = ratios.stream().filter(r -> r.window() == mw).findFirst().orElse(null);
             Double currentRatio = settings.getWindowGramsPerUnit(mw);
-            Double learned = est == null ? null : est.gramsPerUnit();
-            Double proposedRatio = proposeRatio(currentRatio, learned);
-            Double proposedIsf = hasData ? proposeIsf(current, w.getIsfMmolPerU()) : null;
+            Double learned = fromTwin ? (t == null ? null : t.gramsPerUnit())
+                    : (est == null ? null : est.gramsPerUnit());
+            // The twin's values are already step-capped by TwinConversion.
+            Double currentCsf = settings.getCsf(mw);
+            // The ratio TwinConversion capped against, which has a default ISF where the settings have none.
+            Double ratioBase = currentCsf != null && currentCsf > 0 ? 10.0 * current / currentCsf : null;
+            Double proposedRatio = fromTwin ? (learned == null ? null : roundWithin(learned, ratioBase, 10, RATIO_STEP_CAP))
+                    : proposeRatio(currentRatio, learned);
+            Double proposedIsf = !hasData ? null
+                    : fromTwin ? Double.valueOf(roundWithin(t.isf(), current, 100, ISF_STEP_CAP))
+                    : Double.valueOf(proposeIsf(current, w.getIsfMmolPerU()));
+            // ISF and coefficient of one twin fit stand or fall together.
+            boolean paired = fromTwin && proposedIsf != null && proposedRatio != null;
+            if (fromTwin && proposedRatio != null && !isUsableRatio(proposedRatio)) {
+                proposedRatio = null;
+            }
             // Before the coefficient is priced: a rejected ISF must not reach it.
-            if (proposedIsf != null && isRejectedIsf(restored, mw, proposedIsf, current)) {
+            if (proposedIsf != null && RejectedCoefficients.isRejectedIsf(restored, mw, proposedIsf, current)) {
                 proposedIsf = null;
                 hasData = false;
             }
-            if (proposedRatio != null && isRejectedRatio(restored, mw, proposedRatio, current)) {
+            if (proposedRatio != null && RejectedCoefficients.isRejectedRatio(restored, mw, proposedRatio, current)) {
                 proposedRatio = null;
             }
             double isfForCsf = proposedIsf != null ? proposedIsf : round2(current);
@@ -344,11 +351,16 @@ public class IsfMealWindowSuggestionService {
                     proposedRatio = null;
                 }
             }
-            Double currentCsf = settings.getCsf(mw);
             if (proposedCsf == null && proposedIsf != null && currentCsf != null && currentCsf > 0
                     && !isUsableRatio(10.0 * proposedIsf / currentCsf)) {
                 // The ratio follows the ISF: a proposal that would push it outside 3-30 g/U (dosing off) is dropped.
                 proposedIsf = null;
+                hasData = false;
+            }
+            if (paired && (proposedIsf == null || proposedRatio == null)) {
+                proposedIsf = null;
+                proposedRatio = null;
+                proposedCsf = null;
                 hasData = false;
             }
             Double impliedRatio = null;
@@ -361,14 +373,14 @@ public class IsfMealWindowSuggestionService {
                     .proposedIsf(proposedIsf)
                     .currentIsf(round2(current))
                     .hasData(hasData)
-                    .weightedSamples(w.getWeightedSamples())
+                    .weightedSamples(fromTwin ? Double.valueOf(t == null ? 0 : t.isfEvents()) : w.getWeightedSamples())
                     .currentGramsPerUnit(currentRatio)
                     .currentCsf(currentCsf)
                     .impliedGramsPerUnit(impliedRatio)
                     .proposedCsf(proposedCsf)
                     .proposedGramsPerUnit(proposedRatio)
                     .ratioHasData(learned != null && proposedRatio != null)
-                    .ratioSamples(est == null ? 0 : est.sampleCount())
+                    .ratioSamples(fromTwin ? (t == null ? 0 : t.agEvents()) : (est == null ? 0 : est.sampleCount()))
                     .build());
         }
         return out;
@@ -391,7 +403,7 @@ public class IsfMealWindowSuggestionService {
         if (isUsableRatio(current)) {
             proposed = Math.max(current * (1 - RATIO_STEP_CAP), Math.min(current * (1 + RATIO_STEP_CAP), learned));
         }
-        return Math.round(proposed * 10.0) / 10.0;
+        return round1(proposed);
     }
 
     private static boolean isRatioMaterial(IsfMealWindowSuggestionDTO.WindowProposal p) {
@@ -417,6 +429,24 @@ public class IsfMealWindowSuggestionService {
         if (a == null) return d;
         if (d == null) return a;
         return a.isAfter(d) ? a : d;
+    }
+
+    /**
+     * {@code v} rounded to {@code 1/scale}; towards {@code current} instead where the nearest value
+     * would be more than {@code cap} away from it.
+     */
+    private static double roundWithin(double v, Double current, int scale, double cap) {
+        double rounded = Math.round(v * scale) / (double) scale;
+        if (current == null) return rounded;
+        double max = current * (1 + cap);
+        double min = current * (1 - cap);
+        if (rounded > max + 1e-9) return Math.floor(max * scale + 1e-9) / scale;
+        if (rounded < min - 1e-9) return Math.ceil(min * scale - 1e-9) / scale;
+        return rounded;
+    }
+
+    private static double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
     }
 
     private static double round2(double v) {

@@ -44,4 +44,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Transactional
     @Query("UPDATE User u SET u.active = false WHERE u.id = :id AND u.active = true AND u.lastActivityAt <= :seenLastActivity")
     int deactivateIfIdleSince(@Param("id") UUID id, @Param("seenLastActivity") Instant seenLastActivity);
+
+    /** Serialises writers of the user's twin scales until the transaction ends. */
+    @Query(value = "SELECT id FROM users WHERE id = :userId FOR NO KEY UPDATE", nativeQuery = true)
+    Optional<UUID> lockForTwinWrite(@Param("userId") UUID userId);
 }

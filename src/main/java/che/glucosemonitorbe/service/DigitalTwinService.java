@@ -40,6 +40,9 @@ public class DigitalTwinService {
 
     private final ConcurrentHashMap<UUID, Cached> cache = new ConcurrentHashMap<>();
 
+    /** Counts invalidations, so that a load they overtook is not cached. */
+    private final ConcurrentHashMap<UUID, Long> invalidations = new ConcurrentHashMap<>();
+
     private record Cached(TwinScales scales,
                           PredictionUncertaintyModel uncertainty, boolean applied,
                           ActivityGains activity, long expiresAt) {
@@ -75,6 +78,7 @@ public class DigitalTwinService {
 
     /** Drop the cached twin for a user - call right after persisting a fresh calibration. */
     public void invalidate(UUID userId) {
+        invalidations.merge(userId, 1L, Long::sum);
         cache.remove(userId);
     }
 
@@ -83,8 +87,9 @@ public class DigitalTwinService {
     private Cached resolve(UUID userId) {
         Cached cached = cache.get(userId);
         if (cached != null && cached.fresh()) return cached;
+        long seen = invalidations.getOrDefault(userId, 0L);
         Cached loaded = load(userId);
-        cache.put(userId, loaded);
+        cache.compute(userId, (id, current) -> invalidations.getOrDefault(id, 0L) == seen ? loaded : current);
         return loaded;
     }
 

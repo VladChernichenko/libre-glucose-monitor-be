@@ -4,6 +4,7 @@ import che.glucosemonitorbe.domain.CarbsEntry;
 import che.glucosemonitorbe.domain.FoodFactor;
 import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.InsulinDose;
+import che.glucosemonitorbe.domain.MealWindow;
 import che.glucosemonitorbe.domain.RescueCarbProfile;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
@@ -71,12 +72,21 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
      * <p>{@code correction} marks a bolus the user logged as a correction (no carbs). Only such
      * doses, taken at a high reading, are trusted to identify insulin sensitivity - see
      * {@link Regime#CORRECTION}. {@code insulinCode} is the catalog code of the insulin the dose
-     * was, or null when the note does not record one.
+     * was, or null when the note does not record one. {@code activityMin} is non-null for a logged
+     * activity: its duration, 0 when unrecorded. It only marks anchors, the predictor never reads it.
      */
     public record Event(long epochMs, double carbs, double insulin, boolean longActing,
                         double protein, double fat, double fiber, boolean rescue, double gi,
                         boolean correction, String insulinCode,
-                        List<FoodShare> foodShares) {
+                        List<FoodShare> foodShares, Integer activityMin) {
+
+        /** An event that is not an activity. */
+        public Event(long epochMs, double carbs, double insulin, boolean longActing,
+                     double protein, double fat, double fiber, boolean rescue, double gi,
+                     boolean correction, String insulinCode, List<FoodShare> foodShares) {
+            this(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, foodShares, null);
+        }
 
         /** An event with no food shares. */
         public Event(long epochMs, double carbs, double insulin, boolean longActing,
@@ -111,27 +121,36 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
          *  no macros and no food shares, as the live path sets none then. */
         public Event withoutNutrition() {
             return new Event(epochMs, carbs, insulin, longActing, 0.0, 0.0, 0.0, rescue, 0.0,
-                    correction, insulinCode, List.of());
+                    correction, insulinCode, List.of(), activityMin);
         }
 
         /** The same event, marked as a bolus the user logged as a correction. */
         public Event asCorrection() {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    true, insulinCode, foodShares);
+                    true, insulinCode, foodShares, activityMin);
         }
 
         /** The same event, recording which insulin the dose was. */
         public Event withInsulinCode(String code) {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    correction, code, foodShares);
+                    correction, code, foodShares, activityMin);
         }
 
         /** The same event, recording which foods (and how many carbs of each) the meal was. */
         public Event withFoodShares(List<FoodShare> shares) {
             return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
-                    correction, insulinCode, shares == null ? List.of() : shares);
+                    correction, insulinCode, shares == null ? List.of() : shares, activityMin);
+        }
+
+        /** The same event, recording that it was physical activity of this many minutes. */
+        public Event asActivity(int minutes) {
+            return new Event(epochMs, carbs, insulin, longActing, protein, fat, fiber, rescue, gi,
+                    correction, insulinCode, foodShares, minutes);
         }
     }
+
+    /** A closed span of time [epoch ms]. */
+    public record TimeRange(long fromMs, long toMs) {}
 
     /** Replay configuration. */
     public static final class Config {
@@ -162,6 +181,10 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         public int[]  sampleHorizons  = {30, 60, 90, 120};
         /** Per-food speed/strength factors applied to every meal's food shares; empty = none. */
         public Map<String, FoodFactor> foodFactors = Map.of();
+        /** Spans the user's log does not explain; anchors touching one carry no reliable event. */
+        public List<TimeRange> unexplained = List.of();
+        /** Mark the anchors a reliable event drives; only the per-window scales read the marks. */
+        public boolean labelReliableEvents = false;
     }
 
     private final HovorkaGlucosePredictionService predictor;
@@ -184,6 +207,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
 
     private final long[] cgmT;
     private final double[] cgmG;
+    private final ReliableEvents reliableEvents;
     private final List<AnchorContext> anchors;
     /** Events sorted by time, kept so an anchor can be assembled at any instant (see {@link #replayAt}). */
     private final List<Event> sortedEvents;
@@ -192,7 +216,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
     private record AnchorContext(
             double g0, LocalDateTime now,
             List<CarbsEntry> carbs, List<InsulinDose> insulin, List<String> insulinCodes,
-            List<Note> longActing, Regime regime, HovorkaParameters params, double trend) {}
+            List<Note> longActing, Regime regime, HovorkaParameters params, double trend,
+            MealWindow window, Long eventMs) {}
 
     /**
      * @param predicted  a predictor wired with {@link PredictionResidualProvider#NONE} (raw model)
@@ -248,6 +273,8 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         sorted.sort((a, b) -> Long.compare(a.epochMs(), b.epochMs()));
         this.cgmT = sorted.stream().mapToLong(Reading::epochMs).toArray();
         this.cgmG = sorted.stream().mapToDouble(Reading::mmol).toArray();
+
+        this.reliableEvents = new ReliableEvents(cfg, rapidIob, settings, userZone, cgmT, cgmG);
 
         List<Event> sortedEvents = new ArrayList<>(events);
         sortedEvents.sort((a, b) -> Long.compare(a.epochMs(), b.epochMs()));
@@ -327,7 +354,7 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
             double predicted = pt.getRawPredictedGlucose() != null
                     ? pt.getRawPredictedGlucose() : pt.getPredictedGlucose();
             out.add(new AnchorSample(h, predicted, actual, a.g0(),
-                    a.regime(), pt.getTimestamp().getHour()));
+                    a.regime(), pt.getTimestamp().getHour(), a.window(), a.eventMs()));
         }
         return out;
     }
@@ -437,8 +464,11 @@ public final class PredictionReplayEngine implements AnchorSampleSource {
         // over the preceding reading window. 0 when there is no earlier reading to take it from.
         Double before = nearest(cgmT, cgmG, t0 - TREND_WINDOW_MIN * 60_000L, cfg.alignToleranceMs);
         double trend = before == null ? 0.0 : (g0 - before) / TREND_WINDOW_MIN;
+        Long eventMs = cfg.labelReliableEvents ? reliableEvents.eventMs(t0, regime, events) : null;
+        MealWindow window = eventMs == null ? null
+                : MealWindow.fromTimestamp(toLdt(eventMs, userZone)).orElse(null);
         return new AnchorContext(g0, now, carbs, insulin, insulinCodes, longActing, regime,
-                baseParams, trend);
+                baseParams, trend, window, eventMs);
     }
 
     // -- Parameter helpers -------------------------------------------------------

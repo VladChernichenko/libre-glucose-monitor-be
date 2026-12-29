@@ -380,7 +380,7 @@ public final class DigitalTwinCalibrator {
         return null;
     }
 
-    private static boolean isPinned(double scale) {
+    static boolean isPinned(double scale) {
         return scale <= TwinScales.MIN_SCALE + PINNED_TOLERANCE
                 || scale >= TwinScales.MAX_SCALE - PINNED_TOLERANCE;
     }

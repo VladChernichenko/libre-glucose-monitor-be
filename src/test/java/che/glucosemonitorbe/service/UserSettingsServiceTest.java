@@ -51,12 +51,15 @@ class UserSettingsServiceTest {
     @Mock
     private CoefficientVerificationRepository verificationRepository;
 
+    @Mock
+    private che.glucosemonitorbe.coefficients.TwinScaleReset twinScaleReset;
+
     private UserSettingsService service;
 
     @org.junit.jupiter.api.BeforeEach
     void noSickness() {
         service = new UserSettingsService(repository, featureToggleConfig, sickProfileService, cacheManager,
-                verificationRepository);
+                verificationRepository, twinScaleReset);
         lenient().when(sickProfileService.profile(any(UUID.class), any(java.time.ZoneId.class)))
                 .thenReturn(SickProfile.EMPTY);
     }

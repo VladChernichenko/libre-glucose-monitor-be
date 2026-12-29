@@ -24,6 +24,10 @@ public class IsfMealWindowSuggestionDTO {
 
     private boolean twinReady;
     private boolean twinApplied;
+    /** Where the proposals come from: "TWIN" or "HISTORY". */
+    private String source;
+    /** Identifies the shown proposals; sent back on accept so that nothing unseen is applied. */
+    private String proposalToken;
 
     private List<WindowProposal> windows;
 
@@ -31,7 +35,7 @@ public class IsfMealWindowSuggestionDTO {
     private Double minWeightedSamples;
     private Integer cadenceDays;
     private LocalDateTime nextEligibleAt;
-    /** Why accept is refused right now: "verification" (running) or "decision" (awaiting the user); null otherwise. */
+    /** Why accept is refused right now: "verification" (running) or "decision" (awaiting the user) or "basal_first" (the long-acting dose comes first); null otherwise. */
     private String applyBlockedReason;
 
     @Data

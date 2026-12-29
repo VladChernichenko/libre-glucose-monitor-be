@@ -138,12 +138,30 @@ public class HovorkaParameterService {
     /** As {@link #buildForUser(UUID)}, from the given settings instead of the stored ones. */
     @Transactional(readOnly = true)
     public HovorkaParameters buildForUser(UUID userId, UserSettingsDTO settings) {
+        return buildForUser(userId, settings, true);
+    }
+
+    /**
+     * As {@link #buildForUser(UUID, UserSettingsDTO)}; with {@code twinDoseScales} false the twin's
+     * meal magnitude scale is left out. Its EGP and absorption speed still apply.
+     */
+    @Transactional(readOnly = true)
+    public HovorkaParameters buildForUser(UUID userId, UserSettingsDTO settings, boolean twinDoseScales) {
         HovorkaParameters base = buildRaw(userId, settings);
         // The stored speed reaches the forecast only with switch B and the Gamma kernel it scales.
         boolean applySpeed = toggles.isTwinAbsorptionSpeedEnabled() && toggles.isGammaAbsorptionEnabled();
         return digitalTwinService.activeScales(userId)
-                .map(scales -> applyScales(base, scales, applySpeed))
+                .map(scales -> applyScales(base, twinDoseScales ? scales
+                        : new TwinScales(1.0, 1.0, scales.tMaxGScale(), scales.egpScale()), applySpeed))
                 .orElse(base);
+    }
+
+    /**
+     * Whether a recomputed past forecast leaves out the twin's ISF and carb scales. With twin
+     * proposals on, the coefficients being compared already carry them, so they would count twice.
+     */
+    public boolean replayDropsTwinDoseScales() {
+        return toggles.isTwinProposalsEnabled();
     }
 
     /**

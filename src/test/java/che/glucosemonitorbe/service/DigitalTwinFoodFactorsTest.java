@@ -84,7 +84,7 @@ class DigitalTwinFoodFactorsTest {
                 45 / HovorkaParameterService.HALF_LIFE_TO_TMAX_G, 1.0, 2.2, w));
         calibration = new DigitalTwinCalibrationService(cgmRepo, noteRepo, null, twinRepo, null, null,
                 params, new HovorkaOdeSolver(gut), gut, new BasalInsulinResolver(),
-                prefs, mock(UserSettingsService.class), mock(DigitalTwinService.class), toggles);
+                prefs, mock(UserSettingsService.class), mock(DigitalTwinService.class), toggles, TwinScaleResets.passing());
         calibration.calibratorFactory = () -> fitter;
         ReflectionTestUtils.setField(calibration, "foodResponseService", foods);
         when(fitter.calibrate(any(), any())).thenReturn(new DigitalTwinCalibrator.Result(TwinScales.neutral(),

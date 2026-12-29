@@ -64,8 +64,9 @@ public class IsfMealWindowController {
     public ResponseEntity<Void> acceptSuggestion(
             Authentication auth, @RequestBody(required = false) AcceptSuggestionRequest body) {
         boolean includeRatios = body != null && Boolean.TRUE.equals(body.includeRatios());
+        String proposalToken = body == null ? null : body.proposalToken();
         try {
-            suggestionService.accept(userId(auth), includeRatios);
+            suggestionService.accept(userId(auth), includeRatios, proposalToken);
             return ResponseEntity.ok().build();
         } catch (IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
