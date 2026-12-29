@@ -527,7 +527,8 @@ public class GlucoseCalculationsService {
      * {@link #calculateGlucoseData}, always {@value #PREDICTION_PATH_MINUTES} min long. It sees only
      * what was known at the time: notes timed and entered by then, CGM readings up to then, and the
      * illness as it stood then. What the app has learned since (digital twin, food factors, insulin
-     * curve) is today's. The stored settings are not read and nothing is written.
+     * curve) is today's; with twin proposals on, the twin's ISF and carb scales are left out. The
+     * stored settings are not read and nothing is written.
      */
     public List<PredictionPointDTO> replayPath(ReplayInput in) {
         SickProfile sick = in.settings().getSickProfile() == null ? SickProfile.EMPTY : in.settings().getSickProfile();

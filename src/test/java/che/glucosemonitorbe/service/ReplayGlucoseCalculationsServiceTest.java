@@ -19,7 +19,8 @@ import che.glucosemonitorbe.hovorka.DallaManGutModel;
 import che.glucosemonitorbe.hovorka.HovorkaGlucosePredictionService;
 import che.glucosemonitorbe.hovorka.HovorkaOdeSolver;
 import che.glucosemonitorbe.hovorka.HovorkaParameterService;
-import che.glucosemonitorbe.hovorka.learning.PredictionResidualProvider;
+import che.glucosemonitorbe.hovorka.learning.PredictionUncertaintyModel;
+import che.glucosemonitorbe.hovorka.learning.TwinScales;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
 import che.glucosemonitorbe.service.nutrition.NoteToCarbsEntryMapper;
@@ -113,6 +114,7 @@ class ReplayGlucoseCalculationsServiceTest {
                 cgmRows.stream().max(Comparator.comparing(CgmReading::getDateTimestamp)));
         when(libre.upstreamStatus(USER)).thenReturn(new LibreUpstreamStatusDTO(true, "CLOSED", null));
         when(twin.activeScales(any())).thenReturn(Optional.empty());
+        when(twin.activeUncertainty(any())).thenReturn(PredictionUncertaintyModel.populationDefault());
         when(userService.getUserByUsername(NAME)).thenReturn(UserDto.builder().id(USER).username(NAME).build());
         when(userSettingsService.getUserSettings(USER)).thenReturn(settings(10.0));
         RapidInsulinIobParameters rapid = new RapidInsulinIobParameters(4.5, 55.0);
@@ -124,7 +126,7 @@ class ReplayGlucoseCalculationsServiceTest {
         DallaManGutModel gut = new DallaManGutModel();
         HovorkaGlucosePredictionService hovorka = new HovorkaGlucosePredictionService(
                 new HovorkaParameterService(userSettingsService, twin, toggles), new HovorkaOdeSolver(gut),
-                new BasalInsulinResolver(), insulinPrefs, gut, userSettingsService, PredictionResidualProvider.NONE);
+                new BasalInsulinResolver(), insulinPrefs, gut, userSettingsService, new DigitalTwinResidualProvider(twin));
         hovorka.setGammaAbsorptionEnabled(true);
         cgm = spy(new CgmFreshnessService(readingRepository, libre));
         service = new GlucoseCalculationsService(new CarbsOnBoardService(userSettingsService),
@@ -345,6 +347,66 @@ class ReplayGlucoseCalculationsServiceTest {
         verify(readingRepository, never()).save(any());
         assertThat(mockingDetails(userSettingsService).getInvocations()).isEmpty();
         assertThat(s.getSickProfile()).isSameAs(profile);
+    }
+
+    private void applyTwin(double isfScale, double agScale, double egpScale) {
+        when(twin.activeScales(any())).thenReturn(Optional.of(new TwinScales(isfScale, agScale, 1.0, egpScale)));
+    }
+
+    private void enableTwinProposals() {
+        toggles.setDigitalTwinEnabled(true);
+        toggles.setCoefficientVerificationEnabled(true);
+        toggles.setTwinProposalsEnabled(true);
+    }
+
+    private List<Double> live() {
+        return values(service.calculateGlucoseData(GlucoseCalculationsRequest.builder()
+                .userId(NAME).currentGlucose(8.0)
+                .clientTimeInfo(ClientTimeInfo.builder().timestamp(AT.toString()).build()).build()).getPredictionPath());
+    }
+
+    /** The proposed coefficients already carry the twin's ISF and carb scales: neither side gets them twice. */
+    @Test
+    void replayIgnoresTwinIsfAndAgScales() {
+        enableTwinProposals();
+        UserSettingsDTO s = settings(10.0);
+        applyTwin(1.0, 1.0, 1.0);
+        List<Double> neutral = values(service.replayPath(input(s)));
+        applyTwin(1.0, 1.0, 1.3);
+        List<Double> egpOnly = values(service.replayPath(input(s)));
+        // The basal-production scale has no counterpart in the coefficients, so it stays.
+        assertThat(egpOnly).isNotEqualTo(neutral);
+
+        applyTwin(1.4, 1.0, 1.3);
+        assertThat(values(service.replayPath(input(s)))).isEqualTo(egpOnly);
+        applyTwin(1.0, 0.7, 1.3);
+        assertThat(values(service.replayPath(input(s)))).isEqualTo(egpOnly);
+        applyTwin(1.4, 0.7, 1.3);
+        assertThat(values(service.replayPath(input(s)))).isEqualTo(egpOnly);
+    }
+
+    @Test
+    void theLiveForecastKeepsTheTwinScales() {
+        enableTwinProposals();
+        when(userSettingsService.getUserSettings(USER)).thenReturn(settings(10.0));
+        applyTwin(1.0, 1.0, 1.0);
+        List<Double> neutral = live();
+
+        applyTwin(1.4, 1.0, 1.0);
+        assertThat(live()).isNotEqualTo(neutral);
+        applyTwin(1.0, 0.7, 1.0);
+        assertThat(live()).isNotEqualTo(neutral);
+    }
+
+    @Test
+    void withProposalsOffTheReplayKeepsTheTwinScales() {
+        applyTwin(1.0, 1.0, 1.0);
+        List<Double> neutral = values(service.replayPath(input(settings(10.0))));
+
+        applyTwin(1.4, 1.0, 1.0);
+        assertThat(values(service.replayPath(input(settings(10.0))))).isNotEqualTo(neutral);
+        applyTwin(1.0, 0.7, 1.0);
+        assertThat(values(service.replayPath(input(settings(10.0))))).isNotEqualTo(neutral);
     }
 
     /** Without the instant the shared calculation would run live, on today's trend and all notes. */

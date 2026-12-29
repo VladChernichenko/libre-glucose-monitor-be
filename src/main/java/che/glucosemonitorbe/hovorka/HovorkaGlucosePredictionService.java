@@ -189,13 +189,14 @@ public class HovorkaGlucosePredictionService {
 
         return dashboardForecast(paramService.buildForUser(userId), userSettingsService.getUserSettings(userId),
                 currentGlucose, currentTrendMmolPerMin, recentTrendMmolPerMin, currentTime,
-                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider);
+                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider, true);
     }
 
     /**
      * The dashboard forecast above with the given {@code settings}; the stored ones are not read, for
      * the per-window coefficients or for the base ISF, weight and carb half-life behind the model's
-     * parameters. For recomputing a past forecast.
+     * parameters. For recomputing a past forecast: with twin proposals on, the twin's ISF and carb
+     * scales are left out ({@link HovorkaParameterService#replayDropsTwinDoseScales}).
      */
     public List<PredictionPointDTO> buildPredictionPath(
             double currentGlucose,
@@ -210,9 +211,11 @@ public class HovorkaGlucosePredictionService {
             ActivityProvider activityProvider,
             UserSettingsDTO settings) {
 
-        return dashboardForecast(paramService.buildForUser(userId, settings), settings,
+        boolean twinDoseScales = !paramService.replayDropsTwinDoseScales();
+        return dashboardForecast(paramService.buildForUser(userId, settings, twinDoseScales), settings,
                 currentGlucose, currentTrendMmolPerMin, recentTrendMmolPerMin, currentTime,
-                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider);
+                pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes, activityProvider,
+                twinDoseScales);
     }
 
     private List<PredictionPointDTO> dashboardForecast(
@@ -227,7 +230,8 @@ public class HovorkaGlucosePredictionService {
             List<Note> longActingNotes,
             UUID userId,
             int pathMinutes,
-            ActivityProvider activityProvider) {
+            ActivityProvider activityProvider,
+            boolean twinIsf) {
 
         RapidInsulinIobParameters rapidIob = insulinPrefsService.getRapidIobParameters(userId);
         return integrate(p, rapidIob, settings, currentGlucose, currentTime,
@@ -235,7 +239,7 @@ public class HovorkaGlucosePredictionService {
                 activityProvider,
                 insulinPrefsService.getLongActingDurationHours(userId),
                 Objects.requireNonNullElse(residualProvider.activityGains(userId), ActivityGains.NEUTRAL),
-                1.0, currentTrendMmolPerMin, recentTrendMmolPerMin, CgmDeviationModel.decayMinutes);
+                1.0, currentTrendMmolPerMin, recentTrendMmolPerMin, CgmDeviationModel.decayMinutes, twinIsf);
     }
 
     /**
@@ -417,7 +421,7 @@ public class HovorkaGlucosePredictionService {
 
         return integrate(customParams, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
-                activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin, Double.NaN, 0);
+                activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin, Double.NaN, 0, true);
     }
 
     /**
@@ -448,7 +452,7 @@ public class HovorkaGlucosePredictionService {
         return integrate(customParams, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
                 activityProvider, basalDurationHours, gains, isfScale, anchorTrendMmolPerMin,
-                recentTrendMmolPerMin, deviationDecayMin);
+                recentTrendMmolPerMin, deviationDecayMin, true);
     }
 
     /** Core ODE integration with population-default activity gains. */
@@ -491,7 +495,7 @@ public class HovorkaGlucosePredictionService {
             ActivityGains gains) {
         return integrate(p, rapidIob, settings, currentGlucose, currentTime,
                 pastCarbsEntries, pastInsulinDoses, longActingNotes, userId, pathMinutes,
-                activityProvider, basalDurationHours, gains, 1.0, 0.0, Double.NaN, 0);
+                activityProvider, basalDurationHours, gains, 1.0, 0.0, Double.NaN, 0, true);
     }
 
     /** Core ODE integration - shared by every overload. */
@@ -512,7 +516,8 @@ public class HovorkaGlucosePredictionService {
             double callerIsfScale,
             double anchorTrendMmolPerMin,
             double recentTrendMmolPerMin,
-            int deviationDecayMin) {
+            int deviationDecayMin,
+            boolean twinIsf) {
 
         // -- State warm-up -----------------------------------------------------
         // The ODE state is plasma glucose; the anchor is a sensor reading, which trails plasma.
@@ -546,7 +551,7 @@ public class HovorkaGlucosePredictionService {
         // -- Pre-compute per-dose IOB timelines, each tagged with the ISF that --
         //    was in effect when that dose was administered --------------------
         List<DoseActivity> doseActivities = buildDoseActivities(pastInsulinDoses, currentTime,
-                pathMinutes, rapidIob, settings, pAdj.isf(), userId, callerIsfScale);
+                pathMinutes, rapidIob, settings, pAdj.isf(), userId, callerIsfScale, twinIsf);
 
         // -- Gut: one Dalla Man chain per meal (logged and prospective), each at its own GI and
         //    gut time constant, run ahead of the glucose ODE (the gut does not depend on glucose). --
@@ -778,7 +783,8 @@ public class HovorkaGlucosePredictionService {
      * {@code fallbackIsf} if none applies.
      *
      * <p>The digital twin's ISF scale is applied here and nowhere else: the provider's scale (live)
-     * times {@code callerIsfScale} (a calibration replay's candidate), clamped once. Neither
+     * times {@code callerIsfScale} (a calibration replay's candidate), clamped once; without
+     * {@code twinIsf} the provider's scale is not read. Neither
      * {@code settings} nor {@code fallbackIsf} may arrive already scaled.</p>
      */
     private List<DoseActivity> buildDoseActivities(
@@ -789,11 +795,13 @@ public class HovorkaGlucosePredictionService {
             UserSettingsDTO settings,
             double fallbackIsf,
             UUID userId,
-            double callerIsfScale) {
+            double callerIsfScale,
+            boolean twinIsf) {
 
         int size = pathMinutes + 2;
         double isfScale = TwinScales.clamp(
-                TwinScales.clamp(residualProvider.isfScale(userId)) * TwinScales.clamp(callerIsfScale));
+                TwinScales.clamp(twinIsf ? residualProvider.isfScale(userId) : 1.0)
+                        * TwinScales.clamp(callerIsfScale));
         List<DoseActivity> activities = new ArrayList<>();
         for (InsulinDose dose : doses) {
             if (dose.getTimestamp() == null || dose.getUnits() == null) continue;
