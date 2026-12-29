@@ -18,7 +18,7 @@ import java.util.TreeSet;
 /**
  * The only photo recogniser. The vision model names the foods and estimates the visible grams (or counts
  * pieces) and a per-item glycemic index; it does not invent carbohydrate, fat, protein, fiber or glycemic
- * load. Its GI is only a fallback: the catalog's measured, legacy or borrowed GI always wins, and an
+ * load; it only copies them from a readable nutrition label. Its GI is only a fallback: the catalog's measured, legacy or borrowed GI always wins, and an
  * estimate is cached per food ({@link FoodCatalog#cacheEstimatedGi}).
  *
  * <p>A recognisable dish is named as the dish ("khinkali", "khachapuri imeruli"), preferring a name from
@@ -67,7 +67,8 @@ public class MealPhotoRecognizer {
 
     static final String PROMPT_TEMPLATE = """
             Look at this meal photo. Return ONLY a JSON object of this shape:
-            {"foods":[{"name":"string","grams":number,"count":number,"gi":number,"weighed":boolean}]}
+            {"foods":[{"name":"string","grams":number,"count":number,"gi":number,"weighed":boolean,
+              "label":{"basisGrams":number,"netGrams":number,"carbs":number,"protein":number,"fat":number,"fiber":number}}]}
             If the photo does not show food clearly, return {"foods":[]}.
             If an item is a recognisable dish, give the dish as ONE entry by its own name (for example
             khachapuri, khinkali, pelmeni, lasagna, pizza) instead of splitting it into ingredients.
@@ -85,7 +86,12 @@ public class MealPhotoRecognizer {
             If the food is lying on a kitchen scale and you can read its display, use that reading as grams (convert kg, oz or lb to grams) and set weighed to true (still set count if items are countable whole pieces).
             When several foods share the scale, divide the reading between them and keep weighed false. Unless the person's own text below gives the weight,
             weighed is false in every other case: never guess a reading you cannot see, and ignore one that clearly includes a heavy dish or is zero.
-            Do not include carbohydrates, fat, protein, fiber or glycemic load.
+            If a nutrition table is readable on the packaging, or the person typed such numbers, that product
+            counts as food even with no food visible: add "label" to its entry. basisGrams is the weight the
+            numbers refer to (the column header, 100 for "per 100 g"), netGrams the net weight of the package.
+            Copy the numbers exactly (a decimal comma is a point); leave out any you cannot read, never guess.
+            Then grams is the amount eaten: the net weight of the packs eaten unless they say otherwise.
+            Carbohydrates, fat, protein and fiber appear only inside "label". Never include glycemic load.
             No markdown and no extra text.
             """;
 
@@ -180,10 +186,17 @@ public class MealPhotoRecognizer {
                 boolean weighed = food.path("weighed").asBoolean(false) && food.path("grams").asDouble(0) > 0;
                 double grams = weighed ? food.path("grams").asDouble()
                         : gramsFor(name, food.path("grams").asDouble(0), food.path("count").asDouble(0));
+                JsonNode label = food.path("label");
+                double basis = label.path("basisGrams").asDouble(0);
+                StatedNutrition stated = basis > 0 && basis <= 2000 ? StatedNutrition.of(label, basis) : null;
+                if (grams <= 0 && stated != null) {
+                    double net = label.path("netGrams").asDouble(0);
+                    grams = net > 0 && net <= 2000 ? net : basis;
+                }
                 if (name.isEmpty() || grams <= 0) continue;
                 JsonNode gi = food.path("gi");
                 Double giEstimate = gi.isNumber() && gi.asDouble() > 0 ? gi.asDouble() : null;
-                out.add(new FoodPortion(name, grams, !weighed, giEstimate));
+                out.add(new FoodPortion(name, grams, !weighed, giEstimate, stated));
             }
             return out;
         } catch (Exception e) {

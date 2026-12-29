@@ -186,4 +186,14 @@ class MealPhotoRecognizerTest {
                 org.mockito.ArgumentMatchers.eq("image/jpeg"), single.capture());
         org.assertj.core.api.Assertions.assertThat(single.getValue()).doesNotContain("multiple photos");
     }
+
+    @Test
+    void readsANutritionLabelAndTakesTheNetWeightWhenNoPortionIsGiven() {
+        List<FoodPortion> foods = recognizer.parse("""
+                {"foods":[{"name":"protein bar","grams":0,"label":
+                {"basisGrams":50,"netGrams":50,"carbs":2.5,"protein":16.5,"fat":7.5,"fiber":12.3}}]}""");
+        org.junit.jupiter.api.Assertions.assertEquals(50.0, foods.get(0).grams());
+        org.junit.jupiter.api.Assertions.assertEquals(2.5, foods.get(0).stated().carbs());
+        org.junit.jupiter.api.Assertions.assertEquals(50.0, foods.get(0).stated().basisGrams());
+    }
 }

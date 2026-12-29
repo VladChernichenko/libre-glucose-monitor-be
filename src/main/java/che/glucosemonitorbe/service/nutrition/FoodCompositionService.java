@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.HashSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -27,7 +28,8 @@ import java.util.regex.Pattern;
  * <p>Lookup order per item: the Postgres-backed {@link FoodCatalog} (in-memory index, includes GI)
  * → on miss, {@link CatalogEnrichmentService} (USDA, written into the catalog) → {@link OpenFoodFactsService}
  * barcode or name search → {@code toNutritionSnapshot}. OFF is optional (absent when Mongo-backed
- * OFF is disabled). Live enrichment runs only for named foods (photo items, typed ingredients),
+ * OFF is disabled) → {@link LearnedFoods} model estimate. A person's own product, and numbers from a
+ * label or typed by them, come before all of these. Live enrichment runs only for named foods (photo items, typed ingredients),
  * never for words that appear only in a free-text note comment.
  */
 @Slf4j
@@ -53,38 +55,54 @@ public class FoodCompositionService {
     private final GlycemicPatternMatchingService patterns;
     private final OpenFoodFactsService openFoodFacts;
     private final CatalogEnrichmentService enrichment;
+    private final LearnedFoods learned;
 
     @Autowired
     public FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns,
                                   @Autowired(required = false) OpenFoodFactsService openFoodFacts,
-                                  @Autowired(required = false) CatalogEnrichmentService enrichment) {
+                                  @Autowired(required = false) CatalogEnrichmentService enrichment,
+                                  @Autowired(required = false) LearnedFoods learned) {
         this.catalog = catalog;
         this.patterns = patterns;
         this.openFoodFacts = openFoodFacts;
         this.enrichment = enrichment;
+        this.learned = learned;
+    }
+
+    /** Test seam without learned foods. */
+    FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns,
+                           OpenFoodFactsService openFoodFacts, CatalogEnrichmentService enrichment) {
+        this(catalog, patterns, openFoodFacts, enrichment, null);
     }
 
     /** Test seam without enrichment. */
     FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns,
                            OpenFoodFactsService openFoodFacts) {
-        this(catalog, patterns, openFoodFacts, null);
+        this(catalog, patterns, openFoodFacts, null, null);
     }
 
     /** Test seam without OFF. */
     FoodCompositionService(FoodCatalog catalog, GlycemicPatternMatchingService patterns) {
-        this(catalog, patterns, null, null);
+        this(catalog, patterns, null, null, null);
     }
 
     public NutritionSnapshot compose(List<FoodPortion> items) {
-        return compose(items, Set.of());
+        return compose(null, items, Set.of());
+    }
+
+    /** As {@link #compose(List)}, with the person's own products and stated numbers applied to them. */
+    public NutritionSnapshot compose(UUID userId, List<FoodPortion> items) {
+        return compose(userId, items, Set.of());
     }
 
     /** {@code noEnrichKeys}: lowercase trimmed names that may match the catalog or OFF but are never sent to USDA. */
-    private NutritionSnapshot compose(List<FoodPortion> items, Set<String> noEnrichKeys) {
+    private NutritionSnapshot compose(UUID userId, List<FoodPortion> items, Set<String> noEnrichKeys) {
         double carbs = 0, fiber = 0, protein = 0, fat = 0;
         double giWeighted = 0, giWeight = 0;
         boolean anyCatalog = false;
         boolean anyOff = false;
+        boolean anyOwn = false;
+        boolean anyLlm = false;
         boolean estimated = false;
         List<String> names = new ArrayList<>();
         List<String> borrowed = new ArrayList<>();
@@ -93,20 +111,48 @@ public class FoodCompositionService {
         List<NutritionSnapshot.FoodMassBreakdown> breakdown = new ArrayList<>();
         CatalogEnrichmentService.Deadline deadline = CatalogEnrichmentService.Deadline.in(ENRICHMENT_BUDGET);
         for (FoodPortion item : merge(items)) {
-            names.add(shown(item));
-            // exact name (plural-aware) → USDA → guess from part of the name → OFF. The guess comes after
-            // USDA because it can be a different food: "dried apricots" → apricot is 11 g carbs, not 63 g.
-            FoodCatalog.Match match = catalog.findExact(item.name());
-            if (match == null && enrichment != null && !noEnrichKeys.contains(key(item.name()))) {
-                match = enrichment.enrich(item.name(), deadline).orElse(null);
-            }
+            boolean enrichable = !noEnrichKeys.contains(key(item.name()));
+            boolean stated = learned != null && item.stated() != null && !item.stated().isEmpty();
+            FoodCatalog.Match match = null;
             boolean guessed = false;
-            if (match == null) {
-                match = catalog.find(item.name());
-                guessed = match != null;
+            if (stated) {
+                match = learned.stated(userId, item, catalog.findExact(item.name()));
+            } else if (learned != null) {
+                match = learned.own(userId, item.name()).orElse(null);
             }
+            boolean own = match != null;
+            if (match == null) {
+                // exact name (plural-aware) → USDA → guess from part of the name → OFF → model. The guess
+                // comes after USDA because it can be a different food: "dried apricots" → apricot is
+                // 11 g carbs, not 63 g.
+                match = catalog.findExact(item.name());
+                if (match == null && enrichment != null && enrichable) {
+                    match = enrichment.enrich(item.name(), deadline).orElse(null);
+                }
+                if (match == null) {
+                    match = catalog.find(item.name());
+                    guessed = match != null;
+                }
+            }
+            NutritionSnapshot off = match == null ? resolveOff(item) : null;
+            if (match == null && off == null && learned != null && enrichable) {
+                match = learned.estimate(item.name()).orElse(null);
+            }
+            boolean unweighed = item.grams() <= 0
+                    || (item.massEstimated() && item.grams() == FoodPortion.ASSUMED_PORTION_G);
+            if (match != null && match.typicalServingG() > 0 && unweighed
+                    && (own || LearnedFoods.ESTIMATE_CATEGORY.equals(match.category()))) {
+                // a packaged product's own weight beats the assumed portion
+                item = new FoodPortion(item.name(), match.typicalServingG(), true, item.giEstimate(),
+                        item.stated());
+            }
+            names.add(shown(item));
             if (match != null) {
-                anyCatalog = true;
+                boolean llm = LearnedFoods.ESTIMATE_CATEGORY.equals(match.category());
+                anyOwn |= own;
+                anyLlm |= llm;
+                anyCatalog |= !own && !llm;
+                estimated |= llm;
                 double grams = item.grams() > 0 ? item.grams() : match.typicalServingG();
                 boolean usedTypical = item.grams() <= 0 || item.massEstimated();
                 estimated |= usedTypical || guessed;
@@ -127,7 +173,7 @@ public class FoodCompositionService {
                 if (itemGi == null) {
                     // no measured/legacy/borrowed (or earlier estimated) GI: the photo model's guess, cached
                     itemGi = plausibleEstimate(item.giEstimate());
-                    if (itemGi != null) estimates.putIfAbsent(match.foodId(), itemGi);
+                    if (itemGi != null && match.foodId() >= 0) estimates.putIfAbsent(match.foodId(), itemGi);
                 }
                 if (itemGi != null && itemCarbs > 0) {
                     giWeighted += itemGi * itemCarbs;
@@ -138,10 +184,9 @@ public class FoodCompositionService {
                         .label(shown(item)).massG(grams > 0 ? grams : null).carbs(itemCarbs)
                         .fat(match.fat100g() * scale).protein(match.protein100g() * scale)
                         .fiber(match.fiber100g() * scale).gi(itemGi != null ? itemGi : 0)
-                        .foodId(guessed ? null : match.foodId()).build());
+                        .foodId(guessed || match.foodId() < 0 ? null : match.foodId()).build());
                 continue;
             }
-            NutritionSnapshot off = resolveOff(item);
             if (off == null) {
                 breakdown.add(NutritionSnapshot.FoodMassBreakdown.builder()
                         .label(shown(item)).massG(item.grams() > 0 ? item.grams() : null).build());
@@ -169,7 +214,7 @@ public class FoodCompositionService {
                     .build());
         }
         cacheEstimates(estimates);
-        boolean any = anyCatalog || anyOff;
+        boolean any = anyCatalog || anyOff || anyOwn || anyLlm;
         // Carb-weighted over the items that have a GI, and only when they hold most of the carbs: 0.6 g of
         // parsley (GI 5) set a 38.5 g spaghetti meal's GI when nothing else had one (2026-11-29).
         Double gi = giWeight > 0 && giWeight >= MIN_GI_CARB_COVERAGE * carbs
@@ -177,7 +222,7 @@ public class FoodCompositionService {
         Double gl = gi == null ? null : round1(gi * Math.max(0, carbs - fiber) / 100.0);
         NutritionSnapshot snapshot = NutritionSnapshot.builder()
                 .absorptionMode(gi != null ? "GI_GL_ENHANCED" : "DEFAULT_DECAY")
-                .source(source(anyCatalog, anyOff))
+                .source(source(anyCatalog, anyOff, anyOwn, anyLlm))
                 .confidence(any ? (estimated ? 0.45 : (anyOff && !anyCatalog ? 0.55 : 0.75)) : 0.2)
                 .totalCarbs(round1(carbs))
                 .fiber(round1(fiber))
@@ -200,6 +245,10 @@ public class FoodCompositionService {
      * Text with no food name does not invent a meal.
      */
     public NutritionSnapshot composeFromText(String detailed, String comment, Double fallbackCarbs) {
+        return composeFromText(null, detailed, comment, fallbackCarbs);
+    }
+
+    public NutritionSnapshot composeFromText(UUID userId, String detailed, String comment, Double fallbackCarbs) {
         String text = ((detailed != null ? detailed : "") + " " + (comment != null ? comment : "")).trim();
         double loggedCarbs = fallbackCarbs != null ? Math.max(0, fallbackCarbs) : 0;
         if (!LETTERS.matcher(text).find()) {
@@ -217,7 +266,7 @@ public class FoodCompositionService {
             if (!enrichable.contains(key(p.name()))) commentOnly.add(key(p.name()));
         }
         if (portions.isEmpty()) return manualCarbs(loggedCarbs);
-        NutritionSnapshot snapshot = compose(portions, commentOnly);
+        NutritionSnapshot snapshot = compose(userId, portions, commentOnly);
         if (!anyGrams && loggedCarbs > 0 && snapshot.getTotalCarbs() != null && snapshot.getTotalCarbs() > 0) {
             double factor = loggedCarbs / snapshot.getTotalCarbs();
             snapshot.setTotalCarbs(round1(loggedCarbs));
@@ -353,8 +402,10 @@ public class FoodCompositionService {
         }
     }
 
-    private static String source(boolean catalog, boolean off) {
-        if (catalog && off) return "MIXED";
+    private static String source(boolean catalog, boolean off, boolean own, boolean llm) {
+        if ((catalog ? 1 : 0) + (off ? 1 : 0) + (own ? 1 : 0) + (llm ? 1 : 0) > 1) return "MIXED";
+        if (own) return "USER_FOOD";
+        if (llm) return "LLM_ESTIMATE";
         if (off) return "OPEN_FOOD_FACTS";
         if (catalog) return "FOOD_CATALOG";
         return "UNMATCHED";
@@ -369,11 +420,12 @@ public class FoodCompositionService {
             FoodPortion prior = byName.get(key);
             if (prior == null) {
                 byName.put(key, new FoodPortion(item.name().trim(), Math.max(0, item.grams()), item.massEstimated(),
-                        item.giEstimate()));
+                        item.giEstimate(), item.stated()));
             } else {
                 byName.put(key, new FoodPortion(prior.name(), prior.grams() + Math.max(0, item.grams()),
                         prior.massEstimated() || item.massEstimated(),
-                        prior.giEstimate() != null ? prior.giEstimate() : item.giEstimate()));
+                        prior.giEstimate() != null ? prior.giEstimate() : item.giEstimate(),
+                        prior.stated() != null ? prior.stated() : item.stated()));
             }
         }
         return List.copyOf(byName.values());

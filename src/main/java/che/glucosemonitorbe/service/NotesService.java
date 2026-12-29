@@ -482,6 +482,7 @@ public class NotesService {
     private void enrichNutrition(Note note) {
         try {
             NutritionSnapshot snapshot = foodCompositionService.composeFromText(
+                    note.getUserId(),
                     note.getDetailedInput(),
                     note.getComment(),
                     note.getCarbs()

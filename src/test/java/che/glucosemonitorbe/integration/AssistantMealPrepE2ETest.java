@@ -110,7 +110,7 @@ class AssistantMealPrepE2ETest {
             c.accept("Bread is most of the carbs.");
             return LlmGatewayService.GatewayResult.builder().modelId("test-model").rawOutput("x").build();
         });
-        when(composition.compose(any())).thenReturn(NutritionSnapshot.builder()
+        when(composition.compose(any(), any())).thenReturn(NutritionSnapshot.builder()
                 .source("AR_OFF").confidence(0.75).totalCarbs(45.0).fat(8.0).protein(20.0).fiber(4.0)
                 .estimatedGi(50.0).patternName("Slow Climb").build());
     }

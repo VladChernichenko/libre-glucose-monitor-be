@@ -35,7 +35,7 @@ class PizzaSlicesTest {
                 .thenReturn(List.of(new FoodPortion("pizza", 330, estimated, 60.0)));
         resolver.resolve(null, new byte[]{1}, "image/jpeg", description, List.of());
         ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);
-        verify(composition, org.mockito.Mockito.atLeastOnce()).compose(portions.capture());
+        verify(composition, org.mockito.Mockito.atLeastOnce()).compose(any(), portions.capture());
         return portions.getValue().get(0).grams();
     }
 

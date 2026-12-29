@@ -44,7 +44,7 @@ final class PizzaSlices {
         double grams = grams(Integer.parseInt(pieces.group(1)), Integer.parseInt(diameter.group(1)));
         if (grams <= 0) return foods;
         return foods.stream().map(f -> estimatedPizza(f)
-                ? new FoodPortion(f.name(), grams, true, f.giEstimate()) : f).toList();
+                ? new FoodPortion(f.name(), grams, true, f.giEstimate(), f.stated()) : f).toList();
     }
 
     private static boolean estimatedPizza(FoodPortion f) {

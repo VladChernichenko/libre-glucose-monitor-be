@@ -100,7 +100,7 @@ class NotesServiceTest {
                 .absorptionMode("GI_GL_ENHANCED")
                 .source("API_NINJAS")
                 .build();
-        when(foodCompositionService.composeFromText(any(), any(), any())).thenReturn(snapshot);
+        when(foodCompositionService.composeFromText(any(), any(), any(), any())).thenReturn(snapshot);
         when(objectMapper.writeValueAsString(snapshot)).thenReturn("{\"absorptionMode\":\"GI_GL_ENHANCED\"}");
 
         Note saved = new Note(userId, ts, 45.0, 3.0, "Lunch");
@@ -155,7 +155,7 @@ class NotesServiceTest {
         notesService.updateNote(userId, noteId, request);
 
         assertEquals(clientProfile, capturedSavedNote().getNutritionProfile());
-        verify(foodCompositionService, never()).composeFromText(any(), any(), any());
+        verify(foodCompositionService, never()).composeFromText(any(), any(), any(), any());
     }
 
     /**
@@ -183,7 +183,7 @@ class NotesServiceTest {
         notesService.updateNote(userId, noteId, request);
 
         assertEquals(storedProfile, capturedSavedNote().getNutritionProfile());
-        verify(foodCompositionService, never()).composeFromText(any(), any(), any());
+        verify(foodCompositionService, never()).composeFromText(any(), any(), any(), any());
     }
 
     /** A note that has never been enriched still gets a profile from its text on update. */
@@ -215,7 +215,7 @@ class NotesServiceTest {
                 .absorptionMode("GI_GL_ENHANCED")
                 .source("KEYWORD_GI")
                 .build();
-        when(foodCompositionService.composeFromText(any(), any(), any())).thenReturn(snapshot);
+        when(foodCompositionService.composeFromText(any(), any(), any(), any())).thenReturn(snapshot);
         when(objectMapper.writeValueAsString(snapshot)).thenReturn(json);
     }
 
@@ -372,7 +372,7 @@ class NotesServiceTest {
         request.setAbsorptionMode("slow");          // iOS user's picker choice
 
         // Nutrition enrichment throws (e.g. no external API key in test env)
-        when(foodCompositionService.composeFromText(any(), any(), any()))
+        when(foodCompositionService.composeFromText(any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("API unavailable"));
 
         Note saved = new Note(userId, ts, 30.0, 2.0, "Dinner");
@@ -409,7 +409,7 @@ class NotesServiceTest {
         request.setMeal("Snack");
         // absorptionMode intentionally null - older clients / web that don't send this field
 
-        when(foodCompositionService.composeFromText(any(), any(), any()))
+        when(foodCompositionService.composeFromText(any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("API unavailable"));
 
         Note saved = new Note(userId, ts, 20.0, 1.5, "Snack");
@@ -450,7 +450,7 @@ class NotesServiceTest {
                 .absorptionMode("GI_GL_ENHANCED")
                 .source("API_NINJAS")
                 .build();
-        when(foodCompositionService.composeFromText(any(), any(), any())).thenReturn(snapshot);
+        when(foodCompositionService.composeFromText(any(), any(), any(), any())).thenReturn(snapshot);
         when(objectMapper.writeValueAsString(snapshot)).thenReturn("{\"absorptionMode\":\"GI_GL_ENHANCED\"}");
 
         Note saved = new Note(userId, ts, 50.0, 4.0, "Lunch");

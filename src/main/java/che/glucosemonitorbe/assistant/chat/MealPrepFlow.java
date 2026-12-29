@@ -58,7 +58,7 @@ public class MealPrepFlow {
         userMessage.setIntent(INTENT_MEAL_PREP);
         history.save(userMessage);
 
-        Optional<NutritionSnapshot> n = nutrition.resolve(msg.photoKey(), msg.photoBytes(), msg.photoContentType(),
+        Optional<NutritionSnapshot> n = nutrition.resolve(userId, msg.photoKey(), msg.photoBytes(), msg.photoContentType(),
                 msg.text(), items, msg.secondPhoto());
         if (n.isEmpty()) {
             String text = ru

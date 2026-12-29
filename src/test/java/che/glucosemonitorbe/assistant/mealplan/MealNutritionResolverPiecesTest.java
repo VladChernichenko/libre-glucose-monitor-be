@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.OptionalDouble;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,7 +33,7 @@ class MealNutritionResolverPiecesTest {
                 new FoodItem("pizza", null, 2.0, null)));
 
         ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);
-        verify(composition).compose(portions.capture());
+        verify(composition).compose(any(), portions.capture());
         List<Double> grams = portions.getValue().stream().map(FoodPortion::grams).toList();
         assertEquals(164.9, grams.get(0), 0.1);
         assertEquals(278.3, grams.get(1), 0.1);
@@ -50,7 +51,7 @@ class MealNutritionResolverPiecesTest {
                 new FoodItem("bread", 40.0, 2.0, 70.0), new FoodItem("soup", null)));
 
         ArgumentCaptor<List<FoodPortion>> portions = ArgumentCaptor.forClass(List.class);
-        verify(composition).compose(portions.capture());
+        verify(composition).compose(any(), portions.capture());
         assertEquals(List.of(220.0, 450.0, 40.0, MealNutritionResolver.DEFAULT_PORTION_G),
                 portions.getValue().stream().map(FoodPortion::grams).toList());
     }

@@ -2,6 +2,7 @@ package che.glucosemonitorbe.assistant.chat;
 
 import che.glucosemonitorbe.ai.LlmGatewayService;
 import che.glucosemonitorbe.assistant.common.ContextTag;
+import che.glucosemonitorbe.service.nutrition.StatedNutrition;
 import che.glucosemonitorbe.sick.SickSeverity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,8 +41,14 @@ public class IntentClassifier {
      * @param pieces      the number of pieces or slices the user stated, or null
      * @param piecesGrams the model's typical weight of that many pieces, or null
      * @param diameterCm  the diameter the user stated (a pizza), or null
+     * @param stated      the nutrition numbers the user stated for the food, or null
      */
-    public record FoodItem(String name, Double grams, Double pieces, Double piecesGrams, Double diameterCm) {
+    public record FoodItem(String name, Double grams, Double pieces, Double piecesGrams, Double diameterCm,
+                           StatedNutrition stated) {
+        public FoodItem(String name, Double grams, Double pieces, Double piecesGrams, Double diameterCm) {
+            this(name, grams, pieces, piecesGrams, diameterCm, null);
+        }
+
         public FoodItem(String name, Double grams, Double pieces, Double piecesGrams) {
             this(name, grams, pieces, piecesGrams, null);
         }
@@ -131,13 +138,17 @@ public class IntentClassifier {
                 + "\"pieces\": number (only if the user stated a number of pieces or slices), "
                 + "\"diameterCm\": number (only if the user stated a diameter), "
                 + "\"piecesGrams\": number (your typical weight in grams of that many pieces; "
-                + "a stated size such as a pizza diameter decides how heavy one piece is)}], "
+                + "a stated size such as a pizza diameter decides how heavy one piece is), "
+                + "\"carbs\": number, \"protein\": number, \"fat\": number, \"fiber\": number "
+                + "(only the grams of each the user stated for that food; a decimal comma is a point), "
+                + "\"per100g\": true (only if they said those numbers are per 100 g)}], "
                 + "\"tags\": [string], "
                 + "\"filters\": {\"fromDate\": \"YYYY-MM-DD\", \"toDate\": \"YYYY-MM-DD\", \"foodWords\": [string], "
                 + "\"eventKind\": \"MEAL\" | \"CORRECTION\" | \"ACTIVITY\" | \"LOW\"}, "
                 + "\"remove\": {\"insulin\": number, \"carbs\": number}, "
                 + "\"sick\": {\"action\": \"START\" | \"END\", \"severity\": \"MILD\" | \"MODERATE\" | \"SEVERE\" | null}}. "
-                + "MEAL_PREP: the user is about to eat or asks to prepare for a meal; list each food item. "
+                + "MEAL_PREP: the user is about to eat or asks to prepare for a meal, or names a food with its "
+                + "nutrition numbers; list each food item. "
                 + "EVENT: the user reports something that happened (not food); tags may only be from: "
                 + TAG_NAMES + ". "
                 + "REMOVE: the user asks to remove, delete or undo something they logged (a dose, carbs, a "
@@ -276,7 +287,8 @@ public class IntentClassifier {
             Double pieces = positive(item.path("pieces"), MAX_PIECES);
             out.add(new FoodItem(name, positive(item.path("grams"), MAX_GRAMS), pieces,
                     pieces == null ? null : positive(item.path("piecesGrams"), MAX_GRAMS),
-                    positive(item.path("diameterCm"), MAX_DIAMETER_CM)));
+                    positive(item.path("diameterCm"), MAX_DIAMETER_CM),
+                    StatedNutrition.of(item, item.path("per100g").asBoolean(false) ? 100.0 : null)));
         }
         return out;
     }

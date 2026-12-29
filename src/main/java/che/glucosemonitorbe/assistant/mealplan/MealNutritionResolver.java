@@ -9,6 +9,7 @@ import che.glucosemonitorbe.storage.NotePhotoStorageService;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,7 +24,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class MealNutritionResolver {
 
-    static final double DEFAULT_PORTION_G = 150.0;
+    static final double DEFAULT_PORTION_G = FoodPortion.ASSUMED_PORTION_G;
     /** Catalog name for the dry rolled-oats row. */
     static final String DRY_OATS = "rolled oats (dry)";
     /** Oat words a person types for oats or porridge; with a small stated weight they mean dry oats. */
@@ -42,7 +43,7 @@ public class MealNutritionResolver {
     private final FoodCompositionService composition;
 
     public Optional<NutritionSnapshot> resolve(String photoKey, List<IntentClassifier.FoodItem> items) {
-        return resolve(photoKey, null, null, null, items);
+        return resolve(null, photoKey, null, null, null, items, null);
     }
 
     /**
@@ -51,20 +52,20 @@ public class MealNutritionResolver {
      */
     public Optional<NutritionSnapshot> resolve(String photoKey, byte[] photoBytes, String contentType,
                                                String description, List<IntentClassifier.FoodItem> items) {
-        return resolve(photoKey, photoBytes, contentType, description, items, null);
+        return resolve(null, photoKey, photoBytes, contentType, description, items, null);
     }
 
     /** {@code second} is the same meal from another angle; it is only read, never stored. */
-    public Optional<NutritionSnapshot> resolve(String photoKey, byte[] photoBytes, String contentType,
+    public Optional<NutritionSnapshot> resolve(UUID userId, String photoKey, byte[] photoBytes, String contentType,
                                                String description, List<IntentClassifier.FoodItem> items,
                                                NotePhotoStorageService.PhotoObject second) {
         NutritionSnapshot n;
         if (photoBytes != null && photoBytes.length > 0) {
-            n = fromBytes(photoBytes, contentType, description, second);
+            n = fromBytes(userId, photoBytes, contentType, description, second);
         } else if (photoKey != null) {
-            n = fromPhoto(photoKey, description, second);
+            n = fromPhoto(userId, photoKey, description, second);
         } else if (items != null && !items.isEmpty()) {
-            n = fromItems(items);
+            n = fromItems(userId, items);
         } else {
             return Optional.empty();
         }
@@ -72,10 +73,10 @@ public class MealNutritionResolver {
         return Optional.of(n);
     }
 
-    private NutritionSnapshot fromBytes(byte[] data, String contentType, String description,
+    private NutritionSnapshot fromBytes(UUID userId, byte[] data, String contentType, String description,
                                         NotePhotoStorageService.PhotoObject second) {
         try {
-            return composition.compose(recognize(data, contentType, description, second));
+            return composition.compose(userId, recognize(data, contentType, description, second));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo could not be analysed: {}", e.getMessage());
             return null;
@@ -89,25 +90,25 @@ public class MealNutritionResolver {
                 second == null ? null : second.contentType()), description);
     }
 
-    private NutritionSnapshot fromPhoto(String photoKey, String description,
+    private NutritionSnapshot fromPhoto(UUID userId, String photoKey, String description,
                                         NotePhotoStorageService.PhotoObject second) {
         try {
             NotePhotoStorageService.PhotoObject photo = photoStorage.download(photoKey);
-            return composition.compose(recognize(photo.data(), photo.contentType(), description, second));
+            return composition.compose(userId, recognize(photo.data(), photo.contentType(), description, second));
         } catch (RuntimeException e) {
             log.warn("Meal-prep photo {} could not be analysed: {}", photoKey, e.getMessage());
             return null;
         }
     }
 
-    private NutritionSnapshot fromItems(List<IntentClassifier.FoodItem> items) {
+    private NutritionSnapshot fromItems(UUID userId, List<IntentClassifier.FoodItem> items) {
         boolean anyAssumed = items.stream().anyMatch(i -> i.grams() == null && i.pieces() == null);
         List<FoodPortion> portions = items.stream().map(i -> {
             boolean assumed = i.grams() == null;
             double grams = assumed ? estimatedGrams(i) : i.grams();
-            return new FoodPortion(label(i), grams, assumed);
+            return new FoodPortion(label(i), grams, assumed, null, i.stated());
         }).toList();
-        NutritionSnapshot n = composition.compose(portions);
+        NutritionSnapshot n = composition.compose(userId, portions);
         if (n != null && anyAssumed && n.getConfidence() != null) {
             n.setConfidence(Math.min(n.getConfidence(), ASSUMED_PORTION_CONFIDENCE));
         }
