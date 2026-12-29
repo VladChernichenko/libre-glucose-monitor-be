@@ -361,14 +361,121 @@ class BasalSuggestionServiceTest {
     }
 
     @Test
-    void aLowBeforeTheDoseChangeDoesNotWithhold() {
+    void aLowOnAnEarlierDoseWithholdsTheIncreaseToo() {
         doses(20, 20, 5);
         doses(18, 4, 1);
         rising(1, 2, 3);
-        night(7, 6, 6);
-        low(evening(7).plusDays(1).atTime(2, 0));
+        night(14, 6, 6);
+        low(evening(14).plusDays(1).atTime(2, 0));
 
-        assertThat(get().proposedUnits()).isEqualTo(20);
+        assertThat(get().verdict()).isEqualTo("RISING");
+        assertThat(get().proposedUnits()).isNull();
+    }
+
+    @Test
+    void aTreatedHypoWithoutASensorLowWithholdsTheIncrease() {
+        doses(20);
+        rising(1, 2, 3);
+        note(evening(6).plusDays(1).atTime(2, 0), 15, 0, Note.TYPE_HYPO_TREATMENT);
+
+        assertThat(get().verdict()).isEqualTo("RISING");
+        assertThat(get().proposedUnits()).isNull();
+    }
+
+    @Test
+    void aTreatedHypoTonightWithholdsTheIncrease() {
+        doses(20);
+        rising(2, 3, 4);
+        note(TODAY.atTime(3, 0), 15, 0, Note.TYPE_HYPO_TREATMENT);
+
+        BasalSuggestionDTO dto = serviceAt(TODAY.atTime(7, 0)).getSuggestion(userId);
+
+        assertThat(dto.verdict()).isEqualTo("RISING");
+        assertThat(dto.proposedUnits()).isNull();
+    }
+
+    @Test
+    void aLowTypedIntoANoteWithholdsTheIncrease() {
+        doses(20);
+        rising(1, 2, 3);
+        Note note = note(evening(5).atTime(18, 0), 0, 0, Note.TYPE_NORMAL);
+        note.setGlucoseLevel(3.8);
+        assertThat(get().proposedUnits()).isNull();
+
+        note.setGlucoseLevel(3.9);
+        assertThat(get().proposedUnits()).isEqualTo(22);
+        note.setGlucoseLevel(0.0); // not measured
+        assertThat(get().proposedUnits()).isEqualTo(22);
+    }
+
+    @Test
+    void aDaytimeLowDoesNotWithholdTheIncrease() {
+        doses(20);
+        rising(1, 2, 3);
+        note(evening(2).atTime(15, 0), 15, 0, Note.TYPE_HYPO_TREATMENT);
+
+        assertThat(get().proposedUnits()).isEqualTo(22);
+    }
+
+    @Test
+    void aLowTheArtifactFilterDropsStillWithholdsTheIncrease() {
+        doses(20);
+        rising(1, 2, 3);
+        reading(evening(2).atTime(20, 0), 3.0); // 6.0 -> 3.0 -> 6.0 within 10 minutes
+
+        assertThat(get().verdict()).isEqualTo("RISING");
+        assertThat(get().proposedUnits()).isNull();
+    }
+
+    @Test
+    void aDoseWithoutACounterpartTheDayBeforeIsADoseChange() {
+        doses(20, 20, 1);
+        for (int n = 2; n >= 1; n--) dose(evening(n).atTime(8, 0), 20); // a second daily dose, same amount
+        rising(1, 2, 3, 4);
+
+        assertThat(get().cleanNights()).isEqualTo(2);
+        assertThat(get().proposedUnits()).isNull();
+    }
+
+    @Test
+    void theFirstLoggedDoseIsNoChangeWhereTheLogStarts() {
+        doses(20, 3, 1);
+        rising(1, 2, 3);
+
+        assertThat(get().cleanNights()).isEqualTo(3);
+    }
+
+    @Test
+    void aSplitInjectionGivesNoUnits() {
+        for (int n = 20; n >= 1; n--) {
+            dose(evening(n).atTime(20, 50 + n % 3), 12);
+            dose(evening(n).atTime(20, 55 + n % 3), 8);
+        }
+        rising(1, 2, 3);
+
+        BasalSuggestionDTO dto = get();
+
+        assertThat(dto.verdict()).isEqualTo("RISING");
+        assertThat(dto.currentUnits()).isNull();
+        assertThat(dto.proposedUnits()).isNull();
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("split");
+        verify(stateRepository, never()).save(any());
+    }
+
+    @Test
+    void acceptSaysWhyItIsRefused() {
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("nights");
+
+        doses(1);
+        falling(1, 2, 3);
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("lowest");
+
+        rising(1, 2, 3);
+        low(evening(5).atTime(23, 0));
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("low glucose");
+
+        acted(LocalDateTime.of(2026, 12, 20, 5, 0));
+        assertThatThrownBy(() -> service().accept(userId)).hasMessageContaining("already answered");
     }
 
     @Test
@@ -476,6 +583,8 @@ class BasalSuggestionServiceTest {
         acted(nowUtc.minusDays(3).plusMinutes(1));
 
         assertThat(get().show()).isFalse();
+        assertThat(get().verdict()).isEqualTo("RISING");
+        assertThat(get().proposedUnits()).isNull();
         assertThat(service().holdsBackCoefficients(userId)).isTrue();
         assertThatThrownBy(() -> service().accept(userId)).isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> service().dismiss(userId)).isInstanceOf(IllegalStateException.class);

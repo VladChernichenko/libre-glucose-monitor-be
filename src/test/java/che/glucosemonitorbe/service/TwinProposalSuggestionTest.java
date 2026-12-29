@@ -379,6 +379,8 @@ class TwinProposalSuggestionTest {
         assertThat(dto.getApplyBlockedReason()).isEqualTo("basal_first");
         assertRefused(dto.getProposalToken());
         assertRefused(null);
+        assertThatThrownBy(() -> service.accept(userId, true, null))
+                .hasMessage("The long-acting insulin dose has to be checked first");
     }
 
     @Test

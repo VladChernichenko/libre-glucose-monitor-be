@@ -6,6 +6,7 @@ import che.glucosemonitorbe.basal.BasalNightWindow.Blocker;
 import che.glucosemonitorbe.basal.BasalNightWindow.InsulinContext;
 import che.glucosemonitorbe.basal.BasalNightWindow.Result;
 import che.glucosemonitorbe.config.FeatureToggleConfig;
+import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
@@ -48,8 +49,16 @@ public class BasalNightHistory {
     /** Before the oldest night: what {@link BasalNightWindow} needs, and a day to see a change of dose. */
     private static final Duration NOTES_LOOKBACK = Duration.ofHours(BasalInsulinResolver.LOOKBACK_HOURS + 30);
 
-    /** @param units the long-acting dose the span ran on, the latest one before it; null without a span */
-    public record Night(LocalDate date, Result result, Double units) {
+    /** Doses closer than this are one split injection, or one logged twice: how much was taken is unclear. */
+    private static final Duration SPLIT_WITHIN = Duration.ofHours(6);
+    /** How far from exactly a day earlier the previous day's dose may lie. */
+    private static final Duration COUNTERPART_TOLERANCE = Duration.ofHours(6);
+
+    /**
+     * @param units the long-acting dose the span ran on, the latest one before it; null without a span
+     * @param split another long-acting dose lies close to that one, so {@code units} is not the whole dose
+     */
+    public record Night(LocalDate date, Result result, Double units, boolean split) {
         public boolean clean() {
             return result.span().isPresent() && result.verdict() != Verdict.UNUSABLE;
         }
@@ -58,22 +67,16 @@ public class BasalNightHistory {
     /**
      * @param nights     every finished night, newest first
      * @param doseChange when the long-acting dose last changed; null if it did not
-     * @param lowTonight a reading under 3.9 since 18:00 in a night not finished yet
+     * @param lowSeen    a low in 18:00-09:00 of any of these nights or of the one still running, whatever
+     *                   the dose was then: an unfiltered reading or a noted glucose under 3.9, or a treated hypo
      */
-    public record History(List<Night> nights, LocalDateTime doseChange, boolean lowTonight) {
+    public record History(List<Night> nights, LocalDateTime doseChange, boolean lowSeen) {
 
         /** Clean nights wholly on the current dose, newest first. */
         List<Night> cleanSinceDoseChange() {
             return nights.stream().filter(Night::clean)
                     .filter(n -> doseChange == null || !n.result().span().orElseThrow().from().isBefore(doseChange))
                     .toList();
-        }
-
-        /** A low on any night the current dose acted on, rejected nights included. */
-        boolean lowSinceDoseChange() {
-            return lowTonight || nights.stream()
-                    .filter(n -> doseChange == null || n.date().plusDays(1).atTime(NIGHT_END).isAfter(doseChange))
-                    .anyMatch(n -> n.result().lowSeen());
         }
     }
 
@@ -115,12 +118,9 @@ public class BasalNightHistory {
         LocalDate newest = now.toLocalDate().minusDays(now.toLocalTime().isBefore(NIGHT_END) ? 2 : 1);
         LocalDate oldest = newest.minusDays(DAYS - 1);
 
-        List<Point> cgm = CgmArtifactFilter.clean(
-                        cgmRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(userId,
-                                UserZones.toEpochMs(oldest.atTime(EVENING), zone), clock.millis())).stream()
-                .map(r -> new Point(UserZones.toWallTime(r.getDateTimestamp(), zone),
-                        r.getSgv() / GlucoseConversion.MGDL_PER_MMOL))
-                .toList();
+        List<CgmReading> raw = cgmRepository.findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(userId,
+                UserZones.toEpochMs(oldest.atTime(EVENING), zone), clock.millis());
+        List<Point> cgm = CgmArtifactFilter.clean(raw).stream().map(r -> toPoint(r, zone)).toList();
         List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId,
                 oldest.atTime(NIGHT_START).minus(NOTES_LOOKBACK), now);
         List<Note> doses = notes.stream()
@@ -141,13 +141,32 @@ public class BasalNightHistory {
                             && !n.getTimestamp().isAfter(end)).toList(),
                     cgm.stream().filter(p -> !p.at().isBefore(evening) && !p.at().isAfter(end)).toList(),
                     insulin, sick));
-            nights.add(new Night(date, result,
-                    result.span().flatMap(s -> latestBefore(doses, s.from())).orElse(null)));
+            Note dose = result.span().map(s -> latestBefore(doses, s.from())).orElse(null);
+            nights.add(new Night(date, result, dose == null ? null : dose.getInsulin(),
+                    dose != null && isSplit(doses, dose)));
         }
-        LocalDateTime tonight = newest.plusDays(1).atTime(EVENING);
-        boolean lowTonight = cgm.stream()
-                .anyMatch(p -> !p.at().isBefore(tonight) && p.mmol() < BasalNightVerdict.LOW_MMOL);
-        return new History(nights, lastDoseChange(doses), lowTonight);
+        return new History(nights, lastDoseChange(doses, notes), lowSeen(oldest, raw, notes, zone));
+    }
+
+    private static Point toPoint(CgmReading r, ZoneId zone) {
+        return new Point(UserZones.toWallTime(r.getDateTimestamp(), zone),
+                r.getSgv() / GlucoseConversion.MGDL_PER_MMOL);
+    }
+
+    /** Unfiltered readings: a short real low looks like a sensor glitch, and missing one is the worse mistake. */
+    private static boolean lowSeen(LocalDate oldest, List<CgmReading> raw, List<Note> notes, ZoneId zone) {
+        return raw.stream().filter(r -> r.getDateTimestamp() != null && r.getSgv() != null && r.getSgv() > 0)
+                .map(r -> toPoint(r, zone))
+                .anyMatch(p -> p.mmol() < BasalNightVerdict.LOW_MMOL && atNight(p.at(), oldest))
+                || notes.stream().filter(n -> atNight(n.getTimestamp(), oldest))
+                .anyMatch(n -> n.isHypoTreatment() || (n.getGlucoseLevel() != null && n.getGlucoseLevel() > 0
+                        && n.getGlucoseLevel() < BasalNightVerdict.LOW_MMOL));
+    }
+
+    /** In 18:00-09:00, from the evening of {@code oldest} on. */
+    private static boolean atNight(LocalDateTime at, LocalDate oldest) {
+        LocalTime time = at.toLocalTime();
+        return !at.isBefore(oldest.atTime(EVENING)) && (!time.isBefore(EVENING) || !time.isAfter(NIGHT_END));
     }
 
     /** Glucose moves the user's log cannot explain, as the twin's calibration leaves them out. */
@@ -174,32 +193,43 @@ public class BasalNightHistory {
         return new Result(Optional.empty(), Verdict.UNUSABLE, blockers, result.lowSeen());
     }
 
-    private static Optional<Double> latestBefore(List<Note> doses, LocalDateTime at) {
+    private static Note latestBefore(List<Note> doses, LocalDateTime at) {
         return doses.stream().filter(d -> !d.getTimestamp().isAfter(at))
-                .reduce((earlier, later) -> later).map(Note::getInsulin);
+                .reduce((earlier, later) -> later).orElse(null);
+    }
+
+    private static boolean isSplit(List<Note> doses, Note dose) {
+        return doses.stream().anyMatch(d -> d != dose && Duration.between(d.getTimestamp(), dose.getTimestamp())
+                .abs().compareTo(SPLIT_WITHIN) <= 0);
     }
 
     /**
-     * When the latest dose that differs from its predecessor was taken. The predecessor is the dose of
-     * the same time a day earlier, so unequal morning and evening doses are no change.
+     * When the latest dose unlike the one of the same time a day earlier was taken, so unequal morning and
+     * evening doses are no change. A dose with none a day earlier is a change too, unless the log starts
+     * too late to tell; then it is compared with the dose before it.
      */
-    static LocalDateTime lastDoseChange(List<Note> doses) {
-        for (int i = doses.size() - 1; i > 0; i--) {
+    private static LocalDateTime lastDoseChange(List<Note> doses, List<Note> log) {
+        LocalDateTime logStart = log.stream().map(Note::getTimestamp).min(Comparator.naturalOrder()).orElse(null);
+        for (int i = doses.size() - 1; i >= 0; i--) {
             Note dose = doses.get(i);
-            Note previous = doses.subList(0, i).stream()
-                    .filter(d -> minutesFromADayBefore(d, dose) <= 6 * 60)
-                    .min(Comparator.comparingLong(d -> minutesFromADayBefore(d, dose)))
-                    .orElse(doses.get(i - 1));
-            boolean otherInsulin = dose.getInsulinCode() != null && previous.getInsulinCode() != null
-                    && !dose.getInsulinCode().equals(previous.getInsulinCode());
-            if (otherInsulin || Math.abs(dose.getInsulin() - previous.getInsulin()) > 1e-6) {
-                return dose.getTimestamp();
+            LocalDateTime dayBefore = dose.getTimestamp().minusDays(1);
+            List<Note> previous = doses.subList(0, i).stream()
+                    .filter(d -> Duration.between(d.getTimestamp(), dayBefore).abs()
+                            .compareTo(COUNTERPART_TOLERANCE) <= 0).toList();
+            if (previous.isEmpty()) {
+                if (!logStart.isAfter(dayBefore.minus(COUNTERPART_TOLERANCE))) return dose.getTimestamp();
+                if (i == 0) return null;
+                previous = List.of(doses.get(i - 1));
             }
+            // Any match will do: the parts of a split injection each have their own.
+            if (previous.stream().noneMatch(d -> sameDose(d, dose))) return dose.getTimestamp();
         }
         return null;
     }
 
-    private static long minutesFromADayBefore(Note earlier, Note dose) {
-        return Math.abs(Duration.between(earlier.getTimestamp(), dose.getTimestamp()).toMinutes() - 24 * 60);
+    private static boolean sameDose(Note a, Note b) {
+        boolean otherInsulin = a.getInsulinCode() != null && b.getInsulinCode() != null
+                && !a.getInsulinCode().equals(b.getInsulinCode());
+        return !otherInsulin && Math.abs(a.getInsulin() - b.getInsulin()) <= 1e-6;
     }
 }

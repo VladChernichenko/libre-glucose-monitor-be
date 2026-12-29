@@ -167,7 +167,9 @@ public class IsfMealWindowSuggestionService {
         }
         IsfMealWindowSuggestionDTO suggestion = getSuggestion(userId);
         if (suggestion.getApplyBlockedReason() != null) {
-            throw new IllegalStateException("The long-acting insulin dose comes first");
+            throw new IllegalStateException("basal_first".equals(suggestion.getApplyBlockedReason())
+                    ? "The long-acting insulin dose has to be checked first"
+                    : "Coefficient verification is in progress");
         }
         // A null token is an older client.
         if (proposalToken != null && !proposalToken.equals(suggestion.getProposalToken())) {

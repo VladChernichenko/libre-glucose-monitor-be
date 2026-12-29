@@ -15,9 +15,12 @@ import java.util.List;
  * @param blockers      why nights among the last three did not count: late_meal_or_dose, activity,
  *                      sensor_gap, sick, no_basal_dose; empty once three agree
  * @param verdict       FLAT, RISING or FALLING once three nights agree; else null
- * @param currentUnits  the dose the last counted night ran on; null without one
- * @param proposedUnits the dose to try; null when there is none to propose, which with RISING means a
- *                      recent low rules an increase out, and with FALLING that the dose is already 1 U
+ * @param currentUnits  the dose the last counted night ran on; null without one, or when another
+ *                      long-acting dose was logged within 6 h of it, so its size is unclear
+ * @param proposedUnits the dose to try; null when there is none to propose. With a RISING or FALLING
+ *                      verdict that means: hidden for 3 days after an answer ({@code show} is false),
+ *                      the dose is unclear ({@code currentUnits} is null), a low in the last 14 nights
+ *                      rules an increase out (RISING), or the dose is already 1 U (FALLING)
  * @param nights        the latest clean nights, newest first, at most three
  */
 public record BasalSuggestionDTO(boolean show, String stage, int cleanNights, List<String> blockers,

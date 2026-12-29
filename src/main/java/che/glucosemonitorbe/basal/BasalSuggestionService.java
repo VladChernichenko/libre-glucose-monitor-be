@@ -62,22 +62,30 @@ public class BasalSuggestionService {
         this.clock = clock;
     }
 
-    /** What the last nights say, before the cooldown. */
+    /**
+     * What the last nights say, before the cooldown.
+     *
+     * @param noProposal why there is no {@code proposedUnits}, for the user; null when there is one
+     */
     private record Advice(boolean basalStage, Verdict verdict, int cleanNights, Double currentUnits,
-                          Integer proposedUnits, List<Night> clean, List<String> blockers) {}
+                          Integer proposedUnits, String noProposal, List<Night> clean, List<String> blockers) {}
 
     @Transactional(readOnly = true)
     public BasalSuggestionDTO getSuggestion(UUID userId) {
-        Advice advice = advise(userId);
-        LocalDateTime lastAction = stateRepository.findById(userId)
-                .map(BasalSuggestionState::getLastActionAt).orElse(null);
-        boolean cooling = lastAction != null
-                && LocalDateTime.now(clock).isBefore(lastAction.plusDays(COOLDOWN_DAYS));
+        return toDto(advise(userId), isCooling(userId));
+    }
+
+    private static BasalSuggestionDTO toDto(Advice advice, boolean cooling) {
         return new BasalSuggestionDTO(advice.basalStage() && !cooling,
                 advice.basalStage() ? "BASAL" : "COEFFICIENTS", advice.cleanNights(), advice.blockers(),
                 advice.verdict() == null ? null : advice.verdict().name(),
-                advice.currentUnits(), advice.proposedUnits(),
+                advice.currentUnits(), cooling ? null : advice.proposedUnits(),
                 advice.clean().stream().limit(NIGHTS_NEEDED).map(BasalSuggestionService::toDto).toList());
+    }
+
+    private boolean isCooling(UUID userId) {
+        return stateRepository.findById(userId).map(BasalSuggestionState::getLastActionAt)
+                .filter(at -> LocalDateTime.now(clock).isBefore(at.plusDays(COOLDOWN_DAYS))).isPresent();
     }
 
     /**
@@ -91,19 +99,26 @@ public class BasalSuggestionService {
 
     @Transactional
     public void accept(UUID userId) {
-        BasalSuggestionDTO shown = getSuggestion(userId);
-        if (!shown.show() || shown.proposedUnits() == null) {
-            throw new IllegalStateException("There is no basal suggestion to accept");
-        }
+        requireNotCooling(userId);
+        Advice advice = advise(userId);
+        if (advice.noProposal() != null) throw new IllegalStateException(advice.noProposal());
         recordAction(userId);
     }
 
     @Transactional
     public void dismiss(UUID userId) {
-        if (!getSuggestion(userId).show()) {
+        requireNotCooling(userId);
+        if (!advise(userId).basalStage()) {
             throw new IllegalStateException("There is no basal suggestion to dismiss");
         }
         recordAction(userId);
+    }
+
+    private void requireNotCooling(UUID userId) {
+        if (isCooling(userId)) {
+            throw new IllegalStateException("The basal suggestion was already answered in the last "
+                    + COOLDOWN_DAYS + " days");
+        }
     }
 
     private void recordAction(UUID userId) {
@@ -120,11 +135,22 @@ public class BasalSuggestionService {
                         && n.units().equals(newest.units()))
                 .count();
         Verdict verdict = agreeing == NIGHTS_NEEDED ? newest.result().verdict() : null;
-        Double units = newest == null ? null : newest.units();
+        boolean split = clean.stream().limit(agreeing).anyMatch(Night::split);
+        Double units = newest == null || split ? null : newest.units();
 
         Integer proposed = null;
-        if (verdict == Verdict.FALLING || (verdict == Verdict.RISING && !history.lowSinceDoseChange())) {
+        String noProposal = null;
+        if (verdict == null) {
+            noProposal = "There are not enough matching nights yet";
+        } else if (verdict == Verdict.FLAT) {
+            noProposal = "The long-acting dose holds glucose flat, there is nothing to change";
+        } else if (split) {
+            noProposal = "The long-acting dose was split or logged twice, so its size is unclear";
+        } else if (verdict == Verdict.RISING && history.lowSeen()) {
+            noProposal = "A recent low glucose at night rules out an increase";
+        } else {
             proposed = step(units, verdict == Verdict.RISING);
+            if (proposed == null) noProposal = "The long-acting dose is already at the lowest step";
         }
         boolean twinWorks = twinProposalSource.propose(userId, settings).filter(p -> !p.isEmpty()).isPresent();
         boolean wrong = verdict == Verdict.RISING || verdict == Verdict.FALLING;
@@ -132,7 +158,7 @@ public class BasalSuggestionService {
         List<String> blockers = verdict != null ? List.of()
                 : history.nights().stream().limit(NIGHTS_NEEDED).flatMap(n -> n.result().blockers().stream())
                 .distinct().sorted().map(Blocker::code).toList();
-        return new Advice(basalStage, verdict, agreeing, units, proposed, clean, blockers);
+        return new Advice(basalStage, verdict, agreeing, units, proposed, noProposal, clean, blockers);
     }
 
     /**
