@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.snapshot;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -24,13 +25,13 @@ public interface ForecastSnapshotRepository extends JpaRepository<ForecastSnapsh
     List<ForecastSnapshot> findByUserIdAndExcludedFalseAndMadeAtGreaterThanEqual(UUID userId, Instant since);
 
     /**
-     * The user's meals the forecast got right: a live snapshot of a note with carbs (rescue carbs are not a
-     * meal) whose +60 and +120 checks both hit.
+     * The user's scored meals, newest first: live snapshots of a note with carbs (rescue carbs are not a
+     * meal) whose +60 and +120 checks are both in.
      */
-    @Query("SELECT COUNT(s) FROM ForecastSnapshot s, Note n WHERE n.id = s.noteId AND s.userId = :userId "
-            + "AND s.excluded = false AND s.check60Hit = true AND s.check120Hit = true AND n.carbs > 0 "
-            + "AND n.type <> 'hypo_treatment'")
-    int countGoodMeals(@Param("userId") UUID userId);
+    @Query("SELECT s FROM ForecastSnapshot s, Note n WHERE n.id = s.noteId AND s.userId = :userId "
+            + "AND s.excluded = false AND s.check60Hit IS NOT NULL AND s.check120Hit IS NOT NULL "
+            + "AND n.carbs > 0 AND n.type <> 'hypo_treatment' ORDER BY s.madeAt DESC")
+    List<ForecastSnapshot> findScoredMeals(@Param("userId") UUID userId, Pageable page);
 
     @Modifying
     @Transactional

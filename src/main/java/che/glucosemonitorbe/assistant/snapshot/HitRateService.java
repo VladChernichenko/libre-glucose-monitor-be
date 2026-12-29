@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.assistant.snapshot;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -37,12 +38,17 @@ public class HitRateService {
         }
     }
 
+    /** The learning gate looks at this many of the newest scored meals. */
+    public static final int LEARNING_MEALS = 15;
+
     /**
-     * Meals forecast right over all time, for the learning gate. Not limited to {@link #WINDOW}: a forecast
-     * once earned must not disappear again because the user logged less for a while.
+     * Meals forecast right (at 1 h and 2 h) among the last {@link #LEARNING_MEALS} scored ones, for the
+     * learning gate. Counted in meals, not days, so logging less for a while does not take a forecast away.
      */
     public int goodMeals(UUID userId) {
-        return repository.countGoodMeals(userId);
+        return (int) repository.findScoredMeals(userId, PageRequest.of(0, LEARNING_MEALS)).stream()
+                .filter(s -> s.getCheck60Hit() && s.getCheck120Hit())
+                .count();
     }
 
     public HitRate hitRate(UUID userId, Instant now) {

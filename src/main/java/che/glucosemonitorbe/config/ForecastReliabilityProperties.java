@@ -38,7 +38,7 @@ public class ForecastReliabilityProperties {
     private double disagreeStartMmol = 2.0;
     private double disagreeFullMmol = 4.0;
     /**
-     * No forecast until this many of the user's meals were forecast right, at both 1 h and 2 h: until then
+     * No forecast until this many of the user's last 15 scored meals were forecast right, at both 1 h and 2 h: until then
      * the app has not shown it can forecast this user. 0 turns the gate off.
      */
     private int minGoodMealsToForecast = 10;

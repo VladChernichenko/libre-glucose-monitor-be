@@ -48,6 +48,9 @@ class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
         return fail("no snapshot was frozen for the note");
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private che.glucosemonitorbe.assistant.snapshot.HitRateService hitRateService;
+
     @Test
     @DisplayName("GET /api/twin/anchors/{noteId} returns the frozen points, even after the user's ISF changes")
     void serveFrozenPointsAfterIsfChange() throws Exception {
@@ -142,12 +145,28 @@ class TwinForecastSnapshotE2ETest extends AbstractGlycemicEventE2ETest {
         check(userId, 0.0, "normal", true, true);           // a dose, not a meal
         check(userId, 15.0, "hypo_treatment", true, true);  // rescue carbs, not a meal
 
-        assertEquals(1, snapshots.countGoodMeals(userId));
+        assertEquals(1, hitRateService.goodMeals(userId));
+    }
+
+    @Test
+    @DisplayName("The learning gate looks at the last 15 scored meals: old hits drop out, a waiting meal does not")
+    void goodMealsAreCountedAmongTheLastFifteen() {
+        UUID userId = userId();
+        for (int i = 0; i < 6; i++) check(userId, 40.0, "normal", true, true, 30 + i);     // old hits
+        for (int i = 0; i < 12; i++) check(userId, 40.0, "normal", false, false, 10 + i);  // newer misses
+        for (int i = 0; i < 3; i++) check(userId, 40.0, "normal", true, true, 6 + i);      // newest hits
+        check(userId, 40.0, "normal", true, null, 2);                                      // still waiting
+
+        assertEquals(3, hitRateService.goodMeals(userId));
     }
 
     private void check(UUID userId, double carbs, String type, Boolean hit60, Boolean hit120) {
+        check(userId, carbs, type, hit60, hit120, 5);
+    }
+
+    private void check(UUID userId, double carbs, String type, Boolean hit60, Boolean hit120, int hoursAgo) {
         var n = note(userId, LocalDateTime.now(ZoneOffset.UTC).minusHours(5), carbs, 1.0, type);
-        ForecastSnapshot s = snapshot(userId, n.getId(), Instant.now().minus(5, ChronoUnit.HOURS), false);
+        ForecastSnapshot s = snapshot(userId, n.getId(), Instant.now().minus(hoursAgo, ChronoUnit.HOURS), false);
         s.setCheck60Hit(hit60);
         s.setCheck120Hit(hit120);
         snapshots.save(s);
