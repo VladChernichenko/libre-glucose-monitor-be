@@ -213,6 +213,28 @@ class CoefficientVerificationEvaluatorTest {
     }
 
     @Test
+    void unansweredPromptClosedByRecoveryEndsTheEpisode() {
+        event(ACCEPTED.plusHours(1), HypoEvent.State.EXPIRED).setResolvedAt(ACCEPTED.plusMinutes(80));
+        event(ACCEPTED.plusMinutes(110), HypoEvent.State.OPEN);
+
+        CoefficientVerification v = record();
+        evaluator.evaluate(v, ACCEPTED.plusDays(1));
+
+        assertEquals(2, v.getHypoAfter());
+    }
+
+    @Test
+    void promptThatOnlyAgedOutDoesNotEndTheEpisode() {
+        event(ACCEPTED.plusHours(1), HypoEvent.State.EXPIRED).setResolvedAt(ACCEPTED.plusHours(2));
+        event(ACCEPTED.plusMinutes(122), HypoEvent.State.OPEN);
+
+        CoefficientVerification v = record();
+        evaluator.evaluate(v, ACCEPTED.plusDays(1));
+
+        assertEquals(1, v.getHypoAfter());
+    }
+
+    @Test
     void recoveryBetweenEventsStartsANewEpisode() {
         event(ACCEPTED.plusHours(1), HypoEvent.State.CONFIRMED).setRecoveredAt(ACCEPTED.plusMinutes(80));
         event(ACCEPTED.plusMinutes(90), HypoEvent.State.CONFIRMED).setRecoveredAt(ACCEPTED.plusMinutes(130));

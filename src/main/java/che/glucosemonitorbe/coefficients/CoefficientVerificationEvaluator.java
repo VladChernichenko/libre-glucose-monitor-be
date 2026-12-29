@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.coefficients;
 
+import che.glucosemonitorbe.service.observer.HypoThresholds;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshot;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotRepository;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotService;
@@ -90,8 +91,8 @@ public class CoefficientVerificationEvaluator {
     /**
      * When the hypo episodes starting in {@code [from, to]} began. Events of every state count: a dismissed
      * prompt means no carbs were logged, not that the low was not real. An event continues the previous
-     * episode when the event right before it was detected less than {@link #SAME_EPISODE} earlier and has no
-     * recovery before this one; so reading that much further back is enough to judge the first event.
+     * episode when the event right before it was detected less than {@link #SAME_EPISODE} earlier and had not
+     * recovered before this one; so reading that much further back is enough to judge the first event.
      */
     private List<LocalDateTime> episodeStarts(UUID userId, LocalDateTime from, LocalDateTime to) {
         List<LocalDateTime> starts = new ArrayList<>();
@@ -101,13 +102,25 @@ public class CoefficientVerificationEvaluator {
             LocalDateTime at = e.getDetectedAt();
             boolean continues = previous != null
                     && at.isBefore(previous.getDetectedAt().plus(SAME_EPISODE))
-                    && (previous.getRecoveredAt() == null || !previous.getRecoveredAt().isBefore(at));
+                    && (recoveredAt(previous) == null || !recoveredAt(previous).isBefore(at));
             if (!continues && !at.isBefore(from)) {
                 starts.add(at);
             }
             previous = e;
         }
         return starts;
+    }
+
+    /**
+     * When the low behind {@code e} ended, if known. An unanswered prompt closed by a recovery reading gets
+     * no {@code recoveredAt}; it shows as EXPIRED before the age at which a prompt expires on its own.
+     */
+    private static LocalDateTime recoveredAt(HypoEvent e) {
+        if (e.getRecoveredAt() == null && e.getState() == HypoEvent.State.EXPIRED && e.getResolvedAt() != null
+                && e.getResolvedAt().isBefore(e.getDetectedAt().plusMinutes(HypoThresholds.MAX_OPEN_MINUTES))) {
+            return e.getResolvedAt();
+        }
+        return e.getRecoveredAt();
     }
 
     private void judge(CoefficientVerification v, LocalDateTime now) {
