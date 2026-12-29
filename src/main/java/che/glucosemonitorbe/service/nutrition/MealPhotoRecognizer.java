@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import java.util.OptionalDouble;
 import java.util.Set;
@@ -131,13 +132,17 @@ public class MealPhotoRecognizer {
         try {
             String mime = contentType != null ? contentType : "image/jpeg";
             String base64 = base64(bytes);
-            String raw = second == null || second.length == 0
+            List<String> images = new java.util.ArrayList<>(List.of("data:" + mime + ";base64," + base64));
+            if (second != null && second.length > 0) {
+                images.add("data:" + (secondContentType != null ? secondContentType : "image/jpeg")
+                        + ";base64," + base64(second));
+            }
+            String raw = images.size() == 1
                     ? gateway.analyzeImageSync(base64, mime, prompt(description))
-                    : gateway.analyzeImagesSync(List.of("data:" + mime + ";base64," + base64,
-                                    "data:" + (secondContentType != null ? secondContentType : "image/jpeg")
-                                            + ";base64," + base64(second)),
-                            prompt(description) + MULTI_PHOTO_TEMPLATE);
-            return typedNumbers(description) ? parse(raw, true, description) : parse(raw, false, description);
+                    : gateway.analyzeImagesSync(images, prompt(description) + MULTI_PHOTO_TEMPLATE);
+            // the first read only says that there is a table; its numbers are not used
+            return parse(raw, typedNumbers(description), description,
+                    (food, label) -> LabelCheck.read(gateway, objectMapper, images, food));
         } catch (Exception e) {
             log.warn("Meal photo recognition failed: {}", e.getMessage());
             return List.of();
@@ -188,11 +193,12 @@ public class MealPhotoRecognizer {
     }
 
     List<FoodPortion> parse(String raw) {
-        return parse(raw, false, null);
+        return parse(raw, false, null, (food, label) -> LabelReader.read(label));
     }
 
     /** @param typed the numbers are the person's own, so they are taken without the label checks */
-    private List<FoodPortion> parse(String raw, boolean typed, String description) {
+    private List<FoodPortion> parse(String raw, boolean typed, String description,
+                                    BiFunction<String, JsonNode, StatedNutrition> labelReader) {
         if (raw == null || raw.isBlank()) return List.of();
         String json = raw.trim();
         if (json.startsWith("```")) {
@@ -214,7 +220,7 @@ public class MealPhotoRecognizer {
                 JsonNode label = food.path("label");
                 StatedNutrition stated = null;
                 if (label.isObject()) {
-                    stated = typed ? typedColumn(label) : LabelReader.read(label);
+                    stated = typed ? typedColumn(label) : labelReader.apply(name, label);
                 }
                 Double basis = stated == null ? null : stated.basisGrams();
                 if (basis != null) {

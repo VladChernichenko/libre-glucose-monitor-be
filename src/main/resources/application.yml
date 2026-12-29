@@ -126,6 +126,8 @@ app:
       url: ${QWEN_URL:https://api.openai.com/v1}
       model: ${QWEN_MODEL:gpt-4o-mini}
       vision-model: ${QWEN_VISION_MODEL:gpt-4o-mini}
+      # Reads nutrition tables (twice per table); set it too when QWEN_URL is not OpenAI.
+      label-model: ${QWEN_LABEL_MODEL:gpt-5.4}
       api-key: ${QWEN_API_KEY:}
     embeddings:
       url: ${OPENAI_EMBEDDINGS_URL:https://api.openai.com/v1}
