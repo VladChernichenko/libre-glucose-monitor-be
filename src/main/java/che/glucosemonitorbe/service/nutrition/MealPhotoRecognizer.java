@@ -8,6 +8,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.ArrayList;
@@ -68,7 +70,7 @@ public class MealPhotoRecognizer {
     static final String PROMPT_TEMPLATE = """
             Look at this meal photo. Return ONLY a JSON object of this shape:
             {"foods":[{"name":"string","grams":number,"count":number,"gi":number,"weighed":boolean,
-              "label":{"basisGrams":number,"netGrams":number,"carbs":number,"protein":number,"fat":number,"fiber":number}}]}
+              "label":{"netGrams":number,"columns":[{"basisGrams":number,"prepared":boolean,"kcal":number,"carbs":number,"protein":number,"fat":number,"fiber":number}]}}]}
             If the photo does not show food clearly, return {"foods":[]}.
             If an item is a recognisable dish, give the dish as ONE entry by its own name (for example
             khachapuri, khinkali, pelmeni, lasagna, pizza) instead of splitting it into ingredients.
@@ -87,12 +89,14 @@ public class MealPhotoRecognizer {
             When several foods share the scale, divide the reading between them and keep weighed false. Unless the person's own text below gives the weight,
             weighed is false in every other case: never guess a reading you cannot see, and ignore one that clearly includes a heavy dish or is zero.
             If a nutrition table is readable on the packaging, or the person typed such numbers, that product
-            counts as food even with no food visible: add "label" to its entry. basisGrams is the weight the
-            numbers refer to, as the label states it: 100 for "per 100 g", the serving weight for "per
-            serving" or "per portion" (for example 25). Never assume 100. netGrams is the net weight of the
-            package. When the table also gives values for the product prepared with milk or other additions
-            (a second line or column, often marked with asterisks), copy the values of the product alone.
-            Copy the numbers exactly (a decimal comma is a point); leave out any you cannot read, never guess.
+            counts as food even with no food visible: add "label" to its entry. Only transcribe the table:
+            give one entry in columns for EVERY column or line of values it has, never choose, merge,
+            convert or calculate. basisGrams is the weight printed for those values (100 for "per 100 g",
+            the serving weight for "per serving" or "per portion"); leave it out if no weight is printed.
+            prepared is true for values of the product mixed or cooked with milk, water or anything else
+            (often marked with asterisks). kcal is the printed energy in kcal. netGrams is the net weight
+            of the package. Copy the numbers exactly (a decimal comma is a point); leave out any you
+            cannot read, never guess. Numbers the person typed go into one column as they gave them.
             Then grams is the amount eaten: the net weight of the packs eaten unless they say otherwise.
             Carbohydrates, fat, protein and fiber appear only inside "label". Never include glycemic load.
             No markdown and no extra text.
@@ -128,17 +132,27 @@ public class MealPhotoRecognizer {
         try {
             String mime = contentType != null ? contentType : "image/jpeg";
             String base64 = base64(bytes);
-            String raw = second == null || second.length == 0
+            List<String> images = new java.util.ArrayList<>(List.of("data:" + mime + ";base64," + base64));
+            if (second != null && second.length > 0) {
+                images.add("data:" + (secondContentType != null ? secondContentType : "image/jpeg")
+                        + ";base64," + base64(second));
+            }
+            String raw = images.size() == 1
                     ? gateway.analyzeImageSync(base64, mime, prompt(description))
-                    : gateway.analyzeImagesSync(List.of("data:" + mime + ";base64," + base64,
-                                    "data:" + (secondContentType != null ? secondContentType : "image/jpeg")
-                                            + ";base64," + base64(second)),
-                            prompt(description) + MULTI_PHOTO_TEMPLATE);
-            return parse(raw);
+                    : gateway.analyzeImagesSync(images, prompt(description) + MULTI_PHOTO_TEMPLATE);
+            // the first read only says that there is a table; its numbers are not used
+            return parse(raw, typedNumbers(description), description,
+                    (food, label) -> LabelCheck.read(gateway, objectMapper, images, food));
         } catch (Exception e) {
             log.warn("Meal photo recognition failed: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    private static StatedNutrition typedColumn(JsonNode label) {
+        JsonNode column = label.path("columns").isArray() ? label.path("columns").path(0) : label;
+        double basis = column.path("basisGrams").asDouble(0);
+        return basis > 0 && basis <= 2000 ? StatedNutrition.of(column, basis) : null;
     }
 
     private static String base64(byte[] bytes) {
@@ -170,7 +184,21 @@ public class MealPhotoRecognizer {
         return name.split("[\\s,]+").length <= MAX_NAME_WORDS;
     }
 
+    /** A caption such as "2.5g carbs": the table then holds the person's own numbers. */
+    private static final Pattern TYPED_MACROS = Pattern.compile(
+            "(?iu)(?=.*\\d)(?=.*(carb|protein|fat|fib|углев|белк|жир|клетч)).*", Pattern.DOTALL);
+
+    static boolean typedNumbers(String description) {
+        return description != null && TYPED_MACROS.matcher(description).matches();
+    }
+
     List<FoodPortion> parse(String raw) {
+        return parse(raw, false, null, (food, label) -> LabelReader.read(label));
+    }
+
+    /** @param typed the numbers are the person's own, so they are taken without the label checks */
+    private List<FoodPortion> parse(String raw, boolean typed, String description,
+                                    BiFunction<String, JsonNode, StatedNutrition> labelReader) {
         if (raw == null || raw.isBlank()) return List.of();
         String json = raw.trim();
         if (json.startsWith("```")) {
@@ -190,11 +218,17 @@ public class MealPhotoRecognizer {
                 double grams = weighed ? food.path("grams").asDouble()
                         : gramsFor(name, food.path("grams").asDouble(0), food.path("count").asDouble(0));
                 JsonNode label = food.path("label");
-                double basis = label.path("basisGrams").asDouble(0);
-                StatedNutrition stated = basis > 0 && basis <= 2000 ? StatedNutrition.of(label, basis) : null;
-                if (grams <= 0 && stated != null) {
+                StatedNutrition stated = null;
+                if (label.isObject()) {
+                    stated = typed ? typedColumn(label) : labelReader.apply(name, label);
+                }
+                Double basis = stated == null ? null : stated.basisGrams();
+                if (basis != null) {
                     double net = label.path("netGrams").asDouble(0);
-                    grams = net > 0 && net <= 2000 ? net : basis;
+                    boolean saidHowMuch = description != null && !description.isBlank();
+                    // the printed serving beats a guess from the picture
+                    if (!weighed && !saidHowMuch && basis != 100) grams = basis;
+                    else if (grams <= 0) grams = net > 0 && net <= 2000 ? net : basis;
                 }
                 if (name.isEmpty() || grams <= 0) continue;
                 JsonNode gi = food.path("gi");

@@ -125,7 +125,7 @@ class ExistingDbUpgradeIT {
     }
 
     @Test
-    @DisplayName("main's V12 database + script + repair: the app boots (Flyway V31, Hibernate validate) and keeps the data")
+    @DisplayName("main's V12 database + script + repair: the app boots (latest Flyway version, Hibernate validate) and keeps the data")
     void legacyDatabaseUpgradesAndBoots() {
         assertThat(jdbc.queryForObject(
                 "SELECT max(version::int) FROM flyway_schema_history WHERE success", Integer.class)).isEqualTo(31);

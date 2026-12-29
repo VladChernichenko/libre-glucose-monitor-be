@@ -46,13 +46,16 @@ public class QwenGatewayService {
     @Value("${app.ai.qwen.vision-model:qwen-vl-max}")
     private String qwenVisionModel;
 
+    @Value("${app.ai.qwen.label-model:gpt-5.4}")
+    private String qwenLabelModel;
+
     @Value("${app.ai.qwen.api-key:}")
     private String qwenApiKey;
 
     @PostConstruct
     void logStartup() {
-        log.info("[Qwen] enabled={} apiKeySet={} model={} visionModel={}",
-                qwenEnabled, qwenApiKey != null && !qwenApiKey.isBlank(), qwenModel, qwenVisionModel);
+        log.info("[Qwen] enabled={} apiKeySet={} model={} visionModel={} labelModel={}",
+                qwenEnabled, qwenApiKey != null && !qwenApiKey.isBlank(), qwenModel, qwenVisionModel, qwenLabelModel);
     }
 
     public boolean isAvailable() {
@@ -151,12 +154,22 @@ public class QwenGatewayService {
 
     /** One vision request with every image ({@code data:} URLs) ahead of the prompt, in order. */
     public String analyzeImagesSync(List<String> imageDataUrls, String prompt) throws Exception {
-        String model = qwenVisionModel;
+        return vision(imageDataUrls, prompt, qwenVisionModel, null);
+    }
+
+    /** Small print: the label model, with the image kept large. */
+    public String analyzeLabelSync(List<String> imageDataUrls, String prompt) throws Exception {
+        return vision(imageDataUrls, prompt, qwenLabelModel, "high");
+    }
+
+    private String vision(List<String> imageDataUrls, String prompt, String model, String detail) throws Exception {
         ArrayNode parts = objectMapper.createArrayNode();
         for (String url : imageDataUrls) {
+            com.fasterxml.jackson.databind.node.ObjectNode image = objectMapper.createObjectNode().put("url", url);
+            if (detail != null) image.put("detail", detail);
             parts.add(objectMapper.createObjectNode()
                     .put("type", "image_url")
-                    .set("image_url", objectMapper.createObjectNode().put("url", url)));
+                    .set("image_url", image));
         }
         parts.add(objectMapper.createObjectNode().put("type", "text").put("text", prompt));
 

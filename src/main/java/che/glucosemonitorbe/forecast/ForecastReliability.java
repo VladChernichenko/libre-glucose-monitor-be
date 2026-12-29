@@ -26,7 +26,7 @@ import java.util.List;
  * <p>Pure: no clock, no I/O. A check that lacks its input (an unknown trend, no recent low, no
  * second engine) gives 1, so missing data never hides a forecast on its own.</p>
  *
- * @param goodMeals       meals the forecast got right so far, so the app can show the learning progress;
+ * @param goodMeals       meals the forecast got right among the last 15 scored, so the app can show the learning progress;
  *                        null when unknown or there is no learning gate
  * @param goodMealsNeeded how many the learning gate asks for; null together with {@code goodMeals}
  */

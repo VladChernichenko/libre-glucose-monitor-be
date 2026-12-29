@@ -126,6 +126,8 @@ app:
       url: ${QWEN_URL:https://api.openai.com/v1}
       model: ${QWEN_MODEL:gpt-4o-mini}
       vision-model: ${QWEN_VISION_MODEL:gpt-4o-mini}
+      # Reads nutrition tables (twice per table); set it too when QWEN_URL is not OpenAI.
+      label-model: ${QWEN_LABEL_MODEL:gpt-5.4}
       api-key: ${QWEN_API_KEY:}
     embeddings:
       url: ${OPENAI_EMBEDDINGS_URL:https://api.openai.com/v1}
@@ -214,7 +216,7 @@ app:
     input-lookback-minutes: 180
     rebound-lookback-minutes: 120
     low-mmol: 4.5
-    # No forecast until this many of the user's meals were forecast right, at 1 h and 2 h (0 = off).
+    # No forecast until this many of the user's last 15 scored meals were forecast right, at 1 h and 2 h (0 = off).
     min-good-meals-to-forecast: ${APP_FORECAST_RELIABILITY_MIN_GOOD_MEALS_TO_FORECAST:10}
     # The forecast reaches only as far (30 min, 1 h, 1.5 h, 2 h, 3 h, 4 h) as more than this share of the
     # user's past forecasts hit, each horizon needing this many of them (hit rate 0 = no limit).
