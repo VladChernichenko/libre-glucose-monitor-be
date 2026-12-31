@@ -32,6 +32,17 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             nativeQuery = true)
     List<UUID> findPlannedPlanIds(@Param("userId") UUID userId, @Param("excludeId") UUID excludeId);
 
+    /** Ids of the user's newest meal plans in state TOOK or EATEN, newest first (candidates for a post-meal dose). */
+    @Query(value = "select id from chat_message where user_id = :userId and role = 'ASSISTANT' "
+            + "and intent = 'meal_plan' and payload ->> 'state' in ('TOOK', 'EATEN') "
+            + "order by created_at desc limit 10", nativeQuery = true)
+    List<UUID> findRecentDosableMealPlanIds(@Param("userId") UUID userId);
+
+    /** Ids of the user's meal plans whose payload mentions {@code noteId} (a dose linked after the meal). */
+    @Query(value = "select id from chat_message where user_id = :userId and role = 'ASSISTANT' "
+            + "and intent = 'meal_plan' and payload::text like concat('%', :noteId, '%')", nativeQuery = true)
+    List<UUID> findMealPlanIdsMentioningNote(@Param("userId") UUID userId, @Param("noteId") String noteId);
+
     /** Drops the user's chat references to a photo that was deleted from storage; returns rows changed. */
     @Transactional
     @Modifying
