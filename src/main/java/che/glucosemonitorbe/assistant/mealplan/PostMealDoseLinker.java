@@ -35,7 +35,7 @@ public class PostMealDoseLinker {
     /** How long after the meal a dose still counts as belonging to it. */
     public static final Duration WINDOW = Duration.ofMinutes(60);
     /** A dose logged this much before the meal's recorded time still follows it (tapping Eating lags). */
-    static final Duration LEAD = Duration.ofMinutes(10);
+    static final Duration LEAD = Duration.ofMinutes(20);
 
     private final ChatMessageRepository repository;
     private final ChatHistoryService history;

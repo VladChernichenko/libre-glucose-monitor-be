@@ -94,7 +94,7 @@ class PostMealDoseLinkerTest {
     void doseOutsideWindowIsNotLinked() throws Exception {
         ChatMessage m = plan(MealActionService.EATEN, "eatenAt", ATE);
         dose(2.0, ATE.plusMinutes(61), null);
-        dose(2.0, ATE.minusMinutes(11), null);
+        dose(2.0, ATE.minusMinutes(21), null);
         assertFalse(payload(m).has("doseNoteId"));
     }
 
