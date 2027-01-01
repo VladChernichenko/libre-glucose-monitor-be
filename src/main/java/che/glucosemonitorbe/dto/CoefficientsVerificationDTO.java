@@ -1,5 +1,8 @@
 package che.glucosemonitorbe.dto;
 
+import che.glucosemonitorbe.dto.json.JvmLocalAsInstantSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -10,6 +13,10 @@ import java.util.UUID;
  *
  * <p>Everything after {@code verifiedUntil} is null without a verification record (feature off, or
  * accepted before it existed).
+ *
+ * <p>{@code acceptedAt} and {@code verifiedUntil} are stamped on the server clock, so they go out as
+ * UTC instants (for example {@code 2027-01-01T08:15:00Z}). Sent zone-less, a phone east of the server
+ * read them as its own wall time and showed the verification window ending hours early.
  *
  * @param active        the verification is running (without a record: now is before {@code verifiedUntil})
  * @param acceptedAt    when the user last accepted new coefficients; null if never
@@ -24,7 +31,9 @@ import java.util.UUID;
  * @param hypoAfter     hypos since acceptance; null until first written
  * @param id            the verification record, so a client shows a result once
  */
-public record CoefficientsVerificationDTO(boolean active, LocalDateTime acceptedAt, LocalDateTime verifiedUntil,
+public record CoefficientsVerificationDTO(boolean active,
+                                          @JsonSerialize(using = JvmLocalAsInstantSerializer.class) LocalDateTime acceptedAt,
+                                          @JsonSerialize(using = JvmLocalAsInstantSerializer.class) LocalDateTime verifiedUntil,
                                           String status, String verdict, Boolean hypoTriggered,
                                           Integer comparedPairs, Double errorOldMmol, Double errorNewMmol,
                                           Integer hypoBefore, Integer hypoAfter, UUID id) {
