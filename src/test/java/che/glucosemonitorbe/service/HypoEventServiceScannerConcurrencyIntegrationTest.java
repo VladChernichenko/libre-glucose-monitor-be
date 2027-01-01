@@ -1,5 +1,8 @@
 package che.glucosemonitorbe.service;
 
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+import java.util.concurrent.ExecutionException;
 import che.glucosemonitorbe.domain.User;
 import che.glucosemonitorbe.dto.HypoEventDTO;
 import che.glucosemonitorbe.entity.HypoEvent;
@@ -66,6 +69,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * (lock, create a {@code Note}, two saves, commit) than the scanner's single unlocked
  * {@code SELECT}, makes the required read-before-commit ordering the overwhelmingly likely
  * outcome on every run without needing to pin an exact delay.
+ *
+ * <p><b>When the scanner wins outright.</b> On a cold JVM the scanner can read, re-read under the
+ * lock, expire the event and commit before {@code confirm()} reaches the row (measured: the first
+ * of the 30 attempts, on every run). {@code confirm()} then refuses with 409 and writes no note,
+ * which is correct, so such an attempt checks exactly that and moves on instead of failing.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -151,13 +159,31 @@ class HypoEventServiceScannerConcurrencyIntegrationTest {
             ready.await(5, TimeUnit.SECONDS);
             go.countDown();
 
-            HypoEventDTO confirmResult = confirmFuture.get(20, TimeUnit.SECONDS);
+            HypoEventDTO confirmResult;
+            try {
+                confirmResult = confirmFuture.get(20, TimeUnit.SECONDS);
+            } catch (ExecutionException e) {
+                // The scanner won outright: it expired the event and committed before confirm()
+                // took the row lock, so confirm() refuses with 409 and writes nothing. That is
+                // the correct outcome for this interleaving, not a lost note.
+                assertThat(e.getCause())
+                        .as("attempt %d: confirm() may only fail because the scan expired the event", attempt)
+                        .isInstanceOfSatisfying(ResponseStatusException.class,
+                                rse -> assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+                scanFuture.get(20, TimeUnit.SECONDS);
+                pool.shutdown();
+                assertThat(hypoEventRepository.findById(eventId).orElseThrow().getState())
+                        .as("attempt %d: a refused confirm() must leave the scan's EXPIRED state", attempt)
+                        .isEqualTo(State.EXPIRED);
+                assertThat(noteRepository.findByUserIdOrderByTimestampDesc(userId).stream()
+                        .filter(Note::isHypoTreatment).count())
+                        .as("attempt %d: a refused confirm() must not write a rescue note", attempt)
+                        .isZero();
+                continue;
+            }
             scanFuture.get(20, TimeUnit.SECONDS);
             pool.shutdown();
 
-            if (confirmResult.noteId() == null) {
-                continue;
-            }
             successfulConfirms++;
 
             HypoEvent persisted = hypoEventRepository.findById(eventId).orElseThrow();

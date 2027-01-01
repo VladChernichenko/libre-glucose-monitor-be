@@ -28,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -80,7 +81,7 @@ class NightscoutControllerDateRangeTest {
 
     /**
      * When ?since=<epochMs> is supplied, the controller must delegate to
-     * getChartDataAsEntriesSince (incremental fetch) rather than getChartDataAsEntries.
+     * getChartDataAsEntriesSince (incremental fetch) rather than getLatestEntries.
      */
     @Test
     void chartData_withSinceParam_callsEntriesSince() throws Exception {
@@ -100,20 +101,20 @@ class NightscoutControllerDateRangeTest {
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("llu-new");
         verify(chartDataService).getChartDataAsEntriesSince(userId, sinceMs);
-        verify(chartDataService, never()).getChartDataAsEntries(userId);
+        verify(chartDataService, never()).getLatestEntries(any(UUID.class), anyInt(), any());
     }
 
     /**
-     * Without ?since, the controller must call getChartDataAsEntries (full fetch)
-     * and cap results to the default count of 100.
+     * Without ?since, the controller asks the service for the newest `count` points (default 100)
+     * instead of loading the whole history and trimming it.
      */
     @Test
-    void chartData_withoutSince_callsGetAllEntries() throws Exception {
-        List<NightscoutEntryDto> allEntries = List.of(
+    void chartData_withoutSince_readsOnlyTheLatestCount() throws Exception {
+        List<NightscoutEntryDto> latest = List.of(
                 new NightscoutEntryDto("e1", 120, 1000L, null, 4, "Flat", "dev", "sgv", 0, null),
                 new NightscoutEntryDto("e2", 130, 2000L, null, 4, "Flat", "dev", "sgv", 0, null)
         );
-        when(chartDataService.getChartDataAsEntries(userId)).thenReturn(allEntries);
+        when(chartDataService.getLatestEntries(userId, 100, null)).thenReturn(latest);
         when(dataSourceConfigService.getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP))
                 .thenReturn(Optional.empty());
 
@@ -124,8 +125,25 @@ class NightscoutControllerDateRangeTest {
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("e1").contains("e2");
-        verify(chartDataService).getChartDataAsEntries(userId);
+        verify(chartDataService).getLatestEntries(userId, 100, null);
         verify(chartDataService, never()).getChartDataAsEntriesSince(any(UUID.class), any(Long.class));
+    }
+
+    /** A LibreLinkUp user's full fetch reads only the scheduler's own readings (id prefix llu-). */
+    @Test
+    void chartData_withoutSince_libreUserReadsOnlyLluReadings() throws Exception {
+        when(chartDataService.getLatestEntries(userId, 50, "llu-")).thenReturn(List.of(
+                new NightscoutEntryDto("llu-1", 110, 1000L, null, 4, "Flat", "dev", "sgv", 0, null)));
+        when(dataSourceConfigService.getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP))
+                .thenReturn(Optional.of(new UserDataSourceConfig()));
+
+        MvcResult result = mockMvc.perform(get("/api/nightscout/chart-data")
+                        .principal(auth).param("count", "50"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString()).contains("llu-1");
+        verify(chartDataService).getLatestEntries(userId, 50, "llu-");
     }
 
     /**

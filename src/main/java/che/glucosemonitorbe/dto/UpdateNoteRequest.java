@@ -169,4 +169,17 @@ public class UpdateNoteRequest {
 
     public String getSiteZone() { return siteZone; }
     public void setSiteZone(String siteZone) { this.siteZone = siteZone; }
+
+    /**
+     * Server-side only: {@link che.glucosemonitorbe.service.NoteNutritionPreparer} already tried the
+     * food lookup outside the transaction and it failed, so the save must not try again inside it.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean nutritionLookupDone;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isNutritionLookupDone() { return nutritionLookupDone; }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public void setNutritionLookupDone(boolean nutritionLookupDone) { this.nutritionLookupDone = nutritionLookupDone; }
 }

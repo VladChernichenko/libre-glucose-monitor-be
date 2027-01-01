@@ -3,6 +3,7 @@ package che.glucosemonitorbe.controller;
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.NoteDto;
 import che.glucosemonitorbe.dto.UpdateNoteRequest;
+import che.glucosemonitorbe.service.NoteNutritionPreparer;
 import che.glucosemonitorbe.service.NotesService;
 import che.glucosemonitorbe.service.UserService;
 import che.glucosemonitorbe.storage.NotePhotoStorageService;
@@ -39,6 +40,7 @@ public class NotesController {
 
     private final NotesService notesService;
     private final UserService userService;
+    private final NoteNutritionPreparer noteNutritionPreparer;
 
     @Operation(summary = "Get all notes for the authenticated user")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Notes list returned"),
@@ -63,6 +65,8 @@ public class NotesController {
     @PostMapping
     public ResponseEntity<NoteDto> createNote(@Valid @RequestBody CreateNoteRequest request, Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
+        // Food lookups (USDA, Open Food Facts, LLM) run here, before the save's transaction.
+        noteNutritionPreparer.prepare(userId, request);
         NoteDto createdNote = notesService.createNote(userId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(createdNote);
     }
@@ -73,6 +77,7 @@ public class NotesController {
                                               @Valid @RequestBody UpdateNoteRequest request,
                                               Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
+        noteNutritionPreparer.prepare(userId, id, request);
         NoteDto updatedNote = notesService.updateNote(userId, id, request);
         if (updatedNote == null) {
             return ResponseEntity.notFound().build();
