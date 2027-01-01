@@ -10,11 +10,13 @@ public class UpdateNoteRequest {
     @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime timestamp;
     
+    @JsonAlias("carbsGrams")
     private Double carbs;
+    @JsonAlias("insulinUnits")
     private Double insulin;
     private String meal;
     private String comment;
-    @JsonAlias("glucoseLevel")
+    @JsonAlias({"glucoseLevel", "glucoseMmolL"})
     private Double glucoseValue;
     private String detailedInput;
     private String insulinDose;

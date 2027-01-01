@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.dto;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
 import java.time.LocalDateTime;
@@ -14,12 +15,14 @@ public class NoteDto {
     @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss")
     private LocalDateTime timestamp;
     
+    @JsonAlias("carbsGrams")
     private Double carbs;
+    @JsonAlias("insulinUnits")
     private Double insulin;
     private String meal;
     private String comment;
     /** Glucose level at note time (mmol/L). Serialized as {@code glucoseValue}; also as {@code glucoseLevel}. */
-    @JsonAlias("glucoseLevel")
+    @JsonAlias({"glucoseLevel", "glucoseMmolL"})
     private Double glucoseValue;
     private String detailedInput;
     private String insulinDose;
@@ -223,4 +226,25 @@ public class NoteDto {
     public void setContextTags(String contextTags) { this.contextTags = contextTags; }
     public UUID getChatMessageId() { return chatMessageId; }
     public void setChatMessageId(UUID chatMessageId) { this.chatMessageId = chatMessageId; }
+
+    // Unit-bearing names, sent next to the old ones while clients move over. Requests accept both
+    // (see the @JsonAlias on each field). The old names go once every client reads the new ones.
+
+    /** {@code carbs} in grams. */
+    @JsonProperty(value = "carbsGrams", access = JsonProperty.Access.READ_ONLY)
+    public Double getCarbsGrams() {
+        return carbs;
+    }
+
+    /** {@code insulin} in insulin units (U). */
+    @JsonProperty(value = "insulinUnits", access = JsonProperty.Access.READ_ONLY)
+    public Double getInsulinUnits() {
+        return insulin;
+    }
+
+    /** {@code glucoseValue} in mmol/L. */
+    @JsonProperty(value = "glucoseMmolL", access = JsonProperty.Access.READ_ONLY)
+    public Double getGlucoseMmolL() {
+        return glucoseValue;
+    }
 }
