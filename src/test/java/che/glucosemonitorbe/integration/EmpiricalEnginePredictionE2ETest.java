@@ -54,7 +54,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "app.features.glucose-calculations-enabled=true",
         "app.features.nutrition-aware-prediction-enabled=true",
         "app.features.activity-logging-enabled=true",
-        "app.features.empirical-twin-enabled=true"
+        "app.features.empirical-twin-enabled=true",
+        // Both default off since 2026-12-25 (they lost accuracy on the replay log); these tests
+        // check what the engine does when they are on, so they switch them on here.
+        "app.features.empirical-trend-carry-enabled=true",
+        "app.features.exercise-late-phase-enabled=true"
 })
 @SuppressWarnings({"resource", "null"})
 class EmpiricalEnginePredictionE2ETest {
