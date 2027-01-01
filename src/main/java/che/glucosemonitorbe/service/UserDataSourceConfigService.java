@@ -4,7 +4,6 @@ import che.glucosemonitorbe.config.CacheConfig;
 import che.glucosemonitorbe.domain.User;
 import che.glucosemonitorbe.domain.UserDataSourceConfig;
 import che.glucosemonitorbe.dto.DataSourceConfigRequestDto;
-import che.glucosemonitorbe.dto.DataSourceConfigStatusDto;
 import che.glucosemonitorbe.dto.NightscoutCredentials;
 import che.glucosemonitorbe.dto.UserDataSourceConfigDto;
 import che.glucosemonitorbe.repository.UserDataSourceConfigRepository;
@@ -141,80 +140,6 @@ public class UserDataSourceConfigService {
     }
 
     /**
-     * Get configuration status for a user
-     */
-    public DataSourceConfigStatusDto getConfigStatus(UUID userId) {
-        log.info("Getting configuration status for user: {}", userId);
-        
-        List<UserDataSourceConfig> allConfigs = repository.findByUserIdAndIsActiveTrueOrderByCreatedAtDesc(userId);
-        Optional<UserDataSourceConfig> activeNightscout = repository.findByUserIdAndDataSourceAndIsActiveTrue(userId, UserDataSourceConfig.DataSourceType.NIGHTSCOUT);
-        Optional<UserDataSourceConfig> activeLibre = repository.findByUserIdAndDataSourceAndIsActiveTrue(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP);
-        Optional<UserDataSourceConfig> mostRecent = repository.findMostRecentlyUsedConfigByUserId(userId);
-        
-        return DataSourceConfigStatusDto.builder()
-                .hasNightscoutConfig(activeNightscout.isPresent())
-                .hasLibreConfig(activeLibre.isPresent())
-                .hasAnyConfig(!allConfigs.isEmpty())
-                .activeNightscoutConfig(activeNightscout.map(this::convertToDto).orElse(null))
-                .activeLibreConfig(activeLibre.map(this::convertToDto).orElse(null))
-                .mostRecentlyUsedConfig(mostRecent.map(this::convertToDto).orElse(null))
-                .allConfigs(allConfigs.stream().map(this::convertToDto).collect(Collectors.toList()))
-                .lastUpdate(allConfigs.isEmpty() ? null : allConfigs.get(0).getUpdatedAt())
-                .build();
-    }
-
-    /**
-     * Activate a specific configuration
-     */
-    @Transactional
-    @CacheEvict(value = CacheConfig.CACHE_NIGHTSCOUT_CREDENTIALS, key = "#userId")
-    public UserDataSourceConfigDto activateConfig(UUID userId, UUID configId) {
-        log.info("Activating configuration {} for user: {}", configId, userId);
-        
-        UserDataSourceConfig config = repository.findById(configId)
-                .orElseThrow(() -> new IllegalArgumentException("Configuration not found: " + configId));
-        
-        if (!config.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Configuration does not belong to user: " + userId);
-        }
-        
-        // Deactivate other configs of the same type
-        repository.deactivateConfigsByUserIdAndDataSource(userId, config.getDataSource());
-        
-        // Activate this config; re-activating Libre credentials gives them another login attempt.
-        config.setIsActive(true);
-        config.setLibreCredentialsRejectedAt(null);
-        config.updateLastUsed();
-        
-        UserDataSourceConfig savedConfig = repository.save(config);
-        log.info("Successfully activated configuration: {}", configId);
-        forgetLibreSessionIfLibre(userId, savedConfig);
-        
-        return convertToDto(savedConfig);
-    }
-
-    /**
-     * Deactivate a specific configuration
-     */
-    @Transactional
-    @CacheEvict(value = CacheConfig.CACHE_NIGHTSCOUT_CREDENTIALS, key = "#userId")
-    public void deactivateConfig(UUID userId, UUID configId) {
-        log.info("Deactivating configuration {} for user: {}", configId, userId);
-        
-        UserDataSourceConfig config = repository.findById(configId)
-                .orElseThrow(() -> new IllegalArgumentException("Configuration not found: " + configId));
-        
-        if (!config.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Configuration does not belong to user: " + userId);
-        }
-        
-        config.setIsActive(false);
-        repository.save(config);
-        log.info("Successfully deactivated configuration: {}", configId);
-        forgetLibreSessionIfLibre(userId, config);
-    }
-
-    /**
      * A persisted LibreLinkUp session belongs to the credentials it was issued for: when the Libre
      * config is replaced, switched, deactivated or deleted, drop it so the next sync logs in with the
      * current credentials instead of reading the previous account.
@@ -246,24 +171,6 @@ public class UserDataSourceConfigService {
     }
 
     /**
-     * Update last used timestamp for a configuration
-     */
-    @Transactional
-    public void updateLastUsed(UUID userId, UUID configId) {
-        log.debug("Updating last used timestamp for configuration {} for user: {}", configId, userId);
-        
-        UserDataSourceConfig config = repository.findById(configId)
-                .orElseThrow(() -> new IllegalArgumentException("Configuration not found: " + configId));
-        
-        if (!config.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Configuration does not belong to user: " + userId);
-        }
-        
-        config.updateLastUsed();
-        repository.save(config);
-    }
-
-    /**
      * Upsert LibreLinkUp credentials for a user after a successful LLU authentication.
      * Called by the LLU controller so the background scheduler always has current credentials.
      */
@@ -285,36 +192,6 @@ public class UserDataSourceConfigService {
         config.setLibreCredentialsRejectedAt(null); // just logged in with these credentials
         config.updateLastUsed();
         repository.save(config);
-    }
-
-    /**
-     * Test a configuration by attempting to connect
-     */
-    public boolean testConfig(UUID userId, UUID configId) {
-        log.info("Testing configuration {} for user: {}", configId, userId);
-        
-        UserDataSourceConfig config = repository.findById(configId)
-                .orElseThrow(() -> new IllegalArgumentException("Configuration not found: " + configId));
-        
-        if (!config.getUser().getId().equals(userId)) {
-            throw new IllegalArgumentException("Configuration does not belong to user: " + userId);
-        }
-        
-        // TODO: Implement actual testing logic based on data source type
-        // For now, just return true if the config exists and is valid
-        try {
-            if (config.isNightscoutConfig()) {
-                return config.getNightscoutUrl() != null && !config.getNightscoutUrl().trim().isEmpty();
-            } else if (config.isLibreConfig()) {
-                return config.getLibreEmail() != null && !config.getLibreEmail().trim().isEmpty() &&
-                       config.getLibrePassword() != null && !config.getLibrePassword().trim().isEmpty();
-            }
-        } catch (Exception e) {
-            log.error("Error testing configuration {}: {}", configId, e.getMessage());
-            return false;
-        }
-        
-        return false;
     }
 
     private static boolean isBlank(String s) {

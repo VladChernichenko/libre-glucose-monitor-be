@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import che.glucosemonitorbe.ai.LlmGatewayService;
-import che.glucosemonitorbe.repository.AiAnalysisTraceRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -15,8 +14,7 @@ import org.junit.jupiter.api.Test;
 class GuardedReplyServiceTest {
 
     private final LlmGatewayService llm = mock(LlmGatewayService.class);
-    private final AiAnalysisTraceRepository traces = mock(AiAnalysisTraceRepository.class);
-    private final GuardedReplyService service = new GuardedReplyService(llm, traces, new ObjectMapper());
+    private final GuardedReplyService service = new GuardedReplyService(llm);
     private final FactsPayload facts = FactsPayload.builder().language("en")
             .state(FactsPayload.State.builder().iob(1.0).build()).build();
 

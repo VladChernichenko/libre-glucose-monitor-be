@@ -131,23 +131,4 @@ class AuthControllerBugTest {
                 .andExpect(status().isOk());
     }
 
-    @Test
-    void a5_logoutAllDevices_whenAuthenticated_returns200() throws Exception {
-        when(authService.logoutAllDevices(anyString()))
-                .thenReturn(LogoutResponse.success("Logged out from all devices"));
-
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken("testuser", null, List.of()));
-
-        mockMvc.perform(post("/api/auth/logout-all")
-                        .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isOk());
-    }
-
-    @Test
-    void a5_logoutAllDevices_whenUnauthenticated_returns401() throws Exception {
-        mockMvc.perform(post("/api/auth/logout-all")
-                        .contentType(MediaType.APPLICATION_JSON))
-                .andExpect(status().isUnauthorized());
-    }
 }

@@ -36,22 +36,18 @@ The canonical schema is defined in `src/main/resources/db/migration/`:
 
 | File | Contents |
 |------|----------|
-| `V1__baseline_schema.sql` | Core tables: `users`, `notes`, `user_settings`, `user_insulin_preferences`, `cgm_readings`, `revoked_tokens`, `user_data_source_config` |
-| `V2__seed_insulin_catalog.sql` | Insulin catalog seed data |
-| `V3__seed_glycemic_response_patterns.sql` | Glycemic response pattern seed data |
-| `V4__seed_clinical_knowledge.sql` | Clinical knowledge seed data |
-| `V5__experiments.sql` | (emptied; tables dropped in V13) |
-| `V6__verification_events.sql` | (emptied; tables dropped in V13) |
-| `V7__isf_meal_window_snapshots.sql` | `isf_meal_window_snapshots` table (per-user meal-window ISF cache) |
+| `V1__baseline_schema.sql` | The whole schema as of 2027-01-01 (generated from the old chain V1-V32, kept as the test fixture `src/test/resources/db/pre-rebaseline`) |
+| `V2__reference_data.sql` | Reference rows: insulin catalog, glycemic response patterns, clinical knowledge, food catalog |
 
 **Always read the relevant migration file(s) before writing any query, entity, or repository - the schema is the source of truth for column names, types, constraints, and indexes.**
 
 ### Schema Change Rules
 
-- **NEVER use `ALTER TABLE` in a new migration file** for changes to existing tables/columns/indexes/sequences
-- **ALWAYS edit the existing migration file** that owns the table (e.g. edit `V1__baseline_schema.sql` to add a column to `notes`, not create `V8__alter_notes_add_column.sql`)
-- A new `V{n+1}__` file is only justified when introducing a **brand-new table** with no prior migration file
-- Assumes the dev workflow runs from a clean DB (Flyway checksum changes against a populated DB require `flyway repair` - flag this if relevant)
+- **NEVER edit a migration that has been applied to any database** (V1, V2 and every later file once merged). Flyway stores each file's checksum; an edited file makes every existing database refuse to start. `AppliedMigrationsFrozenTest` pins them.
+- **Every schema change is a new file** `V{n+1}__short_description.sql`, using `ALTER TABLE`, `CREATE TABLE`, `CREATE INDEX` and so on. This includes adding a column to an existing table.
+- Reference-data changes are new migrations too (`INSERT ... ON CONFLICT`, `UPDATE`), never edits of V2.
+- Never run `flyway repair` to make an edited migration pass: it hides the change from existing databases.
+- After merging a new migration, add it to `AppliedMigrationsFrozenTest`.
 
 ### Project Config
 

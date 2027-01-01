@@ -36,15 +36,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *   <li>per-source uniqueness - same external id under different data sources must coexist</li>
  *   <li>fallback uniqueness on {@code (user_id, data_source, date_timestamp)} when external_id is null</li>
  *   <li>scoped queries - {@code findExisting*} only return matches for the given source</li>
- *   <li>scoped delete - {@code deleteByUserIdAndExternalIds} respects the data source</li>
  * </ul>
  */
 @SpringBootTest
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
-@Transactional  // wraps each test in a tx so @Modifying delete queries (deleteOlderThan,
-                // deleteByUserIdAndExternalIds) and the derived deleteByUserId have an
+@Transactional  // wraps each test in a tx so the @Modifying delete query (deleteOlderThan)
+                // and the derived deleteByUserId have an
                 // enclosing transaction. Rolls back at end of each test for isolation.
 @SuppressWarnings({"resource", "null"})
 class CgmReadingRepositoryIntegrationTest {
@@ -70,6 +69,24 @@ class CgmReadingRepositoryIntegrationTest {
         userRepository.deleteAll();
         userId = newUser("cgmuser").getId();
         otherUserId = newUser("cgmuser2").getId();
+    }
+
+    // -- latest readings -------------------------------------------------------------
+
+    @Test
+    @DisplayName("The newest-first page returns only the latest n readings, per user and id prefix")
+    void latestReadings_onePageNewestFirst() {
+        for (int i = 0; i < 5; i++) {
+            repository.save(reading(userId, CgmReading.DataSource.LIBRE_LINK_UP, "llu-" + i, 1_700_000_000L + i * 300, 100 + i));
+        }
+        repository.save(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "ns-9", 1_700_009_000L, 200));
+        repository.save(reading(otherUserId, CgmReading.DataSource.LIBRE_LINK_UP, "llu-x", 1_700_010_000L, 90));
+
+        var newest = org.springframework.data.domain.PageRequest.of(0, 3);
+        assertThat(repository.findByUserIdOrderByDateTimestampDesc(userId, newest))
+                .extracting(CgmReading::getExternalId).containsExactly("ns-9", "llu-4", "llu-3");
+        assertThat(repository.findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(userId, "llu-", newest))
+                .extracting(CgmReading::getExternalId).containsExactly("llu-4", "llu-3", "llu-2");
     }
 
     // -- per-source uniqueness ----------------------------------------------------
@@ -109,23 +126,6 @@ class CgmReadingRepositoryIntegrationTest {
     // -- scoped queries -----------------------------------------------------------
 
     @Test
-    @DisplayName("findByUserIdAndDataSourceAndExternalId returns only the row for the requested source")
-    void findByUserIdAndDataSourceAndExternalId_isSourceScoped() {
-        repository.save(reading(userId, CgmReading.DataSource.NIGHTSCOUT,   "ext-A", 1L, 100));
-        repository.save(reading(userId, CgmReading.DataSource.LIBRE_LINK_UP, "ext-A", 2L, 200));
-
-        Optional<CgmReading> ns =
-                repository.findByUserIdAndDataSourceAndExternalId(userId, CgmReading.DataSource.NIGHTSCOUT, "ext-A");
-        Optional<CgmReading> llu =
-                repository.findByUserIdAndDataSourceAndExternalId(userId, CgmReading.DataSource.LIBRE_LINK_UP, "ext-A");
-
-        assertThat(ns).isPresent();
-        assertThat(ns.get().getSgv()).isEqualTo(100);
-        assertThat(llu).isPresent();
-        assertThat(llu.get().getSgv()).isEqualTo(200);
-    }
-
-    @Test
     @DisplayName("findExistingExternalIds returns ids only for the requested source")
     void findExistingExternalIds_filtersBySource() {
         repository.save(reading(userId, CgmReading.DataSource.NIGHTSCOUT,    "ns-1", 1L, 100));
@@ -151,21 +151,6 @@ class CgmReadingRepositoryIntegrationTest {
     }
 
     // -- scoped delete ------------------------------------------------------------
-
-    @Test
-    @DisplayName("deleteByUserIdAndExternalIds removes only rows for the given source")
-    void deleteByUserIdAndExternalIds_isSourceScoped() {
-        repository.save(reading(userId, CgmReading.DataSource.NIGHTSCOUT,    "doomed", 1L, 100));
-        repository.save(reading(userId, CgmReading.DataSource.LIBRE_LINK_UP, "doomed", 2L, 110));
-
-        int affected = repository.deleteByUserIdAndExternalIds(
-                userId, CgmReading.DataSource.NIGHTSCOUT, List.of("doomed"));
-
-        assertThat(affected).isEqualTo(1);
-        assertThat(repository.findByUserIdOrderByDateTimestampAsc(userId)).hasSize(1);
-        assertThat(repository.findByUserIdOrderByDateTimestampAsc(userId).get(0).getDataSource())
-                .isEqualTo(CgmReading.DataSource.LIBRE_LINK_UP);
-    }
 
     @Test
     @DisplayName("deleteByUserId cascades regardless of source")

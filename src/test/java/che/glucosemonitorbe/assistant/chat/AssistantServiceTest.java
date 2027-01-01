@@ -8,8 +8,6 @@ import static org.mockito.Mockito.*;
 import che.glucosemonitorbe.ai.LlmGatewayService;
 import che.glucosemonitorbe.ai.RagRetrieverService;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
-import che.glucosemonitorbe.domain.AiAnalysisTrace;
-import che.glucosemonitorbe.repository.AiAnalysisTraceRepository;
 import che.glucosemonitorbe.service.CarbsOnBoardService;
 import che.glucosemonitorbe.assistant.quicklog.AssistantNoteWriter;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogParser;
@@ -45,7 +43,6 @@ class AssistantServiceTest {
     private final che.glucosemonitorbe.assistant.snapshot.HitRateService hitRate =
             mock(che.glucosemonitorbe.assistant.snapshot.HitRateService.class);
     private final CarbsOnBoardService carbsOnBoard = mock(CarbsOnBoardService.class);
-    private final AiAnalysisTraceRepository traces = mock(AiAnalysisTraceRepository.class);
     private final RecentPlanFacts recentPlan = mock(RecentPlanFacts.class);
     private final NoteRemovalFlow removalFlow = mock(NoteRemovalFlow.class);
     private final EpisodeRetrieval retrieval = mock(EpisodeRetrieval.class);
@@ -85,7 +82,7 @@ class AssistantServiceTest {
         ChatHistoryService history = new ChatHistoryService(repository, objectMapper);
         when(hitRate.hitRate(eq(user), any())).thenReturn(new che.glucosemonitorbe.assistant.snapshot.HitRateService.HitRate(30, 70, 42.857));
         FactsService facts = new FactsService(calculations, insulinCalculator, carbsOnBoard, freshness, rag, hitRate);
-        GuardedReplyService guarded = new GuardedReplyService(llm, traces, objectMapper);
+        GuardedReplyService guarded = new GuardedReplyService(llm);
         service = new AssistantService(new QuickLogParser(), writer, history,
                 calculations, insulinCalculator, freshness, userService, objectMapper,
                 new IntentClassifier(llm, objectMapper), mealPrepFlow, facts, retrieval, recentPlan, removalFlow, guarded, sickModeFlow,
@@ -274,8 +271,6 @@ class AssistantServiceTest {
         assertEquals(List.of(template), tokens());
         assertTrue(che.glucosemonitorbe.ai.NumberGuard.check(template,
                 FactsPayload.builder().state(FactsPayload.State.builder().iob(5.3).cob(0.0).build()).build()).ok());
-        verify(traces).save(argThat((AiAnalysisTrace t) -> t.getConfidence() == 0.0 && t.getWindowHours() == 0
-                && t.getUserId().equals(user)));
     }
 
     @Test
@@ -285,11 +280,10 @@ class AssistantServiceTest {
         service.handle(user, text("What should I do?"), sink);
 
         assertEquals(List.of("IOB is 5.3 U."), tokens());
-        verify(traces).save(argThat((AiAnalysisTrace t) -> t.getConfidence() == 0.5));
     }
 
     @Test
-    void questionEmitsEpisodesBeforeTokensAndRecordsEvidence() throws Exception {
+    void questionEmitsEpisodesBeforeTokens() throws Exception {
         llmReplies("Last time you peaked at 11.2.");
         when(llm.completeJson(anyString())).thenReturn("{\"intent\":\"QUESTION\",\"filters\":"
                 + "{\"foodWords\":[\"pork\"],\"eventKind\":\"MEAL\"}}");
@@ -309,8 +303,6 @@ class AssistantServiceTest {
         assertEquals("Last time you peaked at 11.2.", saved.get(1).getText());
         assertEquals("pork chop",
                 objectMapper.readTree(saved.get(1).getPayload()).path("episodes").get(0).path("text").asText());
-        verify(traces).save(argThat((AiAnalysisTrace t) -> t.getEvidenceChunkIds().contains(ep.id())
-                && t.getConfidence() == 1.0 && "test-model".equals(t.getModelId())));
     }
 
     @Test

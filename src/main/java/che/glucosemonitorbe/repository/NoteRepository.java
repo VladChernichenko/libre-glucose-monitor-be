@@ -35,41 +35,9 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
                                                @Param("endDate") LocalDateTime endDate);
     
     /**
-     * Find notes for a user from today
-     */
-    @Query("SELECT n FROM Note n WHERE n.userId = :userId AND n.timestamp >= :startOfDay AND n.timestamp < :endOfDay ORDER BY n.timestamp DESC")
-    List<Note> findTodayNotesByUserId(@Param("userId") UUID userId, 
-                                      @Param("startOfDay") LocalDateTime startOfDay, 
-                                      @Param("endOfDay") LocalDateTime endOfDay);
-    
-    /**
      * Count notes for a user
      */
     long countByUserId(UUID userId);
-    
-    /**
-     * Sum total carbs for a user today
-     */
-    @Query("SELECT COALESCE(SUM(n.carbs), 0) FROM Note n WHERE n.userId = :userId AND n.timestamp >= :startOfDay AND n.timestamp < :endOfDay")
-    Double sumCarbsTodayByUserId(@Param("userId") UUID userId, 
-                                 @Param("startOfDay") LocalDateTime startOfDay, 
-                                 @Param("endOfDay") LocalDateTime endOfDay);
-    
-    /**
-     * Sum total insulin for a user today
-     */
-    @Query("SELECT COALESCE(SUM(n.insulin), 0) FROM Note n WHERE n.userId = :userId AND n.timestamp >= :startOfDay AND n.timestamp < :endOfDay")
-    Double sumInsulinTodayByUserId(@Param("userId") UUID userId, 
-                                   @Param("startOfDay") LocalDateTime startOfDay, 
-                                   @Param("endOfDay") LocalDateTime endOfDay);
-    
-    /**
-     * Calculate average glucose value for a user today
-     */
-    @Query("SELECT AVG(n.glucoseLevel) FROM Note n WHERE n.userId = :userId AND n.timestamp >= :startOfDay AND n.timestamp < :endOfDay AND n.glucoseLevel IS NOT NULL")
-    Double averageGlucoseTodayByUserId(@Param("userId") UUID userId, 
-                                       @Param("startOfDay") LocalDateTime startOfDay, 
-                                       @Param("endOfDay") LocalDateTime endOfDay);
     
     /**
      * Find notes by user ID and note ID (for ownership validation)

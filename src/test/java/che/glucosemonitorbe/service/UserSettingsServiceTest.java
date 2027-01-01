@@ -161,15 +161,12 @@ class UserSettingsServiceTest {
     }
 
     @Test
-    void deleteAndExistsDelegateToRepository() {
+    void deleteDelegatesToRepository() {
         UUID userId = UUID.randomUUID();
-        when(repository.existsByUserId(userId)).thenReturn(false);
 
         service.deleteUserSettings(userId);
-        boolean exists = service.hasUserSettings(userId);
 
         verify(repository).deleteByUserId(userId);
-        assertFalse(exists);
     }
 
     // -- L3: getUserSettings must not perform DB saves (side-effect in @Cacheable) ----

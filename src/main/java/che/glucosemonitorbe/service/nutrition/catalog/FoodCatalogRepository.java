@@ -1,6 +1,5 @@
 package che.glucosemonitorbe.service.nutrition.catalog;
 
-import che.glucosemonitorbe.service.nutrition.catalog.sydney.SydneyGiRow;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -97,20 +96,6 @@ public class FoodCatalogRepository {
                 VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT DO NOTHING""",
                 foodId, gi, giSource, sourceRef, kind, borrowedFromFoodId);
-    }
-
-    public void upsertStaging(SydneyGiRow row, String source) {
-        jdbc.update("""
-                INSERT INTO food_gi_staging (source, source_ref, name, gi, gl, serve_g, carbs_per_serve, country)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT DO NOTHING""",
-                source, row.foodId(), row.name(), row.gi(), row.gl(), row.serveG(),
-                row.carbsPerServe(), row.country());
-    }
-
-    public void markStagingMatched(String source, String sourceRef, long foodId) {
-        jdbc.update("UPDATE food_gi_staging SET matched_food_id = ? WHERE source = ? AND source_ref = ?",
-                foodId, source, sourceRef);
     }
 
     public boolean hasGi(long foodId) {

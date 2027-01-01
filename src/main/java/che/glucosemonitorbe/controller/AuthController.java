@@ -88,22 +88,6 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
-    @Operation(summary = "Logout from all devices for the authenticated user")
-    @PostMapping("/logout-all")
-    public ResponseEntity<LogoutResponse> logoutAllDevices() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null || !authentication.isAuthenticated()
-                || authentication.getName() == null || authentication.getName().isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(LogoutResponse.error("Authentication required"));
-        }
-        LogoutResponse response = authService.logoutAllDevices(authentication.getName());
-        if (!response.isSuccess()) {
-            return ResponseEntity.badRequest().body(response);
-        }
-        return ResponseEntity.ok(response);
-    }
-
     @Operation(summary = "Issue a separate session for another device of the signed-in user (Apple Watch)")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "New, independent JWT pair returned"),
                     @ApiResponse(responseCode = "401", description = "Caller is not signed in") })
@@ -124,31 +108,4 @@ public class AuthController {
         return ResponseEntity.ok("Auth endpoint is working!");
     }
 
-    /**
-     * Helper endpoint to extract token from Authorization header for logout
-     */
-    @PostMapping("/logout-current")
-    public ResponseEntity<LogoutResponse> logoutCurrent(HttpServletRequest request) {
-        String token = getJwtFromRequest(request);
-        if (!StringUtils.hasText(token)) {
-            return ResponseEntity.ok(LogoutResponse.error("No token found in request"));
-        }
-
-        LogoutRequest logoutRequest = new LogoutRequest();
-        logoutRequest.setAccessToken(token);
-
-        LogoutResponse response = authService.logout(logoutRequest);
-        if (!response.isSuccess()) {
-            return ResponseEntity.badRequest().body(response);
-        }
-        return ResponseEntity.ok(response);
-    }
-
-    private String getJwtFromRequest(HttpServletRequest request) {
-        String bearerToken = request.getHeader("Authorization");
-        if (StringUtils.hasText(bearerToken) && bearerToken.startsWith("Bearer ")) {
-            return bearerToken.substring(7);
-        }
-        return null;
-    }
 }

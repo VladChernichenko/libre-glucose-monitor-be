@@ -207,15 +207,6 @@ public class UserSettingsService {
     }
     
     /**
-     * Check if COB settings exist for a user
-     * @param userId the user ID
-     * @return true if settings exist, false otherwise
-     */
-    public boolean hasUserSettings(UUID userId) {
-        return userSettingsRepository.existsByUserId(userId);
-    }
-    
-    /**
      * Update settings entity with DTO values
      * @param settings the settings entity to update
      * @param settingsDTO the DTO with new values

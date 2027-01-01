@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Four separate code paths turn a note into a {@link CarbsEntry}: the shared
  * {@code NoteToCarbsEntryMapper} (covered by {@code NoteToCarbsEntryMapperRescueTest}), the
  * digital-twin replay feeder, the glycemic-event residual scan and the AI context aggregator
- * (covered in {@code ContextAggregatorServiceTest}). Three of them once hand-built the entry with no
+ * (since removed). Three of them once hand-built the entry with no
  * {@code absorptionMode} at all, so {@code RescueCarbProfile.isRescue(null)} was false and the
  * rescue silently reverted to the user's 240-minute mixed-meal curve.
  *

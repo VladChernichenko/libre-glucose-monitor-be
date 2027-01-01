@@ -30,23 +30,14 @@ public interface CgmReadingRepository extends JpaRepository<CgmReading, UUID> {
     @Query("DELETE FROM CgmReading n WHERE n.lastUpdated < :cutoffDate")
     int deleteOlderThan(@Param("cutoffDate") LocalDateTime cutoffDate);
 
-    @Modifying
-    @Query("DELETE FROM CgmReading n WHERE n.userId = :userId "
-            + "AND n.dateTimestamp >= :startTimestamp AND n.dateTimestamp <= :endTimestamp")
-    int deleteByUserIdAndDateRange(
-            @Param("userId") UUID userId,
-            @Param("startTimestamp") Long startTimestamp,
-            @Param("endTimestamp") Long endTimestamp);
-
-    @Modifying
-    @Query("DELETE FROM CgmReading n WHERE n.userId = :userId "
-            + "AND n.dataSource = :dataSource AND n.externalId IN :externalIds")
-    int deleteByUserIdAndExternalIds(
-            @Param("userId") UUID userId,
-            @Param("dataSource") CgmReading.DataSource dataSource,
-            @Param("externalIds") List<String> externalIds);
-
     List<CgmReading> findByUserIdOrderByDateTimestampAsc(UUID userId);
+
+    /** The newest readings first, one page of them: the latest {@code n} without reading the rest. */
+    List<CgmReading> findByUserIdOrderByDateTimestampDesc(UUID userId, Pageable pageable);
+
+    /** As above, only readings whose external id starts with {@code prefix} (e.g. {@code llu-}). */
+    List<CgmReading> findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(
+            UUID userId, String prefix, Pageable pageable);
 
     /** The user's most recent stored reading, from any data source. */
     Optional<CgmReading> findFirstByUserIdOrderByDateTimestampDesc(UUID userId);
@@ -67,12 +58,6 @@ public interface CgmReadingRepository extends JpaRepository<CgmReading, UUID> {
      */
     List<CgmReading> findByUserIdAndDateTimestampBetweenOrderByDateTimestampAsc(
             UUID userId, Long startTimestamp, Long endTimestamp);
-
-    Optional<CgmReading> findByUserIdAndDataSourceAndExternalId(
-            UUID userId, CgmReading.DataSource dataSource, String externalId);
-
-    Optional<CgmReading> findByUserIdAndDataSourceAndDateTimestamp(
-            UUID userId, CgmReading.DataSource dataSource, Long dateTimestamp);
 
     /**
      * Single-round-trip existence check for a batch of upstream ids, scoped to one user

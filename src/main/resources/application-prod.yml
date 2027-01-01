@@ -22,6 +22,10 @@ spring:
   flyway:
     enabled: true
     baseline-on-migrate: true
+    # A database that already has the tables but no flyway_schema_history (an existing database
+    # after the rebaseline runbook) is marked as being at V2, so V1 and V2 are not run on it.
+    # Only ever do that to a database whose schema matches V1 exactly.
+    baseline-version: 2
     locations: classpath:db/migration
 
 security:
@@ -39,6 +43,9 @@ logging:
   level:
     root: INFO
     che.glucosemonitorbe: INFO
+    # application.yml sets the ai package to DEBUG for local work, and the more specific logger
+    # wins over the line above. At DEBUG it writes whole prompts and replies (glucose, doses, notes).
+    che.glucosemonitorbe.ai: INFO
     org.springframework.security: WARN
     org.hibernate.SQL: WARN
     org.hibernate.type.descriptor.sql.BasicBinder: WARN

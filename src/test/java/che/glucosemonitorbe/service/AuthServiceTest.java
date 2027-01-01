@@ -28,7 +28,6 @@ import static org.mockito.Mockito.*;
  *         for duplicate username or duplicate email
  * - login returns tokens
  * - logout blacklists tokens
- * - logoutAllDevices succeeds
  */
 class AuthServiceTest {
 
@@ -141,8 +140,6 @@ class AuthServiceTest {
 
         assertThat(response.getAccessToken()).isEqualTo("access-token");
         assertThat(response.getRefreshToken()).isEqualTo("refresh-token");
-        // A login must never lift a logout-all: tokens issued before it stay revoked.
-        verify(tokenBlacklistService, never()).blacklistAllDevicesForUser(anyString());
         verifyNoMoreInteractions(tokenBlacklistService);
     }
 
@@ -242,14 +239,6 @@ class AuthServiceTest {
 
         verify(tokenBlacklistService).blacklistToken("access-tok");
         verify(tokenBlacklistService).blacklistToken("refresh-token");
-    }
-
-    // -- logoutAllDevices -------------------------------------------------------
-
-    @Test
-    void logoutAllDevices_returnsSuccess() {
-        LogoutResponse resp = authService.logoutAllDevices("user");
-        assertThat(resp.isSuccess()).isTrue();
     }
 
     // -- helpers ---------------------------------------------------------------

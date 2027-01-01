@@ -395,6 +395,9 @@ public class MealActionService {
         req.setComment(truncate(p.path("comment").asText(null), 500));
         req.setContextTags(p.path("tags").isArray() ? p.get("tags").toString() : "[]");
         req.setChatMessageId(m.getId());
+        // An event is not food: no lookup, which inside this transaction would hold a connection on
+        // USDA, Open Food Facts and the LLM for the comment text.
+        req.setNutritionLookupDone(true);
         UUID noteId = notesService.createNote(userId, req).getId();
         p.put("state", CONFIRMED);
         p.put("confirmedAt", iso(now));

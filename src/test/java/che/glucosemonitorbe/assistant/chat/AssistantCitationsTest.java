@@ -9,9 +9,7 @@ import che.glucosemonitorbe.ai.RagRetrieverService;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.assistant.quicklog.AssistantNoteWriter;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogParser;
-import che.glucosemonitorbe.domain.AiAnalysisTrace;
 import che.glucosemonitorbe.dto.RapidInsulinIobParameters;
-import che.glucosemonitorbe.repository.AiAnalysisTraceRepository;
 import che.glucosemonitorbe.service.CarbsOnBoardService;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
 import che.glucosemonitorbe.service.InsulinCalculatorService;
@@ -40,7 +38,6 @@ class AssistantCitationsTest {
     private final List<ChatMessage> saved = new ArrayList<>();
     private final LlmGatewayService llm = mock(LlmGatewayService.class);
     private final RagRetrieverService rag = mock(RagRetrieverService.class);
-    private final AiAnalysisTraceRepository traces = mock(AiAnalysisTraceRepository.class);
     private final EpisodeRetrieval retrieval = mock(EpisodeRetrieval.class);
     private final GlucoseCalculationsService calculations = mock(GlucoseCalculationsService.class);
     private final InsulinCalculatorService insulinCalculator = mock(InsulinCalculatorService.class);
@@ -72,7 +69,7 @@ class AssistantCitationsTest {
         service = new AssistantService(new QuickLogParser(), mock(AssistantNoteWriter.class), history,
                 calculations, insulinCalculator, freshness, mock(UserService.class), objectMapper,
                 new IntentClassifier(llm, objectMapper), mock(MealPrepFlow.class), facts, retrieval, mock(RecentPlanFacts.class), mock(NoteRemovalFlow.class),
-                new GuardedReplyService(llm, traces, objectMapper), mock(SickModeFlow.class), mock(DosePurposeService.class));
+                new GuardedReplyService(llm), mock(SickModeFlow.class), mock(DosePurposeService.class));
     }
 
     private IncomingMessage text(String t) {

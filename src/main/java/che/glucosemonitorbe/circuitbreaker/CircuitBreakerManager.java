@@ -63,17 +63,6 @@ public class CircuitBreakerManager {
     }
     
     /**
-     * Get circuit breaker statistics for all services
-     */
-    public Map<String, CircuitBreakerStats> getAllStats() {
-        Map<String, CircuitBreakerStats> stats = new ConcurrentHashMap<>();
-        circuitBreakers.forEach((name, breaker) -> {
-            stats.put(name, breaker.getStats());
-        });
-        return stats;
-    }
-    
-    /**
      * Get circuit breaker statistics for a specific service
      */
     public CircuitBreakerStats getStats(String serviceName) {
@@ -81,37 +70,4 @@ public class CircuitBreakerManager {
         return breaker != null ? breaker.getStats() : null;
     }
     
-    /**
-     * Reset a specific circuit breaker
-     */
-    public void resetCircuitBreaker(String serviceName) {
-        CircuitBreaker breaker = circuitBreakers.get(serviceName);
-        if (breaker != null) {
-            breaker.reset();
-            log.info("Reset circuit breaker for service: {}", serviceName);
-        }
-    }
-    
-    /**
-     * Reset all circuit breakers
-     */
-    public void resetAllCircuitBreakers() {
-        circuitBreakers.values().forEach(CircuitBreaker::reset);
-        log.info("Reset all circuit breakers");
-    }
-    
-    /**
-     * Get the number of active circuit breakers
-     */
-    public int getActiveCircuitBreakerCount() {
-        return circuitBreakers.size();
-    }
-    
-    /**
-     * Check if any circuit breakers are open
-     */
-    public boolean hasOpenCircuitBreakers() {
-        return circuitBreakers.values().stream()
-                .anyMatch(breaker -> breaker.getState() == CircuitBreaker.State.OPEN);
-    }
 }

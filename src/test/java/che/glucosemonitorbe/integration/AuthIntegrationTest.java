@@ -199,7 +199,7 @@ class AuthIntegrationTest {
         authed.setBearerAuth(token);
         authed.setContentType(MediaType.APPLICATION_JSON);
         ResponseEntity<String> protectedCall =
-                rest.exchange("/api/users/me", HttpMethod.GET, new HttpEntity<>(authed), String.class);
+                rest.exchange("/api/notes", HttpMethod.GET, new HttpEntity<>(authed), String.class);
         assertEquals(HttpStatus.UNAUTHORIZED, protectedCall.getStatusCode());
     }
 

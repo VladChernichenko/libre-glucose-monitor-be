@@ -116,10 +116,9 @@ public class QwenGatewayService {
             }
         }
 
-        String preview = fullContent.length() > 200
-                ? fullContent.substring(0, 200) + "..." : fullContent.toString();
-        log.info("[Qwen] DONE model={} promptTokens={} completionTokens={} latencyMs={} responsePreview={}",
-                model, promptTokens, completionTokens, System.currentTimeMillis() - start, preview);
+        // No part of the reply at INFO: it echoes the user's glucose, doses and notes.
+        log.info("[Qwen] DONE model={} promptTokens={} completionTokens={} latencyMs={} responseChars={}",
+                model, promptTokens, completionTokens, System.currentTimeMillis() - start, fullContent.length());
         log.debug("[Qwen] FULL RESPONSE:\n{}", fullContent);
 
         return LlmGatewayService.GatewayResult.builder()
@@ -193,8 +192,8 @@ public class QwenGatewayService {
             throw new RuntimeException("Qwen vision returned no choices");
         }
         String content = choices.get(0).path("message").path("content").asText("{}");
-        String contentPreview = content.length() > 300 ? content.substring(0, 300) + "..." : content;
-        log.info("[QwenVision] CONTENT preview={}", contentPreview);
+        log.info("[QwenVision] CONTENT chars={}", content.length());
+        log.debug("[QwenVision] CONTENT:\n{}", content);
         return content;
     }
 
@@ -214,7 +213,8 @@ public class QwenGatewayService {
             try (java.io.InputStream in = response.body()) {
                 errBody = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
-            log.error("[Qwen] HTTP error status={} body={}", response.statusCode(), errBody);
+            log.error("[Qwen] HTTP error status={} code={}", response.statusCode(), providerErrorCode(errBody));
+            log.debug("[Qwen] HTTP error body:\n{}", errBody);
             throw new RuntimeException("Qwen API error status=" + response.statusCode());
         }
         return response;
@@ -229,8 +229,11 @@ public class QwenGatewayService {
                 .build();
         HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() >= 400) {
-            log.error("[QwenVision] HTTP error status={} body={}", response.statusCode(), response.body());
-            throw new RuntimeException("Qwen API error status=" + response.statusCode() + " body=" + response.body());
+            log.error("[QwenVision] HTTP error status={} code={}", response.statusCode(),
+                    providerErrorCode(response.body()));
+            log.debug("[QwenVision] HTTP error body:\n{}", response.body());
+            // The body can quote the request, so it stays out of the message callers log.
+            throw new RuntimeException("Qwen API error status=" + response.statusCode());
         }
         return response;
     }
@@ -258,5 +261,26 @@ public class QwenGatewayService {
 
     private boolean isQwenModelName(String name) {
         return name.startsWith("qwen") || name.startsWith("qwen-");
+    }
+
+    /**
+     * The provider's error code ({@code error.code}, else {@code error.type}, else top-level
+     * {@code code}) for the log line; never the message, which can quote the prompt.
+     */
+    String providerErrorCode(String body) {
+        if (body == null || body.isBlank()) return "none";
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            JsonNode error = root.path("error");
+            for (JsonNode n : new JsonNode[]{error.path("code"), error.path("type"), root.path("code")}) {
+                if (n.isValueNode() && !n.asText().isBlank()) {
+                    String code = n.asText();
+                    return code.length() > 64 ? code.substring(0, 64) : code;
+                }
+            }
+            return "unknown";
+        } catch (Exception e) {
+            return "unparsed";
+        }
     }
 }
