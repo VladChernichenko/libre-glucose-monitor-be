@@ -74,7 +74,7 @@ public class NotesController {
     @Operation(summary = "Update an existing note for the authenticated user")
     @PutMapping("/{id}")
     public ResponseEntity<NoteDto> updateNote(@PathVariable UUID id,
-                                              @RequestBody UpdateNoteRequest request,
+                                              @Valid @RequestBody UpdateNoteRequest request,
                                               Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
         noteNutritionPreparer.prepare(userId, id, request);

@@ -1,5 +1,11 @@
 package che.glucosemonitorbe.dto;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonFormat;
 
@@ -11,21 +17,34 @@ public class UpdateNoteRequest {
     private LocalDateTime timestamp;
     
     @JsonAlias("carbsGrams")
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_CARBS_G_TEXT)
     private Double carbs;
     @JsonAlias("insulinUnits")
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_INSULIN_UNITS_TEXT)
     private Double insulin;
+    @Size(max = NoteLimits.MEAL_CHARS)
     private String meal;
+    @Size(max = NoteLimits.COMMENT_CHARS)
     private String comment;
     @JsonAlias({"glucoseLevel", "glucoseMmolL"})
+    @DecimalMin(NoteLimits.MIN_GLUCOSE_MMOL_TEXT)
+    @DecimalMax(NoteLimits.MAX_GLUCOSE_MMOL_TEXT)
     private Double glucoseValue;
+    @Size(max = NoteLimits.DETAILED_INPUT_CHARS)
     private String detailedInput;
+    @Size(max = NoteLimits.INSULIN_DOSE_CHARS)
     private String insulinDose;
     private Boolean mockData;
+    @Size(max = NoteLimits.ABSORPTION_MODE_CHARS)
     private String absorptionMode;
     /** Note category: "normal" or "long_acting". Null leaves the existing value unchanged. */
+    @Size(max = NoteLimits.TYPE_CHARS)
     private String type;
 
     /** Serialised nutrition-profile JSON. When non-blank, stored directly on the note (same path as create). */
+    @Size(max = NoteLimits.NUTRITION_PROFILE_CHARS)
     private String nutritionProfile;
 
     // Constructors
@@ -128,8 +147,13 @@ public class UpdateNoteRequest {
         this.nutritionProfile = nutritionProfile;
     }
 
+    @Size(max = NoteLimits.ACTIVITY_TYPE_CHARS)
+
     private String activityType;
+    @Size(max = NoteLimits.INTENSITY_CHARS)
     private String intensity;
+    @Min(0)
+    @Max(NoteLimits.MAX_ACTIVITY_MINUTES)
     private Integer durationMin;
 
     public String getActivityType() { return activityType; }
@@ -140,6 +164,7 @@ public class UpdateNoteRequest {
     public void setDurationMin(Integer durationMin) { this.durationMin = durationMin; }
 
     /** Injection site code for an insulin note; null leaves the stored site unchanged. */
+    @Size(max = NoteLimits.SITE_ZONE_CHARS)
     private String siteZone;
 
     public String getSiteZone() { return siteZone; }

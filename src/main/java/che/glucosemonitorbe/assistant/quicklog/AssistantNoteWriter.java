@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.quicklog;
 
+import che.glucosemonitorbe.dto.NoteLimits;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.HypoEventDTO;
@@ -28,13 +29,13 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class AssistantNoteWriter {
 
-    static final double MAX_CARBS_G = 300.0;
+    static final double MAX_CARBS_G = NoteLimits.MAX_CARBS_G;
     /** At or above this glucose an insulin-only log is a correction; below it, a pre-bolus. */
     static final double CORRECTION_GLUCOSE_MMOL = 10.0;
-    private static final double MAX_BASAL_UNITS = 100.0;
+    private static final double MAX_BASAL_UNITS = NoteLimits.MAX_INSULIN_UNITS;
     /** The range a glucometer reports. */
-    static final double MIN_GLUCOSE_MMOL = 1.1;
-    static final double MAX_GLUCOSE_MMOL = 33.3;
+    static final double MIN_GLUCOSE_MMOL = NoteLimits.MIN_GLUCOSE_MMOL;
+    static final double MAX_GLUCOSE_MMOL = NoteLimits.MAX_GLUCOSE_MMOL;
     private static final String MEAL_PRE_BOLUS = "Pre-bolus";
     private static final String MEAL_CORRECTION = "Correction";
 
