@@ -108,8 +108,14 @@ public class OpenFoodFactsService {
                key = "'off:search:' + #query.toLowerCase() + ':' + #pageSize")
     public List<OFFProductDto> searchProducts(String query, int pageSize) {
         int limit = Math.min(pageSize, 50);
-        List<OFFProductDocument> local = offProductRepository.findByProductNameContaining(
-                query, PageRequest.of(0, limit));
+        List<OFFProductDocument> local;
+        try {
+            local = offProductRepository.findByProductNameContaining(query, PageRequest.of(0, limit));
+        } catch (Exception e) {
+            // Timed out or Mongo unavailable: the remote API below can still answer.
+            log.warn("OFF local search failed: query='{}' error={}", query, e.toString());
+            local = List.of();
+        }
         if (!local.isEmpty()) {
             log.debug("OFF local search hit: query='{}' results={}", query, local.size());
             return local.stream().map(doc -> toDto(doc, doc.getCode())).toList();
