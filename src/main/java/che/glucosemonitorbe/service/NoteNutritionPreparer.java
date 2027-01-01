@@ -40,7 +40,8 @@ public class NoteNutritionPreparer {
         if (hasText(request.getNutritionProfile())) return;
         // A glucometer reading or a correction dose: no carbs, no food list. Its free-text comment
         // ("Glucometer", "Correction") is not a food and must not start a catalog search.
-        if (isReadingOrCorrection(request)) {
+        if (isReadingOrCorrection(request.getDetailedInput(), request.getCarbs(),
+                request.getGlucoseValue(), request.getInsulin())) {
             request.setNutritionLookupDone(true);
             return;
         }
@@ -64,6 +65,12 @@ public class NoteNutritionPreparer {
         String detailed = request.getDetailedInput() != null ? request.getDetailedInput() : existing.getDetailedInput();
         String comment = request.getComment() != null ? request.getComment() : existing.getComment();
         Double carbs = request.getCarbs() != null ? request.getCarbs() : existing.getCarbs();
+        Double glucose = request.getGlucoseValue() != null ? request.getGlucoseValue() : existing.getGlucoseLevel();
+        Double insulin = request.getInsulin() != null ? request.getInsulin() : existing.getInsulin();
+        if (isReadingOrCorrection(detailed, carbs, glucose, insulin)) {
+            request.setNutritionLookupDone(true);
+            return;
+        }
         Profile p = compose(userId, detailed, comment, carbs);
         if (p == null) {
             request.setNutritionLookupDone(true);
@@ -84,9 +91,9 @@ public class NoteNutritionPreparer {
         }
     }
 
-    private static boolean isReadingOrCorrection(CreateNoteRequest r) {
-        boolean noFood = !hasText(r.getDetailedInput()) && (r.getCarbs() == null || r.getCarbs() <= 0);
-        boolean readingOrDose = r.getGlucoseValue() != null || (r.getInsulin() != null && r.getInsulin() > 0);
+    private static boolean isReadingOrCorrection(String detailed, Double carbs, Double glucose, Double insulin) {
+        boolean noFood = !hasText(detailed) && (carbs == null || carbs <= 0);
+        boolean readingOrDose = glucose != null || (insulin != null && insulin > 0);
         return noFood && readingOrDose;
     }
 

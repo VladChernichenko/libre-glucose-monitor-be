@@ -154,6 +154,22 @@ class NoteNutritionPreparerTest {
     }
 
     @Test
+    void updateOfAGlucometerReadingLooksNothingUp() {
+        Note existing = new Note();
+        existing.setComment("Glucometer");
+        existing.setCarbs(0.0);
+        existing.setGlucoseLevel(3.8);
+        when(noteRepository.findByIdAndUserId(noteId, userId)).thenReturn(Optional.of(existing));
+        UpdateNoteRequest r = new UpdateNoteRequest();
+        r.setGlucoseValue(4.1);
+
+        preparer.prepare(userId, noteId, r);
+
+        verifyNoInteractions(foodCompositionService);
+        assertThat(r.isNutritionLookupDone()).isTrue();
+    }
+
+    @Test
     void updateOfAMissingNoteLooksNothingUp() {
         when(noteRepository.findByIdAndUserId(noteId, userId)).thenReturn(Optional.empty());
 
