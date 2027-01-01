@@ -10,7 +10,11 @@
 --   2. Back up:   pg_dump -Fc -d <db> -f before-rebaseline.dump
 --   3. Check:     SELECT max(version::int) FROM flyway_schema_history WHERE success;  -- must be 32
 --   4. Run this:  psql -v ON_ERROR_STOP=1 -d <db> -f scripts/rebaseline-existing-db.sql
---   5. Compare the schema with a fresh database built from V1 + V2 (runbook step 5).
+--   5. Compare the schema with a fresh database built from V1, using
+--      scripts/schema-fingerprint.sql on both (runbook step 5). The diff must be empty.
+--
+-- DATA LOSS: this drops ai_analysis_trace and food_gi_staging with their rows
+-- (on the Mac database on 2027-01-01: 107 and 3926 rows). Only the backup keeps them.
 --   6. Start the new build. Flyway sees no history table, baselines the database
 --      at V2 (spring.flyway.baseline-version) and runs nothing; Hibernate validates.
 --
