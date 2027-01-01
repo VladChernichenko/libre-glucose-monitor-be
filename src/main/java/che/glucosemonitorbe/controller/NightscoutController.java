@@ -2,6 +2,7 @@ package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.UserDataSourceConfig;
+import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.NightscoutEntryDto;
 import che.glucosemonitorbe.exception.ExternalServiceException;
 import che.glucosemonitorbe.nightscout.NightScoutIntegration;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -56,7 +58,7 @@ public class NightscoutController {
                 int from = Math.max(0, storedEntries.size() - count);
                 storedEntries = storedEntries.subList(from, storedEntries.size());
             }
-            applyTimezoneOffsetToEntries(storedEntries, timezoneOffset);
+            applyTimezoneOffsetToEntries(storedEntries, timezone, timezoneOffset);
             log.info("Returning {} stored chart entries for user {}", storedEntries.size(), authentication.getName());
             return ResponseEntity.ok(storedEntries);
         }
@@ -68,7 +70,7 @@ public class NightscoutController {
             List<NightscoutEntryDto> entries = copyEntries(cached);
             log.info("Fetched {} entries from Nightscout", entries.size());
 
-            applyTimezoneOffsetToEntries(entries, timezoneOffset);
+            applyTimezoneOffsetToEntries(entries, timezone, timezoneOffset);
 
             // Offload persistence to a dedicated pool so the HTTP response returns immediately.
             chartDataService.storeChartDataAsync(userId, entries, CgmReading.DataSource.NIGHTSCOUT);
@@ -102,21 +104,43 @@ public class NightscoutController {
         return best.isBlank() ? "Unknown error" : best;
     }
 
-    private void applyTimezoneOffsetToEntries(List<NightscoutEntryDto> entries, String timezoneOffset) {
-        if (timezoneOffset == null || entries.isEmpty()) {
+    private void applyTimezoneOffsetToEntries(List<NightscoutEntryDto> entries, String timezone, String timezoneOffset) {
+        if (entries.isEmpty()) {
             return;
         }
-        try {
-            int offsetMinutes = Integer.parseInt(timezoneOffset);
-            int utcOffset = -offsetMinutes;
-            log.info("Applying frontend timezone offset {} minutes (UTC offset: {}) to {} entries",
-                    offsetMinutes, utcOffset, entries.size());
+        entries.stream()
+                .filter(e -> e.getUtcOffset() == null || e.getUtcOffset() == 0)
+                .forEach(e -> {
+                    Integer utcOffset = clientUtcOffsetMinutes(e.getDate(), timezone, timezoneOffset);
+                    if (utcOffset != null) {
+                        e.setUtcOffset(utcOffset);
+                    }
+                });
+    }
 
-            entries.stream()
-                    .filter(e -> e.getUtcOffset() == null || e.getUtcOffset() == 0)
-                    .forEach(e -> e.setUtcOffset(utcOffset));
+    /**
+     * The client's UTC offset, in minutes EAST of UTC (UTC+3 is 180), at the moment {@code epochMs}.
+     *
+     * <p>The {@code X-Timezone} IANA id wins when it parses: it gives the right offset for each entry,
+     * also across a DST change. Otherwise {@code X-Timezone-Offset} is read in the JavaScript
+     * convention ({@code Date.getTimezoneOffset()}, minutes BEHIND UTC, so UTC+3 is -180), which is
+     * what the web client sends. The iOS app sends its offset the other way round, but it always sends
+     * {@code X-Timezone} too, so the id covers it. Null when neither header is usable.
+     */
+    static Integer clientUtcOffsetMinutes(Long epochMs, String timezone, String timezoneOffset) {
+        ZoneId zone = UserZones.parseIana(timezone);
+        if (zone != null) {
+            Instant at = epochMs == null ? Instant.now() : Instant.ofEpochMilli(epochMs);
+            return zone.getRules().getOffset(at).getTotalSeconds() / 60;
+        }
+        if (timezoneOffset == null || timezoneOffset.isBlank()) {
+            return null;
+        }
+        try {
+            return -Integer.parseInt(timezoneOffset.trim());
         } catch (NumberFormatException e) {
             log.warn("Invalid timezone offset format: {}", timezoneOffset);
+            return null;
         }
     }
     
@@ -133,21 +157,11 @@ public class NightscoutController {
             NightscoutEntryDto currentGlucose = nightScoutIntegration.getCurrentGlucose(userId);
             log.info("Fetched current glucose from Nightscout");
             
-            // Apply timezone offset from frontend if available and entry doesn't have utcOffset
-            if (timezoneOffset != null && currentGlucose != null) {
-                try {
-                    int offsetMinutes = Integer.parseInt(timezoneOffset);
-                    // Convert from JavaScript offset (minutes behind UTC) to standard offset (minutes ahead of UTC)
-                    int utcOffset = -offsetMinutes;
-                    log.info("Applying frontend timezone offset {} minutes (UTC offset: {}) to current glucose entry", 
-                            offsetMinutes, utcOffset);
-                    
-                    if (currentGlucose.getUtcOffset() == null) {
-                        currentGlucose.setUtcOffset(utcOffset);
-                        log.debug("Set utcOffset to {} for current glucose entry {}", utcOffset, currentGlucose.getId());
-                    }
-                } catch (NumberFormatException e) {
-                    log.warn("Invalid timezone offset format: {}", timezoneOffset);
+            // Apply the client's offset if the entry doesn't have one
+            if (currentGlucose != null && currentGlucose.getUtcOffset() == null) {
+                Integer utcOffset = clientUtcOffsetMinutes(currentGlucose.getDate(), timezone, timezoneOffset);
+                if (utcOffset != null) {
+                    currentGlucose.setUtcOffset(utcOffset);
                 }
             }
             
@@ -184,7 +198,7 @@ public class NightscoutController {
                             && e.getDate() >= filterStartMs
                             && e.getDate() <= filterEndMs)
                     .collect(java.util.stream.Collectors.toList());
-            applyTimezoneOffsetToEntries(storedEntries, timezoneOffset);
+            applyTimezoneOffsetToEntries(storedEntries, timezone, timezoneOffset);
             log.info("Returning {} stored entries (filtered {} to {}) for user {}",
                     storedEntries.size(), startDate, endDate, authentication.getName());
             return ResponseEntity.ok(storedEntries);
@@ -197,7 +211,7 @@ public class NightscoutController {
             List<NightscoutEntryDto> entries = nightScoutIntegration.getGlucoseEntriesByDate(userId, startInstant, endInstant);
             log.info("Fetched {} entries from Nightscout", entries.size());
 
-            applyTimezoneOffsetToEntries(entries, timezoneOffset);
+            applyTimezoneOffsetToEntries(entries, timezone, timezoneOffset);
 
             chartDataService.storeChartDataAsync(userId, entries, CgmReading.DataSource.NIGHTSCOUT);
             return ResponseEntity.ok(entries);
