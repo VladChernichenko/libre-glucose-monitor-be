@@ -51,12 +51,6 @@ public class SickModeController {
         return run(authentication, id -> sickModeService.changeSeverity(id, request.severity()));
     }
 
-    @Operation(summary = "Confirm the user is still sick")
-    @PostMapping("/confirm")
-    public ResponseEntity<?> confirm(Authentication authentication) {
-        return run(authentication, sickModeService::confirm);
-    }
-
     @Operation(summary = "End sick mode (reason USER or MORNING_NO)")
     @PostMapping("/end")
     public ResponseEntity<?> end(Authentication authentication, @RequestBody EndRequest request) {

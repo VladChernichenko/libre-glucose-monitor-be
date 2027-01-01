@@ -246,52 +246,7 @@ class LibreLinkUpControllerTest {
 
     // -- GET /api/libre/connections/{patientId}/graph --------------------------
 
-    @Test
-    @DisplayName("GET /connections/{id}/graph - returns 200 with glucose data")
-    void getGlucoseData_success_returns200() throws Exception {
-        LibreGlucoseData data = new LibreGlucoseData("p1", List.of(), "start", "end", "mmol/L");
-        when(libreLinkUpService.getGlucoseData(eq("p1"), eq(1), eq(userId))).thenReturn(data);
-
-        mockMvc.perform(get("/api/libre/connections/p1/graph").principal(auth))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.patientId").value("p1"));
-    }
-
-    @Test
-    @DisplayName("GET /connections/{id}/graph - service error returns 400")
-    void getGlucoseData_serviceThrows_returns400() throws Exception {
-        when(libreLinkUpService.getGlucoseData(any(), anyInt(), any()))
-                .thenThrow(new RuntimeException("Network error"));
-
-        mockMvc.perform(get("/api/libre/connections/p1/graph").principal(auth))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Failed to fetch glucose data")));
-    }
-
     // -- GET /api/libre/connections/{patientId}/current ------------------------
-
-    @Test
-    @DisplayName("GET /connections/{id}/current - returns 200 with reading")
-    void getCurrentGlucose_success_returns200() throws Exception {
-        LibreGlucoseReading reading = new LibreGlucoseReading(
-                new Date(), 7.5, 4, "->", "normal", "mmol/L", new Date());
-        when(libreLinkUpService.getCurrentGlucose(eq("p1"), eq(userId))).thenReturn(reading);
-
-        mockMvc.perform(get("/api/libre/connections/p1/current").principal(auth))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.value").value(7.5));
-    }
-
-    @Test
-    @DisplayName("GET /connections/{id}/current - service error returns 400")
-    void getCurrentGlucose_serviceThrows_returns400() throws Exception {
-        when(libreLinkUpService.getCurrentGlucose(any(), any()))
-                .thenThrow(new RuntimeException("No data"));
-
-        mockMvc.perform(get("/api/libre/connections/p1/current").principal(auth))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Failed to fetch current glucose")));
-    }
 
     // -- GET /api/libre/connections/{patientId}/history ------------------------
 

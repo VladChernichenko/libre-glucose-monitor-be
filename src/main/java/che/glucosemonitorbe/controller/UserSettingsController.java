@@ -89,22 +89,6 @@ public class UserSettingsController {
     }
     
     /**
-     * Check if COB settings exist for the authenticated user
-     * @param authentication the authentication object
-     * @return true if settings exist, false otherwise
-     */
-    @GetMapping("/exists")
-    public ResponseEntity<Boolean> hasUserSettings(Authentication authentication) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            boolean exists = userSettingsService.hasUserSettings(userId);
-            return ResponseEntity.ok(exists);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
-    }
-    
-    /**
      * Extract user ID from authentication object
      * @param authentication the authentication object
      * @return the user ID

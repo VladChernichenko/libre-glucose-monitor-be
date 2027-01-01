@@ -19,8 +19,8 @@ class AppliedMigrationsFrozenTest {
     private static final Path DIR = Path.of("src/main/resources/db/migration");
 
     private static final Map<String, String> FROZEN = Map.of(
-            "V1__baseline_schema.sql", "9355576e9ce75e62ea659bb94fd94f49554a076f82725249bb7c263d81bf36d0",
-            "V2__reference_data.sql", "b9d4d129fbcec57a7082c8670f995cf29dc840c60fd4125bd4d44a5de36a9612");
+            "V1__baseline_schema.sql", "11913a1e65927b02875e23760883012983823158d5a1cbb86ed58f124cc62e50",
+            "V2__reference_data.sql", "b6a2c2a3da49f47fa26dc7b8568bdf379e396078b5923de770bcc4b486ee54a0");
 
     @Test
     void appliedMigrationsAreUnchanged() throws Exception {

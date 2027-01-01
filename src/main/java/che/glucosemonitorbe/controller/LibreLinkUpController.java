@@ -106,29 +106,6 @@ public class LibreLinkUpController {
         }
     }
 
-    @Operation(summary = "Get CGM glucose graph data for a patient")
-    @ApiResponse(responseCode = "200", description = "Glucose readings returned")
-    @GetMapping("/connections/{patientId}/graph")
-    public ResponseEntity<?> getGlucoseData(
-            @PathVariable String patientId,
-            @RequestParam(defaultValue = "1") int days,
-            Authentication authentication) {
-        try {
-            String username = authentication.getName();
-            logger.info("User {} requesting LibreLinkUp glucose data for patient {}", username, patientId);
-
-            LibreGlucoseData glucoseData = libreLinkUpService.getGlucoseData(patientId, days, userId(authentication));
-            logger.info("Retrieved {} glucose readings for patient {} and user {}", 
-                       glucoseData.getData().size(), patientId, username);
-
-            return ResponseEntity.ok(glucoseData);
-        } catch (Exception e) {
-            logger.error("Failed to fetch LibreLinkUp glucose data for patient {} and user {}: {}", 
-                        patientId, authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Failed to fetch glucose data: " + e.getMessage());
-        }
-    }
-
     /**
      * On-demand LibreLinkUp sync for the authenticated user. Fetches the latest CGM readings
      * immediately and stores them in the chart cache, bypassing the periodic scheduler interval so
@@ -186,28 +163,6 @@ public class LibreLinkUpController {
         return ResponseEntity.ok(libreLinkUpSyncService.upstreamStatus(userId).withNewestReading(
                 newest.orElse(null),
                 che.glucosemonitorbe.assistant.common.CgmFreshnessService.isStale(newest, java.time.Instant.now())));
-    }
-
-    /**
-     * Get real-time glucose reading for a specific patient
-     */
-    @GetMapping("/connections/{patientId}/current")
-    public ResponseEntity<?> getCurrentGlucose(
-            @PathVariable String patientId,
-            Authentication authentication) {
-        try {
-            String username = authentication.getName();
-            logger.info("User {} requesting current LibreLinkUp glucose for patient {}", username, patientId);
-
-            LibreGlucoseReading currentReading = libreLinkUpService.getCurrentGlucose(patientId, userId(authentication));
-            logger.info("Retrieved current glucose reading for patient {} and user {}", patientId, username);
-
-            return ResponseEntity.ok(currentReading);
-        } catch (Exception e) {
-            logger.error("Failed to fetch current LibreLinkUp glucose for patient {} and user {}: {}", 
-                        patientId, authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Failed to fetch current glucose: " + e.getMessage());
-        }
     }
 
     /**

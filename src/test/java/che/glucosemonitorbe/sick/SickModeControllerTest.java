@@ -74,15 +74,12 @@ class SickModeControllerTest {
     }
 
     @Test
-    void confirmAndEndDelegate() throws Exception {
-        when(sickModeService.confirm(userId)).thenReturn(active());
+    void endDelegates() throws Exception {
         when(sickModeService.end(userId, "USER")).thenReturn(SickModeStatusDTO.inactive());
-        mockMvc.perform(post("/api/sick-mode/confirm").principal(auth)).andExpect(status().isOk());
         mockMvc.perform(post("/api/sick-mode/end").principal(auth).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"USER\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.active").value(false));
-        verify(sickModeService).confirm(userId);
     }
 
     @Test

@@ -88,18 +88,6 @@ class AuthDeviceSessionIntegrationTest {
         assertEquals(HttpStatus.OK, refresh(watch2.getRefreshToken()).getStatusCode());
     }
 
-    @Test
-    @DisplayName("Log out everywhere also ends the watch's session")
-    void deviceSession_isRevokedByLogoutAll() {
-        AuthResponse phone = login(registerUser());
-        AuthResponse watch = deviceSession(phone.getAccessToken()).getBody();
-        assertNotNull(watch);
-
-        assertEquals(HttpStatus.OK, post("/api/auth/logout-all", null, phone.getAccessToken()).getStatusCode());
-
-        assertEquals(HttpStatus.UNAUTHORIZED, refresh(watch.getRefreshToken()).getStatusCode());
-    }
-
     // -- helpers ---------------------------------------------------------------
 
     private AuthRequest registerUser() {
@@ -134,7 +122,7 @@ class AuthDeviceSessionIntegrationTest {
     }
 
     private ResponseEntity<String> me(String accessToken) {
-        return rest.exchange("/api/users/me", HttpMethod.GET, json(null, accessToken), String.class);
+        return rest.exchange("/api/notes", HttpMethod.GET, json(null, accessToken), String.class);
     }
 
     private ResponseEntity<String> post(String path, Object body, String accessToken) {

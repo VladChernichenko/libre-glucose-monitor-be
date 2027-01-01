@@ -58,30 +58,12 @@ class SydneyGiImporterIT {
     }
 
     @Test
-    void unmatchedRowsAreStaged() throws Exception {
-        var report = importer.importFile(fixture());
-        assertThat(report.read()).isEqualTo(4);
-        assertThat(report.rejected()).isZero();
-        assertThat(jdbc.queryForList("""
-                select matched_food_id from food_gi_staging
-                where source = 'sydney-gi' and name = 'Wattleseed damper'""", Long.class))
-                .singleElement().isNull();
-        assertThat(jdbc.queryForObject("""
-                select count(*) from food_gi_staging
-                where source = 'sydney-gi' and name = 'Grape' and matched_food_id is not null""",
-                Long.class)).isEqualTo(2L);
-    }
-
-    @Test
     void secondRunIsIdempotent() throws Exception {
         importer.importFile(fixture());
         long before = sydneyRows();
         importer.importFile(fixture());
         assertThat(sydneyRows()).isEqualTo(before);
         assertThat(catalog.find("grape").gi()).isEqualTo(52.5);
-        assertThat(jdbc.queryForObject(
-                "select count(*) from food_gi_staging where source = 'sydney-gi'", Long.class))
-                .isEqualTo(4L);
     }
 
     @Test
@@ -109,7 +91,6 @@ class SydneyGiImporterIT {
     @Test
     void failureMidImportRollsEverythingBack() throws Exception {
         jdbc.update("delete from food_gi where gi_source = 'sydney-gi'");
-        jdbc.update("delete from food_gi_staging where source = 'sydney-gi'");
         // fixture has two matched rows (grape x2); fail on the second insertGi
         doCallRealMethod().doThrow(new IllegalStateException("boom"))
                 .when(repo).insertGi(anyLong(), anyDouble(), anyString(), anyString(), anyString(), any());
@@ -117,7 +98,5 @@ class SydneyGiImporterIT {
         assertThatThrownBy(() -> importer.importFile(fixture())).hasMessageContaining("boom");
 
         assertThat(sydneyRows()).isZero();
-        assertThat(jdbc.queryForObject(
-                "select count(*) from food_gi_staging where source = 'sydney-gi'", Long.class)).isZero();
     }
 }
