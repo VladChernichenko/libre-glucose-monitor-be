@@ -5,6 +5,8 @@ import che.glucosemonitorbe.dto.NightscoutEntryDto;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -85,15 +87,24 @@ public class CgmReadingService {
         }
     }
 
-    public List<CgmReading> getChartData(UUID userId) {
-        log.debug("Retrieving CGM readings for user {}", userId);
-        return repository.findByUserIdOrderByDateTimestampAsc(userId);
-    }
-
-    public List<NightscoutEntryDto> getChartDataAsEntries(UUID userId) {
-        return getChartData(userId).stream()
-                .map(this::convertToEntryDto)
-                .collect(Collectors.toList());
+    /**
+     * The newest {@code count} stored readings, oldest first, read with a LIMIT so a year of history
+     * (about 100k rows) is not loaded to keep the last hundred. With {@code idPrefix}, only readings
+     * whose external id starts with it. An empty list for {@code count <= 0}.
+     */
+    public List<NightscoutEntryDto> getLatestEntries(UUID userId, int count, String idPrefix) {
+        if (count <= 0) {
+            return new ArrayList<>();
+        }
+        Pageable newest = PageRequest.of(0, count);
+        List<CgmReading> newestFirst = idPrefix == null
+                ? repository.findByUserIdOrderByDateTimestampDesc(userId, newest)
+                : repository.findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(userId, idPrefix, newest);
+        List<NightscoutEntryDto> oldestFirst = new ArrayList<>(newestFirst.size());
+        for (int i = newestFirst.size() - 1; i >= 0; i--) {
+            oldestFirst.add(convertToEntryDto(newestFirst.get(i)));
+        }
+        return oldestFirst;
     }
 
     /** Returns only readings with dateTimestamp > sinceEpochMs (incremental sync). */

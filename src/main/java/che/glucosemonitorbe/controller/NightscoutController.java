@@ -31,6 +31,9 @@ import java.util.UUID;
 @RequestMapping("/api/nightscout")
 @RequiredArgsConstructor
 public class NightscoutController {
+
+    /** External-id prefix of readings written by the LibreLinkUp scheduler. */
+    private static final String LLU_ID_PREFIX = "llu-";
     
     private final NightScoutIntegration nightScoutIntegration;
     private final CgmReadingService chartDataService;
@@ -51,11 +54,7 @@ public class NightscoutController {
         UUID userId = userService.getUserByUsername(authentication.getName()).getId();
 
         if (useStored) {
-            List<NightscoutEntryDto> storedEntries = chartDataService.getChartDataAsEntries(userId);
-            if (storedEntries.size() > count) {
-                int from = Math.max(0, storedEntries.size() - count);
-                storedEntries = storedEntries.subList(from, storedEntries.size());
-            }
+            List<NightscoutEntryDto> storedEntries = chartDataService.getLatestEntries(userId, count, null);
             applyTimezoneOffsetToEntries(storedEntries, timezoneOffset);
             log.info("Returning {} stored chart entries for user {}", storedEntries.size(), authentication.getName());
             return ResponseEntity.ok(storedEntries);
@@ -130,26 +129,24 @@ public class NightscoutController {
 
         UUID userId = userService.getUserByUsername(authentication.getName()).getId();
 
-        List<NightscoutEntryDto> chartData = sinceEpochMs != null
-                ? chartDataService.getChartDataAsEntriesSince(userId, sinceEpochMs)
-                : chartDataService.getChartDataAsEntries(userId);
-
         // For LibreLinkUp users, only return entries written by the LLU scheduler
         // (id prefix "llu-"). This filters out any stale Nightscout data that may
         // remain in the table from a previous data-source configuration.
         boolean isLibreUser = dataSourceConfigService
                 .getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP)
                 .isPresent();
-        if (isLibreUser) {
-            chartData = chartData.stream()
-                    .filter(e -> e.getId() != null && e.getId().startsWith("llu-"))
-                    .collect(java.util.stream.Collectors.toList());
-        }
 
-        // When doing a full fetch (no since), cap to most recent `count` points
-        if (sinceEpochMs == null && chartData.size() > count) {
-            int from = Math.max(0, chartData.size() - count);
-            chartData = chartData.subList(from, chartData.size());
+        List<NightscoutEntryDto> chartData;
+        if (sinceEpochMs != null) {
+            chartData = chartDataService.getChartDataAsEntriesSince(userId, sinceEpochMs);
+            if (isLibreUser) {
+                chartData = chartData.stream()
+                        .filter(e -> e.getId() != null && e.getId().startsWith(LLU_ID_PREFIX))
+                        .collect(java.util.stream.Collectors.toList());
+            }
+        } else {
+            // Full fetch: only the most recent `count` points are read from the database.
+            chartData = chartDataService.getLatestEntries(userId, count, isLibreUser ? LLU_ID_PREFIX : null);
         }
 
         log.info("Retrieved {} stored chart data entries for user {} (libreFiltered={}, since={})",

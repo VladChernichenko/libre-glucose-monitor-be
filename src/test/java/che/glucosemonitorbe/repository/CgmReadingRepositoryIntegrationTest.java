@@ -71,6 +71,24 @@ class CgmReadingRepositoryIntegrationTest {
         otherUserId = newUser("cgmuser2").getId();
     }
 
+    // -- latest readings -------------------------------------------------------------
+
+    @Test
+    @DisplayName("The newest-first page returns only the latest n readings, per user and id prefix")
+    void latestReadings_onePageNewestFirst() {
+        for (int i = 0; i < 5; i++) {
+            repository.save(reading(userId, CgmReading.DataSource.LIBRE_LINK_UP, "llu-" + i, 1_700_000_000L + i * 300, 100 + i));
+        }
+        repository.save(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "ns-9", 1_700_009_000L, 200));
+        repository.save(reading(otherUserId, CgmReading.DataSource.LIBRE_LINK_UP, "llu-x", 1_700_010_000L, 90));
+
+        var newest = org.springframework.data.domain.PageRequest.of(0, 3);
+        assertThat(repository.findByUserIdOrderByDateTimestampDesc(userId, newest))
+                .extracting(CgmReading::getExternalId).containsExactly("ns-9", "llu-4", "llu-3");
+        assertThat(repository.findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(userId, "llu-", newest))
+                .extracting(CgmReading::getExternalId).containsExactly("llu-4", "llu-3", "llu-2");
+    }
+
     // -- per-source uniqueness ----------------------------------------------------
 
     @Test

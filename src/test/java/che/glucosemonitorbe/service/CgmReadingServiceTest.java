@@ -175,52 +175,34 @@ class CgmReadingServiceTest {
     // -- read paths ---------------------------------------------------------------
 
     @Test
-    @DisplayName("getChartData returns rows ordered by timestamp")
-    void getChartData_delegates() {
-        List<CgmReading> mockData = Arrays.asList(
-            CgmReading.builder()
-                .userId(testUserId)
-                .dataSource(CgmReading.DataSource.NIGHTSCOUT)
-                .externalId("entry1")
-                .sgv(120)
-                .build()
-        );
-        when(repository.findByUserIdOrderByDateTimestampAsc(testUserId)).thenReturn(mockData);
+    @DisplayName("getLatestEntries reads one page newest-first and returns it oldest-first, mapping externalId to id")
+    void getLatestEntries_readsOnePageAndReturnsOldestFirst() {
+        List<CgmReading> newestFirst = List.of(
+                CgmReading.builder().userId(testUserId).dataSource(CgmReading.DataSource.LIBRE_LINK_UP)
+                        .externalId("llu-2").sgv(130).dateTimestamp(2000L).direction("Flat").build(),
+                CgmReading.builder().userId(testUserId).dataSource(CgmReading.DataSource.LIBRE_LINK_UP)
+                        .externalId("llu-1").sgv(120).dateTimestamp(1000L).direction("Flat").build());
+        when(repository.findByUserIdOrderByDateTimestampDesc(testUserId,
+                org.springframework.data.domain.PageRequest.of(0, 2))).thenReturn(newestFirst);
 
-        List<CgmReading> result = chartDataService.getChartData(testUserId);
+        List<NightscoutEntryDto> result = chartDataService.getLatestEntries(testUserId, 2, null);
 
-        assertEquals(1, result.size());
-        assertEquals("entry1", result.get(0).getExternalId());
-        assertEquals(120, result.get(0).getSgv());
+        assertEquals(List.of("llu-1", "llu-2"), result.stream().map(NightscoutEntryDto::getId).toList());
+        assertEquals("Flat", result.get(0).getDirection());
+        verify(repository, never()).findByUserIdOrderByDateTimestampAsc(testUserId);
     }
 
     @Test
-    @DisplayName("getChartDataAsEntries maps externalId back into NightscoutEntryDto.id")
-    void getChartDataAsEntries_mapsExternalIdToDtoId() {
-        List<CgmReading> mockData = Arrays.asList(
-            CgmReading.builder()
-                .userId(testUserId)
-                .dataSource(CgmReading.DataSource.LIBRE_LINK_UP)
-                .externalId("libre-abc")
-                .sgv(120)
-                .dateTimestamp(1640995200000L)
-                .dateString("2022-01-01T00:00:00.000Z")
-                .trend(1)
-                .direction("Flat")
-                .device("device1")
-                .type("sgv")
-                .utcOffset(0)
-                .sysTime("2022-01-01T00:00:00.000Z")
-                .build()
-        );
-        when(repository.findByUserIdOrderByDateTimestampAsc(testUserId)).thenReturn(mockData);
+    @DisplayName("getLatestEntries with a prefix uses the prefix query; count <= 0 reads nothing")
+    void getLatestEntries_prefixAndEmpty() {
+        when(repository.findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(testUserId, "llu-",
+                org.springframework.data.domain.PageRequest.of(0, 10))).thenReturn(List.of());
 
-        List<NightscoutEntryDto> result = chartDataService.getChartDataAsEntries(testUserId);
-
-        assertEquals(1, result.size());
-        assertEquals("libre-abc", result.get(0).getId());
-        assertEquals(120, result.get(0).getSgv());
-        assertEquals("Flat", result.get(0).getDirection());
+        assertTrue(chartDataService.getLatestEntries(testUserId, 10, "llu-").isEmpty());
+        assertTrue(chartDataService.getLatestEntries(testUserId, 0, null).isEmpty());
+        verify(repository).findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(testUserId, "llu-",
+                org.springframework.data.domain.PageRequest.of(0, 10));
+        verify(repository, never()).findByUserIdOrderByDateTimestampDesc(any(UUID.class), any());
     }
 
     @Test
