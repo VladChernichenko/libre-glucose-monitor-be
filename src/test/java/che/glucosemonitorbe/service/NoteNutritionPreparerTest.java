@@ -61,6 +61,45 @@ class NoteNutritionPreparerTest {
     }
 
     @Test
+    void createOfANoteWithNoFoodLooksNothingUp() {
+        // A glucometer reading or a correction carries no carbs and no food list; the comment is
+        // not a food, and a catalog search on it scans millions of products.
+        CreateNoteRequest r = new CreateNoteRequest();
+        r.setComment("Glucometer");
+        r.setCarbs(0.0);
+        r.setGlucoseValue(3.8);
+
+        preparer.prepare(userId, r);
+
+        verifyNoInteractions(foodCompositionService);
+        assertThat(r.getNutritionProfile()).isNull();
+        assertThat(r.isNutritionLookupDone()).isTrue();
+    }
+
+    @Test
+    void createOfACorrectionDoseLooksNothingUp() {
+        CreateNoteRequest r = new CreateNoteRequest();
+        r.setComment("Correction");
+        r.setInsulin(3.0);
+
+        preparer.prepare(userId, r);
+
+        verifyNoInteractions(foodCompositionService);
+        assertThat(r.isNutritionLookupDone()).isTrue();
+    }
+
+    @Test
+    void createWithAFoodListAndNoLoggedCarbsStillLooksTheFoodUp() {
+        CreateNoteRequest r = new CreateNoteRequest();
+        r.setDetailedInput("rice 150g");
+        when(foodCompositionService.composeFromText(userId, "rice 150g", null, null)).thenReturn(snapshot("SLOW"));
+
+        preparer.prepare(userId, r);
+
+        assertThat(r.getAbsorptionMode()).isEqualTo("SLOW");
+    }
+
+    @Test
     void createWithAClientProfileLooksNothingUp() {
         CreateNoteRequest r = new CreateNoteRequest();
         r.setNutritionProfile("{\"totalCarbs\":10}");

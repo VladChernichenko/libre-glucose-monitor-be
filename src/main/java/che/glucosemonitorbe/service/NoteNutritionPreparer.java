@@ -38,6 +38,12 @@ public class NoteNutritionPreparer {
     /** For a new note: a lookup unless the client already sent a profile. */
     public void prepare(UUID userId, CreateNoteRequest request) {
         if (hasText(request.getNutritionProfile())) return;
+        // A glucometer reading or a correction dose: no carbs, no food list. Its free-text comment
+        // ("Glucometer", "Correction") is not a food and must not start a catalog search.
+        if (isReadingOrCorrection(request)) {
+            request.setNutritionLookupDone(true);
+            return;
+        }
         Profile p = compose(userId, request.getDetailedInput(), request.getComment(), request.getCarbs());
         if (p == null) {
             request.setNutritionLookupDone(true);
@@ -76,6 +82,12 @@ public class NoteNutritionPreparer {
                     userId, e.toString());
             return null;
         }
+    }
+
+    private static boolean isReadingOrCorrection(CreateNoteRequest r) {
+        boolean noFood = !hasText(r.getDetailedInput()) && (r.getCarbs() == null || r.getCarbs() <= 0);
+        boolean readingOrDose = r.getGlucoseValue() != null || (r.getInsulin() != null && r.getInsulin() > 0);
+        return noFood && readingOrDose;
     }
 
     private static boolean hasText(String s) {
