@@ -3,6 +3,7 @@ package che.glucosemonitorbe.controller;
 import che.glucosemonitorbe.dto.NoteDto;
 import che.glucosemonitorbe.dto.UserDto;
 import che.glucosemonitorbe.exception.GlobalExceptionHandler;
+import che.glucosemonitorbe.service.NoteNutritionPreparer;
 import che.glucosemonitorbe.service.NotesService;
 import che.glucosemonitorbe.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +37,7 @@ class NotesControllerValidationTest {
 
     @Mock NotesService notesService;
     @Mock UserService userService;
+    @Mock NoteNutritionPreparer noteNutritionPreparer;
 
     private final UUID userId = UUID.randomUUID();
     private final UUID noteId = UUID.randomUUID();
@@ -46,7 +48,7 @@ class NotesControllerValidationTest {
     void setUp() {
         lenient().when(userService.getUserByUsername("alice"))
                 .thenReturn(UserDto.builder().id(userId).username("alice").build());
-        mockMvc = MockMvcBuilders.standaloneSetup(new NotesController(notesService, userService))
+        mockMvc = MockMvcBuilders.standaloneSetup(new NotesController(notesService, userService, noteNutritionPreparer))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
