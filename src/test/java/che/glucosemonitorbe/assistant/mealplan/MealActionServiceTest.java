@@ -524,6 +524,7 @@ class MealActionServiceTest {
         assertEquals(0.0, req.getValue().getCarbs());
         assertEquals("[\"HOT_SHOWER\"]", req.getValue().getContextTags());
         assertEquals("hot shower", req.getValue().getComment());
+        assertTrue(req.getValue().isNutritionLookupDone(), "an event is not food: no lookup inside the transaction");
         assertEquals(noteId, r.noteId());
         assertEquals(MealActionService.CONFIRMED, r.state());
 
