@@ -9,6 +9,7 @@ import che.glucosemonitorbe.assistant.quicklog.AssistantNoteWriter;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogCommand;
 import che.glucosemonitorbe.assistant.quicklog.QuickLogRejectedException;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger;
+import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.PredictionPointDTO;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
@@ -29,6 +30,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -100,9 +102,14 @@ public class MealActionService {
     /** Outcome of a card action: the new state, the note it saved, and the message's full payload. */
     public record ActionResult(UUID messageId, String state, UUID noteId, JsonNode payload) {}
 
-    /** Took it: saves the dose note at {@code now} and starts the pause; the planned meal stays on the message. */
+    /**
+     * Took it: saves the dose note at {@code now} and starts the pause; the planned meal stays on the message.
+     *
+     * @param zone the zone {@code now} is wall time on; the payload's times carry its offset
+     */
     @Transactional
-    public ActionResult took(UUID userId, UUID messageId, double doseUnits, int pauseMinutes, LocalDateTime now) {
+    public ActionResult took(UUID userId, UUID messageId, double doseUnits, int pauseMinutes, LocalDateTime now,
+                             ZoneId zone) {
         if (!Double.isFinite(doseUnits) || doseUnits <= 0) {
             throw badRequest("doseUnits must be greater than 0");
         }
@@ -122,14 +129,14 @@ public class MealActionService {
         }
         JsonNode advised = p.path("plan").path("doseUnits");
         p.put("state", TOOK);
-        p.put("tookAt", iso(now));
+        p.put("tookAt", iso(now, zone));
         p.put("doseUnits", doseUnits);
         if (advised.isNumber()) p.put("advisedDoseUnits", advised.asDouble());
         else p.putNull("advisedDoseUnits");
         p.put("doseSource", advisedDoseTaken(p, doseUnits, now) ? DOSE_SOURCE_PLAN : DOSE_SOURCE_USER_ENTERED);
         p.put("pauseMinutes", pauseMinutes);
-        p.put("eatAt", iso(now.plusMinutes(pauseMinutes)));
-        p.put("overdueAt", iso(now.plusMinutes(pauseMinutes).plus(OVERDUE_GRACE)));
+        p.put("eatAt", iso(now.plusMinutes(pauseMinutes), zone));
+        p.put("overdueAt", iso(now.plusMinutes(pauseMinutes).plus(OVERDUE_GRACE), zone));
         p.put("doseNoteId", noteId.toString());
         return save(m, p, noteId);
     }
@@ -159,11 +166,11 @@ public class MealActionService {
 
     /** Eating now with the planned macros. */
     @Transactional
-    public ActionResult eating(UUID userId, UUID messageId, MealMacros macros, LocalDateTime now) {
+    public ActionResult eating(UUID userId, UUID messageId, MealMacros macros, LocalDateTime now, ZoneId zone) {
         return macros == null
-                ? eating(userId, messageId, null, null, null, null, null, null, now)
+                ? eating(userId, messageId, null, null, null, null, null, null, now, zone)
                 : eating(userId, messageId, macros.carbs(), macros.fat(), macros.protein(), macros.fiber(),
-                        macros.gi(), null, now);
+                        macros.gi(), null, now, zone);
     }
 
     /**
@@ -172,17 +179,19 @@ public class MealActionService {
      * straight from PLANNED (meal without insulin: no dose note, no doseSource). {@code ateAt} is never
      * in the future; after a dose (TOOK) not before tookAt, and from PLANNED up to a day back, so a meal
      * that could not be entered at the time can be photographed later.
+     *
+     * @param zone the zone {@code ateAt} and {@code now} are wall time on; {@code eatenAt} carries its offset
      */
     @Transactional
     public ActionResult eating(UUID userId, UUID messageId, Double carbs, Double fat, Double protein, Double fiber,
-                               Double gi, LocalDateTime ateAt, LocalDateTime now) {
+                               Double gi, LocalDateTime ateAt, LocalDateTime now, ZoneId zone) {
         ChatMessage m = locked(userId, messageId, INTENT_MEAL_PLAN);
         ObjectNode p = history.readPayload(m);
         requireState(p, Set.of(PLANNED, TOOK));
         boolean preBolused = TOOK.equals(p.path("state").asText());
         LocalDateTime ate = ateAt != null ? ateAt : now;
         LocalDateTime tookAt = preBolused && p.hasNonNull("tookAt")
-                ? LocalDateTime.parse(p.get("tookAt").asText()) : null;
+                ? UserZones.parseWall(p.get("tookAt").asText()) : null;
         if (ate.isAfter(now)) {
             throw badRequest("ateAt " + iso(ate) + " is in the future (now is " + iso(now) + ")");
         }
@@ -229,7 +238,7 @@ public class MealActionService {
         }
 
         p.put("state", EATEN);
-        p.put("eatenAt", iso(ate));
+        p.put("eatenAt", iso(ate, zone));
         p.put("mealNoteId", noteId.toString());
         p.set("eatenMeal", objectMapper.valueToTree(meal));
         if (preBolused && p.hasNonNull("doseNoteId")) {
@@ -256,12 +265,12 @@ public class MealActionService {
 
     /** Not eating: ends the plan. After Took the dose note stays (the insulin was injected). */
     @Transactional
-    public ActionResult skip(UUID userId, UUID messageId, LocalDateTime now) {
+    public ActionResult skip(UUID userId, UUID messageId, LocalDateTime now, ZoneId zone) {
         ChatMessage m = locked(userId, messageId, INTENT_MEAL_PLAN);
         ObjectNode p = history.readPayload(m);
         requireState(p, Set.of(PLANNED, TOOK));
         p.put("state", SKIPPED);
-        p.put("skippedAt", iso(now));
+        p.put("skippedAt", iso(now, zone));
         ActionResult result = save(m, p, null);
         deleteUserMessagePhoto(userId, p);
         return result;
@@ -328,8 +337,8 @@ public class MealActionService {
      * marked SUPERSEDED (a plan that was meanwhile TOOK is left alone). Returns the superseded ids.
      */
     @Transactional
-    public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now) {
-        return supersedeOlderPlans(userId, newPlanId, now, null);
+    public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now, ZoneId zone) {
+        return supersedeOlderPlans(userId, newPlanId, now, null, zone);
     }
 
     /**
@@ -337,7 +346,8 @@ public class MealActionService {
      * its own, the replaced plan's photo moves to it: an edited plan keeps the picture of the meal.
      */
     @Transactional
-    public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now, UUID photoHeirMessageId) {
+    public List<UUID> supersedeOlderPlans(UUID userId, UUID newPlanId, LocalDateTime now, UUID photoHeirMessageId,
+                                          ZoneId zone) {
         List<UUID> superseded = new ArrayList<>();
         for (UUID id : repository.findPlannedPlanIds(userId, newPlanId)) {
             ChatMessage m = repository.findForUpdate(id).filter(x -> userId.equals(x.getUserId())).orElse(null);
@@ -346,7 +356,7 @@ public class MealActionService {
             if (!PLANNED.equals(p.path("state").asText())) continue;
             p.put("state", SUPERSEDED);
             p.put("supersededBy", newPlanId.toString());
-            p.put("supersededAt", iso(now));
+            p.put("supersededAt", iso(now, zone));
             save(m, p, null);
             if (!handPhotoOver(userId, p, photoHeirMessageId)) deleteUserMessagePhoto(userId, p);
             superseded.add(id);
@@ -361,7 +371,8 @@ public class MealActionService {
      * in that same transaction. Returns the superseded ids.
      */
     @Transactional
-    public List<UUID> supersedeForRapidInsulin(UUID userId, UUID noteId, UUID excludePlanId, LocalDateTime now) {
+    public List<UUID> supersedeForRapidInsulin(UUID userId, UUID noteId, UUID excludePlanId, LocalDateTime now,
+                                               ZoneId zone) {
         // "id <> NULL" matches nothing in SQL, so a dose without a chat message excludes the nil UUID.
         UUID exclude = excludePlanId != null ? excludePlanId : new UUID(0L, 0L);
         List<UUID> superseded = new ArrayList<>();
@@ -372,7 +383,7 @@ public class MealActionService {
             if (!PLANNED.equals(p.path("state").asText())) continue;
             p.put("state", SUPERSEDED);
             p.put("supersededByNoteId", noteId.toString());
-            p.put("supersededAt", iso(now));
+            p.put("supersededAt", iso(now, zone));
             save(m, p, null);
             deleteUserMessagePhoto(userId, p);
             superseded.add(id);
@@ -425,7 +436,7 @@ public class MealActionService {
         JsonNode stored = p.path("plan");
         if (stored.path("stale").asBoolean(false)) return DoseRecheck.refused(DoseRecheck.CGM_STALE);
         if (stored.hasNonNull("refusalCode")) return DoseRecheck.refused(stored.get("refusalCode").asText());
-        if (!p.hasNonNull("doseValidUntil") || now.isAfter(LocalDateTime.parse(p.get("doseValidUntil").asText()))) {
+        if (!p.hasNonNull("doseValidUntil") || now.isAfter(UserZones.parseWall(p.get("doseValidUntil").asText()))) {
             return DoseRecheck.refused(DoseRecheck.PLAN_EXPIRED);
         }
         UserSettingsDTO s = settings.getUserSettings(userId);
@@ -462,13 +473,22 @@ public class MealActionService {
     public boolean overdue(ChatMessage m, LocalDateTime now) {
         ObjectNode p = history.readPayload(m);
         if (!TOOK.equals(p.path("state").asText()) || !p.hasNonNull("tookAt")) return false;
-        LocalDateTime tookAt = LocalDateTime.parse(p.get("tookAt").asText());
+        LocalDateTime tookAt = UserZones.parseWall(p.get("tookAt").asText());
         return now.isAfter(tookAt.plusMinutes(p.path("pauseMinutes").asInt(0)).plus(OVERDUE_GRACE));
     }
 
     /** Local wall time as ISO-8601 with seconds always present, e.g. {@code 2026-10-31T12:00:00}. */
     public static String iso(LocalDateTime t) {
         return t.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    }
+
+    /**
+     * A wall time on {@code zone} as the payload and the apps carry it: seconds and the offset, e.g.
+     * {@code 2026-10-31T12:00:00+03:00}. Read stored times back with {@link UserZones#parseWall}, which
+     * also takes the zone-less form of older rows.
+     */
+    public static String iso(LocalDateTime t, ZoneId zone) {
+        return UserZones.formatWithOffset(t, zone);
     }
 
     // -- helpers -------------------------------------------------------------------------------
@@ -483,7 +503,7 @@ public class MealActionService {
         if (!advised.isNumber() || plan.path("stale").asBoolean(false) || plan.hasNonNull("refusalCode")) {
             return false;
         }
-        if (!p.hasNonNull("doseValidUntil") || now.isAfter(LocalDateTime.parse(p.get("doseValidUntil").asText()))) {
+        if (!p.hasNonNull("doseValidUntil") || now.isAfter(UserZones.parseWall(p.get("doseValidUntil").asText()))) {
             return false;
         }
         return Math.abs(advised.asDouble() - doseUnits) < 1e-9;

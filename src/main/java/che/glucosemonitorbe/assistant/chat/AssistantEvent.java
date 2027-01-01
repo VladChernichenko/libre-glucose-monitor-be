@@ -60,8 +60,8 @@ public sealed interface AssistantEvent permits AssistantEvent.Logged, AssistantE
     /**
      * Structured meal-prep card. {@code messageId} is the assistant chat message that holds the
      * plan's state; the card's Took it / Eating now / Not eating actions post to it. Times are the
-     * user's wall clock (ISO, no offset). After {@code doseValidUntil} the card must not prefill or
-     * show the planned dose (re-plan or manual entry).
+     * user's wall clock with its offset (e.g. {@code 2026-10-31T12:00:00+03:00}). After
+     * {@code doseValidUntil} the card must not prefill or show the planned dose (re-plan or manual entry).
      */
     record Plan(UUID messageId, MealPlan plan, String plannedAt, String doseValidUntil) implements AssistantEvent {}
 

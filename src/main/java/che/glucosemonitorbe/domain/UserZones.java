@@ -3,8 +3,13 @@ package che.glucosemonitorbe.domain;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAccessor;
 
 /**
  * Single definition of "which clock is this user's wall time on", and of the wall-time to
@@ -65,5 +70,38 @@ public final class UserZones {
     /** UTC epoch-millis back onto {@code zone}'s wall clock. Inverse of {@link #toEpochMs}. */
     public static LocalDateTime toWallTime(long epochMs, ZoneId zone) {
         return LocalDateTime.ofInstant(Instant.ofEpochMilli(epochMs), zone);
+    }
+
+    /**
+     * Wire form of a time sent to the apps: seconds precision and the offset, e.g.
+     * {@code 2027-01-01T10:00:00+03:00} ({@code Z} for UTC). A zone-less time would be read on the
+     * phone's current zone, which differs from the zone the backend used whenever the user travels
+     * or has no zone saved.
+     */
+    public static final DateTimeFormatter WIRE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
+
+    /**
+     * A wall time on {@code zone} with the offset {@code zone} has at that moment, to the second.
+     * {@code null} stays {@code null}.
+     */
+    public static OffsetDateTime withOffset(LocalDateTime wallTime, ZoneId zone) {
+        return wallTime == null ? null : wallTime.atZone(zone).toOffsetDateTime().truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    /** {@link #withOffset} as its {@link #WIRE_FORMAT} string; {@code null} stays {@code null}. */
+    public static String formatWithOffset(LocalDateTime wallTime, ZoneId zone) {
+        OffsetDateTime t = withOffset(wallTime, zone);
+        return t == null ? null : WIRE_FORMAT.format(t);
+    }
+
+    /**
+     * The wall time in a stored ISO string, in either form the backend has written: zone-less
+     * ({@code 2026-10-31T12:00:00}, older rows) or with an offset ({@code 2026-10-31T12:00:00+03:00}),
+     * whose own wall clock is kept. Throws {@link java.time.format.DateTimeParseException} otherwise.
+     */
+    public static LocalDateTime parseWall(String iso) {
+        TemporalAccessor t = DateTimeFormatter.ISO_DATE_TIME
+                .parseBest(iso.trim(), ZonedDateTime::from, LocalDateTime::from);
+        return t instanceof ZonedDateTime z ? z.toLocalDateTime() : (LocalDateTime) t;
     }
 }

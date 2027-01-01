@@ -9,8 +9,10 @@ import che.glucosemonitorbe.assistant.chat.ChatMessage;
 import che.glucosemonitorbe.assistant.chat.ChatMessageRepository;
 import che.glucosemonitorbe.domain.NoteDeleted;
 import che.glucosemonitorbe.domain.RapidInsulinLogged;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.service.UserSettingsService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -28,13 +30,14 @@ class PostMealDoseLinkerTest {
     private final ObjectMapper om = new ObjectMapper().findAndRegisterModules();
     private final ChatMessageRepository repository = mock(ChatMessageRepository.class);
     private final NoteRepository notes = mock(NoteRepository.class);
+    private final UserSettingsService settings = mock(UserSettingsService.class);
     private final UUID user = UUID.randomUUID();
     private PostMealDoseLinker linker;
 
     @BeforeEach
     void setUp() {
         when(repository.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
-        linker = new PostMealDoseLinker(repository, new ChatHistoryService(repository, om), notes);
+        linker = new PostMealDoseLinker(repository, new ChatHistoryService(repository, om), notes, settings);
     }
 
     private ChatMessage plan(String state, String field, LocalDateTime at) {
@@ -133,5 +136,34 @@ class PostMealDoseLinkerTest {
         assertEquals(1.5, p.get("doseUnits").asDouble());
         assertFalse(p.has("topUps"));
         assertFalse(p.has("totalDoseUnits"));
+    }
+
+    @Test
+    void windowReadsStoredTimesWithAndWithoutOffset() {
+        for (String ate : new String[] {"2026-10-31T12:00:00", "2026-10-31T12:00:00+03:00", "2026-10-31T12:00:00Z"}) {
+            ObjectNode eaten = om.createObjectNode().put("state", MealActionService.EATEN).put("eatenAt", ate);
+            assertTrue(PostMealDoseLinker.inWindow(eaten, ATE.plusMinutes(60)), ate);
+            assertFalse(PostMealDoseLinker.inWindow(eaten, ATE.plusMinutes(61)), ate);
+
+            ObjectNode took = om.createObjectNode().put("state", MealActionService.TOOK).put("tookAt", ate)
+                    .put("pauseMinutes", 15);
+            assertTrue(PostMealDoseLinker.inWindow(took, ATE.plusMinutes(75)), ate);
+            assertFalse(PostMealDoseLinker.inWindow(took, ATE.minusMinutes(1)), ate);
+        }
+    }
+
+    @Test
+    void linkedDoseTimesCarryTheUsersOffset() throws Exception {
+        UserSettingsDTO s = new UserSettingsDTO();
+        s.setTimezone("Europe/Moscow");
+        when(settings.getUserSettings(user)).thenReturn(s);
+        ChatMessage m = plan(MealActionService.EATEN, "eatenAt", ATE);
+
+        dose(4.0, ATE.plusMinutes(5), null);
+        dose(1.5, ATE.plusMinutes(40), null);
+
+        JsonNode p = payload(m);
+        assertEquals("2026-10-31T12:05:00+03:00", p.get("doseAt").asText());
+        assertEquals("2026-10-31T12:40:00+03:00", p.get("topUps").get(0).get("at").asText());
     }
 }

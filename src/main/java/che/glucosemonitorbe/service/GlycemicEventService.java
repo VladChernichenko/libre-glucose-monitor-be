@@ -57,17 +57,19 @@ public class GlycemicEventService {
         if (from == null || to == null || !from.isBefore(to) || to.isAfter(from.plusDays(31))) {
             throw unprocessable("from must be before to, and the range at most 31 days");
         }
+        ZoneId zone = userZone(userId);
         return eventRepository
                 .findByUserIdAndOnsetAtLessThanEqualAndWindowEndGreaterThanEqualOrderByOnsetAtAsc(userId, to, from)
                 .stream().filter(e -> state == null || e.getState() == state)
-                .map(GlycemicEventDTO::from).toList();
+                .map(e -> GlycemicEventDTO.from(e, zone)).toList();
     }
 
     @Transactional(readOnly = true)
     public Optional<GlycemicEventDTO> prompt(UUID userId) {
-        LocalDateTime oldest = LocalDateTime.now(userZone(userId)).minusHours(props.getPromptMaxAgeHours());
+        ZoneId zone = userZone(userId);
+        LocalDateTime oldest = LocalDateTime.now(zone).minusHours(props.getPromptMaxAgeHours());
         return eventRepository.findPromptCandidate(userId, props.getPromptMinConfidence(), oldest)
-                .map(GlycemicEventDTO::from);
+                .map(e -> GlycemicEventDTO.from(e, zone));
     }
 
     @Transactional
@@ -93,27 +95,31 @@ public class GlycemicEventService {
             event.setUserLabel(requested);
             event.setCategory(requested);
         }
-        resolve(event, State.CONFIRMED, LocalDateTime.now(userZone(userId)));
+        ZoneId zone = userZone(userId);
+        resolve(event, State.CONFIRMED, LocalDateTime.now(zone));
         GlycemicEvent saved = writeAnswer(event, relabel ? Kind.RELABELLED : Kind.CONFIRMED, before);
         trainingCache.invalidate(userId);
-        return GlycemicEventDTO.from(saved);
+        return GlycemicEventDTO.from(saved, zone);
     }
 
     @Transactional
     public GlycemicEventDTO dismiss(UUID userId, UUID eventId) {
         GlycemicEvent event = requireOpen(userId, eventId);
         Category before = event.getCategory();
-        resolve(event, State.DISMISSED, LocalDateTime.now(userZone(userId)));
+        ZoneId zone = userZone(userId);
+        resolve(event, State.DISMISSED, LocalDateTime.now(zone));
         GlycemicEvent saved = writeAnswer(event, Kind.DISMISSED, before);
         trainingCache.invalidate(userId);
-        return GlycemicEventDTO.from(saved);
+        return GlycemicEventDTO.from(saved, zone);
     }
 
     @Transactional(readOnly = true)
     public List<GlycemicEventHistoryDTO> history(UUID userId, UUID eventId) {
         eventRepository.findById(eventId).filter(e -> e.getUserId().equals(userId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Event not found"));
-        return historyRepository.findByEventIdOrderByAtAsc(eventId).stream().map(GlycemicEventHistoryDTO::from).toList();
+        ZoneId zone = userZone(userId);
+        return historyRepository.findByEventIdOrderByAtAsc(eventId).stream()
+                .map(h -> GlycemicEventHistoryDTO.from(h, zone)).toList();
     }
 
     @Transactional(readOnly = true)

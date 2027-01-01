@@ -26,8 +26,8 @@ public class RapidInsulinPlanSuperseder {
 
     @EventListener
     public void onRapidInsulin(RapidInsulinLogged e) {
-        mealActions.supersedeForRapidInsulin(e.userId(), e.noteId(), e.chatMessageId(),
-                LocalDateTime.now(zone(e)));
+        ZoneId zone = zone(e);
+        mealActions.supersedeForRapidInsulin(e.userId(), e.noteId(), e.chatMessageId(), LocalDateTime.now(zone), zone);
     }
 
     private ZoneId zone(RapidInsulinLogged e) {

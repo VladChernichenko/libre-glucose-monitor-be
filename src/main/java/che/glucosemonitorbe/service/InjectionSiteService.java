@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
@@ -34,12 +35,12 @@ public class InjectionSiteService {
     /** @param forRapid the next dose is rapid-acting (buttocks are then never suggested) */
     public InjectionSitesDTO summary(UUID userId, boolean forRapid) {
         UserSettingsDTO s = userSettingsService.getUserSettings(userId);
-        LocalDateTime now = LocalDateTime.now(
-                s == null ? ZoneOffset.UTC : UserZones.resolve(s.getTimezone(), s.getUtcOffsetMinutes()));
-        return summary(userId, forRapid, now);
+        ZoneId zone = s == null ? ZoneOffset.UTC : UserZones.resolve(s.getTimezone(), s.getUtcOffsetMinutes());
+        return summary(userId, forRapid, LocalDateTime.now(zone), zone);
     }
 
-    InjectionSitesDTO summary(UUID userId, boolean forRapid, LocalDateTime now) {
+    /** @param zone the user's zone: note times and {@code now} are its wall time */
+    InjectionSitesDTO summary(UUID userId, boolean forRapid, LocalDateTime now, ZoneId zone) {
         List<Note> sited = noteRepository.findByUserIdAndTimestampBetween(userId, now.minusDays(LOOKBACK_DAYS), now)
                 .stream()
                 .filter(n -> n.getTimestamp() != null && n.getInsulin() != null && n.getInsulin() > 0)
@@ -59,11 +60,13 @@ public class InjectionSiteService {
 
         return new InjectionSitesDTO(
                 r.zones().stream().map(z -> new InjectionSitesDTO.Zone(
-                        z.zone().code(), z.zone().label(), z.lastUsedAt(), z.status().name())).toList(),
+                        z.zone().code(), z.zone().label(), UserZones.withOffset(z.lastUsedAt(), zone),
+                        z.status().name())).toList(),
                 r.suggested() == null ? null : r.suggested().code(),
                 warning,
                 sited.stream().limit(RECENT_LIMIT).map(n -> new InjectionSitesDTO.Recent(
-                        n.getId(), n.getTimestamp(), InjectionSiteZone.fromCode(n.getSiteZone()).code(),
+                        n.getId(), UserZones.withOffset(n.getTimestamp(), zone),
+                        InjectionSiteZone.fromCode(n.getSiteZone()).code(),
                         n.getInsulin(), n.isLongActing())).toList());
     }
 }

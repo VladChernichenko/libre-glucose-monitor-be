@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -86,7 +87,8 @@ public class TwinForecastHistoryService {
     /** Notes with a live snapshot, logged in the last {@code days} days, oldest first. */
     public List<ForecastAnchorDTO> anchors(UUID userId, int days) {
         int d = Math.max(1, Math.min(MAX_DAYS, days));
-        LocalDateTime now = LocalDateTime.now(zone(userId));
+        ZoneId zone = zone(userId);
+        LocalDateTime now = LocalDateTime.now(zone);
         List<Note> inWindow = noteRepository.findByUserIdAndTimestampBetween(userId, now.minusDays(d), now);
         if (inWindow.isEmpty()) return List.of();
         List<UUID> withSnapshot = snapshotRepository
@@ -97,7 +99,7 @@ public class TwinForecastHistoryService {
         return inWindow.stream()
                 .filter(n -> n.getTimestamp() != null && withSnapshot.contains(n.getId()))
                 .sorted(Comparator.comparing(Note::getTimestamp))
-                .map(TwinForecastHistoryService::toAnchor)
+                .map(n -> toAnchor(n, zone))
                 .toList();
     }
 
@@ -129,7 +131,8 @@ public class TwinForecastHistoryService {
 
         List<SnapshotForecaster.Point> frozen = points(snap);
         List<AnchorForecastDTO.Point> forecast = frozen.stream()
-                .map(p -> new AnchorForecastDTO.Point(p.minute(), savedAt.plusMinutes(p.minute()),
+                .map(p -> new AnchorForecastDTO.Point(p.minute(),
+                        UserZones.withOffset(savedAt.plusMinutes(p.minute()), zone),
                         round1(p.mmol()), round1(p.mmol()), round1(p.mmol())))
                 .toList();
 
@@ -143,12 +146,13 @@ public class TwinForecastHistoryService {
         List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(
                 userId, t0.minusHours(EVENT_LOOKBACK_HOURS), chartEnd);
         return new AnchorForecastDTO(
-                toAnchor(anchor),
+                toAnchor(anchor, zone),
                 snap.getStartGlucose() != null ? round1(snap.getStartGlucose()) : null,
                 forecast,
                 cgmReadings(userId, t0, chartEnd, zone).stream()
-                        .map(r -> new AnchorForecastDTO.Reading(wallTime(r.epochMs()), round1(r.mmol()))).toList(),
-                markers(notes, t0.minusMinutes(CONTEXT_BEFORE_MIN)),
+                        .map(r -> new AnchorForecastDTO.Reading(wallTime(r.epochMs(), zone), round1(r.mmol())))
+                        .toList(),
+                markers(notes, t0.minusMinutes(CONTEXT_BEFORE_MIN), zone),
                 checks,
                 NO_CONE_COVERAGE,
                 chartEnd.isAfter(now));
@@ -182,11 +186,12 @@ public class TwinForecastHistoryService {
     /** Engine recompute with today's parameters, oldest first. Tests and backtests only. */
     List<ForecastAnchorDTO> recomputedAnchors(UUID userId, int days) {
         int d = Math.max(1, Math.min(MAX_DAYS, days));
-        LocalDateTime now = LocalDateTime.now(zone(userId));
+        ZoneId zone = zone(userId);
+        LocalDateTime now = LocalDateTime.now(zone);
         return noteRepository.findByUserIdAndTimestampBetween(userId, now.minusDays(d), now).stream()
                 .filter(TwinForecastHistoryService::isAnchor)
                 .sorted(Comparator.comparing(Note::getTimestamp))
-                .map(TwinForecastHistoryService::toAnchor)
+                .map(n -> toAnchor(n, zone))
                 .toList();
     }
 
@@ -208,7 +213,8 @@ public class TwinForecastHistoryService {
 
         List<AnchorForecastDTO.Point> forecast = path.stream().map(p -> {
             double half = CONE.halfWidthMmol(p.minute());
-            return new AnchorForecastDTO.Point(p.minute(), t0.plusMinutes(p.minute()), round1(p.mmol()),
+            return new AnchorForecastDTO.Point(p.minute(), UserZones.withOffset(t0.plusMinutes(p.minute()), zone),
+                    round1(p.mmol()),
                     round1(Math.max(0, p.mmol() - half)), round1(p.mmol() + half));
         }).toList();
 
@@ -223,11 +229,12 @@ public class TwinForecastHistoryService {
         }
 
         return new AnchorForecastDTO(
-                toAnchor(anchor),
+                toAnchor(anchor, zone),
                 path.isEmpty() ? null : round1(path.get(0).mmol()),
                 forecast,
-                cgm.stream().map(r -> new AnchorForecastDTO.Reading(wallTime(r.epochMs()), round1(r.mmol()))).toList(),
-                markers(notes, t0.minusMinutes(CONTEXT_BEFORE_MIN)),
+                cgm.stream().map(r -> new AnchorForecastDTO.Reading(wallTime(r.epochMs(), zone), round1(r.mmol())))
+                        .toList(),
+                markers(notes, t0.minusMinutes(CONTEXT_BEFORE_MIN), zone),
                 checks,
                 EmpiricalForecastCone.COVERAGE,
                 chartEnd.isAfter(now));
@@ -258,11 +265,13 @@ public class TwinForecastHistoryService {
         return events;
     }
 
-    private static List<AnchorForecastDTO.Marker> markers(List<Note> notes, LocalDateTime from) {
+    /** @param zone the user's zone, on which note times are recorded */
+    private static List<AnchorForecastDTO.Marker> markers(List<Note> notes, LocalDateTime from, ZoneId zone) {
         List<AnchorForecastDTO.Marker> out = new ArrayList<>();
         for (Note n : notes) {
-            LocalDateTime t = n.getTimestamp();
-            if (t == null || t.isBefore(from)) continue;
+            LocalDateTime wall = n.getTimestamp();
+            if (wall == null || wall.isBefore(from)) continue;
+            OffsetDateTime t = UserZones.withOffset(wall, zone);
             if (n.isActivity()) {
                 if (n.getDurationMin() != null) out.add(new AnchorForecastDTO.Marker(t, "ACTIVITY", n.getDurationMin()));
                 continue;
@@ -276,8 +285,8 @@ public class TwinForecastHistoryService {
         return out;
     }
 
-    private static ForecastAnchorDTO toAnchor(Note n) {
-        return new ForecastAnchorDTO(n.getId(), n.getTimestamp(), label(n),
+    private static ForecastAnchorDTO toAnchor(Note n, ZoneId zone) {
+        return new ForecastAnchorDTO(n.getId(), UserZones.withOffset(n.getTimestamp(), zone), label(n),
                 positive(n.getCarbs()) ? n.getCarbs() : null,
                 positive(n.getInsulin()) ? n.getInsulin() : null);
     }
@@ -294,8 +303,9 @@ public class TwinForecastHistoryService {
         return new Reading(wallMs, r.getSgv() / GlucoseConversion.MGDL_PER_MMOL);
     }
 
-    private static LocalDateTime wallTime(long wallEpochMs) {
-        return UserZones.toWallTime(wallEpochMs, java.time.ZoneOffset.UTC);
+    /** A wall-clock epoch (see {@link #toWallReading}) as that wall time with {@code zone}'s offset. */
+    private static OffsetDateTime wallTime(long wallEpochMs, ZoneId zone) {
+        return UserZones.withOffset(UserZones.toWallTime(wallEpochMs, java.time.ZoneOffset.UTC), zone);
     }
 
     private ZoneId zone(UUID userId) {

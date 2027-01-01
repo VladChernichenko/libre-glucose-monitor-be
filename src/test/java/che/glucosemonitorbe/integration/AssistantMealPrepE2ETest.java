@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import che.glucosemonitorbe.ai.LlmGatewayService;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotRepository;
 import che.glucosemonitorbe.domain.CgmReading;
+import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.*;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.UserRepository;
@@ -191,9 +192,9 @@ class AssistantMealPrepE2ETest {
         JsonNode planEvent = events.get(0);
         String messageId = planEvent.get("messageId").asText();
         // "now" is the server clock in the user's zone, checked against the client's clock
-        LocalDateTime plannedAt = LocalDateTime.parse(planEvent.get("plannedAt").asText());
+        LocalDateTime plannedAt = UserZones.parseWall(planEvent.get("plannedAt").asText());
         assertFalse(plannedAt.isBefore(clientNow.minusMinutes(2)) || plannedAt.isAfter(localNow().plusSeconds(1)));
-        assertEquals(plannedAt.plusMinutes(15), LocalDateTime.parse(planEvent.get("doseValidUntil").asText()));
+        assertEquals(plannedAt.plusMinutes(15), UserZones.parseWall(planEvent.get("doseValidUntil").asText()));
         JsonNode plan = planEvent.get("plan");
         assertFalse(plan.get("stale").asBoolean());
         assertEquals(45.0, plan.get("carbs").get("mid").asDouble(), 1e-9);
@@ -251,7 +252,7 @@ class AssistantMealPrepE2ETest {
         assertEquals("TOOK", tookBody.get("state").asText());
         assertEquals("PLAN", tookBody.get("payload").get("doseSource").asText());
         assertEquals(dose, tookBody.get("payload").get("advisedDoseUnits").asDouble(), 1e-9);
-        LocalDateTime tookAt = LocalDateTime.parse(tookBody.get("payload").get("tookAt").asText());
+        LocalDateTime tookAt = UserZones.parseWall(tookBody.get("payload").get("tookAt").asText());
         List<NoteDto> afterTook = notes();
         assertEquals(1, afterTook.size());
         assertEquals(dose, afterTook.get(0).getInsulin(), 1e-9);
@@ -280,7 +281,7 @@ class AssistantMealPrepE2ETest {
         NoteDto meal = notes().stream().filter(n -> n.getId().equals(mealNoteId)).findFirst().orElseThrow();
         assertEquals(50.0, meal.getCarbs(), 1e-9);
         assertEquals(0.0, meal.getInsulin(), 1e-9);
-        assertEquals(LocalDateTime.parse(eatBody.get("payload").get("eatenAt").asText()), meal.getTimestamp());
+        assertEquals(UserZones.parseWall(eatBody.get("payload").get("eatenAt").asText()), meal.getTimestamp());
         assertFalse(meal.getTimestamp().isBefore(beforeEat) || meal.getTimestamp().isAfter(afterEat),
                 "the meal is dated at the server's now in the user's zone, not the phone's (5 min slow)");
         JsonNode profile = objectMapper.readTree(meal.getNutritionProfile());
@@ -331,7 +332,7 @@ class AssistantMealPrepE2ETest {
         assertEquals(HttpStatus.OK, action(token, "/api/assistant/plans/" + b + "/took",
                 Map.of("doseUnits", 2.0, "pauseMinutes", 0, "clientTime", localNow().toString(), "timezone", ZONE))
                 .getStatusCode());
-        LocalDateTime tookAt = LocalDateTime.parse(planState(b).get("tookAt").asText());
+        LocalDateTime tookAt = UserZones.parseWall(planState(b).get("tookAt").asText());
         String c = plan();
         assertEquals("TOOK", planState(b).get("state").asText());
 

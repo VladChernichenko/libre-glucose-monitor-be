@@ -195,8 +195,9 @@ public class AssistantController {
         if (body == null || body.doseUnits() == null || body.pauseMinutes() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "doseUnits and pauseMinutes are required");
         }
-        LocalDateTime now = wallTime(body.clientTime(), body.timezone());
-        return mealActionService.took(userId(authentication), messageId, body.doseUnits(), body.pauseMinutes(), now);
+        ClientClock clock = clientClock(body.clientTime(), body.timezone());
+        return mealActionService.took(userId(authentication), messageId, body.doseUnits(), body.pauseMinutes(),
+                clock.now(), clock.zone());
     }
 
     @Operation(summary = "Meal card: Eating - saves the meal note at ateAt (default now) with the (edited) macros (409 unless PLANNED or TOOK)")
@@ -205,7 +206,7 @@ public class AssistantController {
                                                  @PathVariable("messageId") UUID messageId,
                                                  @RequestBody EatingRequest body) {
         if (body == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Body required");
-        LocalDateTime now = wallTime(body.clientTime(), body.timezone());
+        ClientClock clock = clientClock(body.clientTime(), body.timezone());
         LocalDateTime ateAt = null;
         if (body.ateAt() != null && !body.ateAt().isBlank()) {
             try {
@@ -216,7 +217,7 @@ public class AssistantController {
             }
         }
         return mealActionService.eating(userId(authentication), messageId, body.carbs(), body.fat(), body.protein(),
-                body.fiber(), body.gi(), ateAt, now);
+                body.fiber(), body.gi(), ateAt, clock.now(), clock.zone());
     }
 
     @Operation(summary = "Meal card: change the planned weight while waiting to eat; nothing is logged (409 unless TOOK)")
@@ -235,7 +236,8 @@ public class AssistantController {
     public MealActionService.ActionResult skip(Authentication authentication, @PathVariable("messageId") UUID messageId,
                                                @RequestBody ClientTimeRequest body) {
         if (body == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Body required");
-        return mealActionService.skip(userId(authentication), messageId, wallTime(body.clientTime(), body.timezone()));
+        ClientClock clock = clientClock(body.clientTime(), body.timezone());
+        return mealActionService.skip(userId(authentication), messageId, clock.now(), clock.zone());
     }
 
     @Operation(summary = "Meal card: low re-check of a chosen dose - forecast, min, level OK|AMBER|RED or a refusalCode (409 unless PLANNED; read-only)")
@@ -271,10 +273,18 @@ public class AssistantController {
     }
 
     private static LocalDateTime wallTime(String clientTime, String timezone) {
+        return clientClock(clientTime, timezone).now();
+    }
+
+    /** The assistant's now ({@link #assistantNow}) and the request's zone it is wall time on. */
+    private record ClientClock(LocalDateTime now, ZoneId zone) {}
+
+    private static ClientClock clientClock(String clientTime, String timezone) {
         if (clientTime == null || timezone == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "clientTime and timezone are required");
         }
-        return assistantNow(clientTime, parseZone(timezone), Instant.now());
+        ZoneId zone = parseZone(timezone);
+        return new ClientClock(assistantNow(clientTime, zone, Instant.now()), zone);
     }
 
     @Operation(summary = "Forecast hit rate over the last 14 days (+60 and +120 min checks)")

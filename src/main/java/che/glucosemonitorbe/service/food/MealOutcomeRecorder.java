@@ -7,6 +7,7 @@ import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.FoodShare;
 import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.User;
+import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.MealFoodOutcome;
 import che.glucosemonitorbe.entity.Note;
@@ -205,7 +206,8 @@ public class MealOutcomeRecorder {
     private static Integer minutesBetween(JsonNode from, JsonNode to) {
         try {
             if (!from.isTextual() || !to.isTextual()) return null;
-            return (int) ChronoUnit.MINUTES.between(LocalDateTime.parse(from.asText()), LocalDateTime.parse(to.asText()));
+            return (int) ChronoUnit.MINUTES.between(
+                    UserZones.parseWall(from.asText()), UserZones.parseWall(to.asText()));
         } catch (java.time.format.DateTimeParseException e) {
             return null;
         }

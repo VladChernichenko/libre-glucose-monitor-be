@@ -1,13 +1,14 @@
 package che.glucosemonitorbe.dto;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
+import che.glucosemonitorbe.dto.json.OffsetSecondsSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /**
  * The empirical twin's 4 h forecast from one logged note, beside what the CGM actually did.
- * Times are the user's local wall time; glucose is mmol/L.
+ * Times are the user's local wall time with its offset; glucose is mmol/L.
  *
  * <p>The forecast is the snapshot frozen when the note was logged: every 5 min from +5, with
  * lower and upper equal to glucose (no cone) and coverage 0.</p>
@@ -52,16 +53,17 @@ public record AnchorForecastDTO(
 
     public record Point(
             int minute,
-            @JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime time,
+            @JsonSerialize(using = OffsetSecondsSerializer.class) OffsetDateTime time,
             double glucose,
             double lower,
             double upper
     ) {}
 
-    public record Reading(@JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime time, double glucose) {}
+    public record Reading(@JsonSerialize(using = OffsetSecondsSerializer.class) OffsetDateTime time, double glucose) {}
 
     /** @param kind INSULIN, BASAL, CARBS or ACTIVITY; amount is units, grams or minutes */
-    public record Marker(@JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime time, String kind, double amount) {}
+    public record Marker(@JsonSerialize(using = OffsetSecondsSerializer.class) OffsetDateTime time, String kind,
+                         double amount) {}
 
     /** @param actual null when the CGM has no value there yet (or a gap); hit then null too */
     public record Check(int minute, Double forecast, Double actual, Boolean hit) {}

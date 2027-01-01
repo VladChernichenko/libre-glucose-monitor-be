@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,6 +38,8 @@ import org.springframework.web.server.ResponseStatusException;
 class MealActionServiceTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 10, 31, 12, 0);
+    /** The request's zone: payload times carry its offset (+03:00). */
+    private static final ZoneId ZONE = ZoneId.of("Europe/Moscow");
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final ChatMessageRepository repository = mock(ChatMessageRepository.class);
@@ -108,7 +111,7 @@ class MealActionServiceTest {
         ChatMessage m = planMessage();
         UUID doseNote = stubDoseNote();
 
-        MealActionService.ActionResult r = service.took(user, m.getId(), 4.5, 15, NOW);
+        MealActionService.ActionResult r = service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
         ArgumentCaptor<QuickLogCommand> cmd = ArgumentCaptor.forClass(QuickLogCommand.class);
         verify(noteWriter).write(eq(user), cmd.capture(), eq(m.getId()));
@@ -122,18 +125,18 @@ class MealActionServiceTest {
         assertEquals(doseNote, r.noteId());
         JsonNode p = objectMapper.readTree(m.getPayload().toString());
         assertEquals("TOOK", p.get("state").asText());
-        assertEquals("2026-10-31T12:00:00", p.get("tookAt").asText());
+        assertEquals("2026-10-31T12:00:00+03:00", p.get("tookAt").asText());
         assertEquals(15, p.get("pauseMinutes").asInt());
         assertEquals(4.5, p.get("doseUnits").asDouble());
         assertEquals(doseNote.toString(), p.get("doseNoteId").asText());
-        assertEquals("2026-10-31T12:15:00", p.get("eatAt").asText());
-        assertEquals("2026-10-31T13:00:00", p.get("overdueAt").asText());
+        assertEquals("2026-10-31T12:15:00+03:00", p.get("eatAt").asText());
+        assertEquals("2026-10-31T13:00:00+03:00", p.get("overdueAt").asText());
         assertEquals(45.0, p.get("meal").get("carbs").asDouble(), "planned meal is kept on the message");
     }
 
     private JsonNode tookPayload(ChatMessage m, double dose, LocalDateTime at) throws Exception {
         stubDoseNote();
-        service.took(user, m.getId(), dose, 15, at);
+        service.took(user, m.getId(), dose, 15, at, ZONE);
         return objectMapper.readTree(m.getPayload());
     }
 
@@ -177,10 +180,10 @@ class MealActionServiceTest {
                 .put("label", "buckwheat").put("foodId", 7).put("massG", 60.0).put("carbs", 45.0);
         m.setPayload(payload.toString());
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         stubMealNote();
 
-        service.eating(user, m.getId(), new MealMacros(50.0, 10.0, 28.0, 5.0, null), NOW.plusMinutes(22));
+        service.eating(user, m.getId(), new MealMacros(50.0, 10.0, 28.0, 5.0, null), NOW.plusMinutes(22), ZONE);
 
         ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
         verify(notesService).createNote(eq(user), req.capture());
@@ -198,7 +201,7 @@ class MealActionServiceTest {
             m.setPayload(payload.toString());
             stubMealNote();
 
-            service.eating(user, m.getId(), new MealMacros(saved, 10.0, 28.0, 5.0, null), NOW.plusMinutes(5));
+            service.eating(user, m.getId(), new MealMacros(saved, 10.0, 28.0, 5.0, null), NOW.plusMinutes(5), ZONE);
         }
 
         ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
@@ -213,12 +216,12 @@ class MealActionServiceTest {
     void eatingSavesMealNoteAtTapTime() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         UUID mealNote = stubMealNote();
 
         LocalDateTime tap = NOW.plusMinutes(22);
         MealActionService.ActionResult r = service.eating(user, m.getId(),
-                new MealMacros(50.0, 10.0, 28.0, 5.0, null), tap);
+                new MealMacros(50.0, 10.0, 28.0, 5.0, null), tap, ZONE);
 
         ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
         verify(notesService).createNote(eq(user), req.capture());
@@ -238,7 +241,7 @@ class MealActionServiceTest {
         assertEquals(mealNote, r.noteId());
         JsonNode p = objectMapper.readTree(m.getPayload());
         assertEquals("EATEN", p.get("state").asText());
-        assertEquals(MealActionService.iso(tap), p.get("eatenAt").asText());
+        assertEquals(MealActionService.iso(tap, ZONE), p.get("eatenAt").asText());
         assertEquals(mealNote.toString(), p.get("mealNoteId").asText());
     }
 
@@ -246,10 +249,10 @@ class MealActionServiceTest {
     void eatingWithoutMacrosUsesThePlannedMeal() {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         stubMealNote();
 
-        service.eating(user, m.getId(), null, NOW.plusMinutes(15));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(15), ZONE);
 
         ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
         verify(notesService).createNote(eq(user), req.capture());
@@ -261,7 +264,7 @@ class MealActionServiceTest {
         ChatMessage m = planMessage();
         UUID mealNote = stubMealNote();
 
-        MealActionService.ActionResult r = service.eating(user, m.getId(), null, NOW.plusMinutes(3));
+        MealActionService.ActionResult r = service.eating(user, m.getId(), null, NOW.plusMinutes(3), ZONE);
 
         assertEquals(MealActionService.EATEN, r.state());
         verify(notesService, times(1)).createNote(eq(user), any());
@@ -273,14 +276,14 @@ class MealActionServiceTest {
     }
 
     private MealActionService.ActionResult eatAt(ChatMessage m, LocalDateTime ateAt, LocalDateTime now) {
-        return service.eating(user, m.getId(), null, null, null, null, null, ateAt, now);
+        return service.eating(user, m.getId(), null, null, null, null, null, ateAt, now, ZONE);
     }
 
     @Test
     void lateMealIsSavedAtAteAtWithinTookAtAndNow() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         stubMealNote();
 
         LocalDateTime ateAt = NOW.plusMinutes(20);
@@ -289,14 +292,14 @@ class MealActionServiceTest {
         ArgumentCaptor<CreateNoteRequest> req = ArgumentCaptor.forClass(CreateNoteRequest.class);
         verify(notesService).createNote(eq(user), req.capture());
         assertEquals(ateAt, req.getValue().getTimestamp());
-        assertEquals("2026-10-31T12:20:00", objectMapper.readTree(m.getPayload()).get("eatenAt").asText());
+        assertEquals("2026-10-31T12:20:00+03:00", objectMapper.readTree(m.getPayload()).get("eatenAt").asText());
     }
 
     @Test
     void ateAtBoundariesAreInclusive() {
         ChatMessage tookPlan = planMessage();
         stubDoseNote();
-        service.took(user, tookPlan.getId(), 4.5, 15, NOW);
+        service.took(user, tookPlan.getId(), 4.5, 15, NOW, ZONE);
         stubMealNote();
         assertEquals(MealActionService.EATEN, eatAt(tookPlan, NOW, NOW.plusMinutes(30)).state()); // == tookAt
 
@@ -309,7 +312,7 @@ class MealActionServiceTest {
     void ateAtBeforeTookAtIsBadRequest() {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW.plusMinutes(5));
+        service.took(user, m.getId(), 4.5, 15, NOW.plusMinutes(5), ZONE);
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
                 () -> eatAt(m, NOW.plusMinutes(4), NOW.plusMinutes(30)));
         assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
@@ -353,11 +356,11 @@ class MealActionServiceTest {
         ChatMessage planned = planMessage();
         ChatMessage took = planMessage();
         stubDoseNote();
-        service.took(user, took.getId(), 4.5, 15, NOW);
+        service.took(user, took.getId(), 4.5, 15, NOW, ZONE);
         UUID newPlan = UUID.randomUUID();
         when(repository.findPlannedPlanIds(user, newPlan)).thenReturn(List.of(planned.getId(), took.getId()));
 
-        List<UUID> superseded = service.supersedeOlderPlans(user, newPlan, NOW.plusMinutes(2));
+        List<UUID> superseded = service.supersedeOlderPlans(user, newPlan, NOW.plusMinutes(2), ZONE);
 
         assertEquals(List.of(planned.getId()), superseded);
         JsonNode p = objectMapper.readTree(planned.getPayload());
@@ -366,8 +369,8 @@ class MealActionServiceTest {
         assertEquals("TOOK", objectMapper.readTree(took.getPayload()).get("state").asText());
 
         for (Runnable action : List.<Runnable>of(
-                () -> service.took(user, planned.getId(), 4.5, 15, NOW.plusMinutes(3)),
-                () -> service.eating(user, planned.getId(), null, NOW.plusMinutes(3)))) {
+                () -> service.took(user, planned.getId(), 4.5, 15, NOW.plusMinutes(3), ZONE),
+                () -> service.eating(user, planned.getId(), null, NOW.plusMinutes(3), ZONE))) {
             ResponseStatusException e = assertThrows(ResponseStatusException.class, action::run);
             assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
         }
@@ -391,7 +394,7 @@ class MealActionServiceTest {
         UUID newPlan = UUID.randomUUID();
         when(repository.findPlannedPlanIds(user, newPlan)).thenReturn(List.of(planned.getId()));
 
-        service.supersedeOlderPlans(user, newPlan, NOW.plusMinutes(2), editMsg.getId());
+        service.supersedeOlderPlans(user, newPlan, NOW.plusMinutes(2), editMsg.getId(), ZONE);
 
         assertEquals("photos/egg.jpg", editMsg.getPhotoKey());
         assertNull(photoMsg.getPhotoKey());
@@ -404,21 +407,32 @@ class MealActionServiceTest {
         UUID other = UUID.randomUUID();
         UUID newPlan = UUID.randomUUID();
         when(repository.findPlannedPlanIds(other, newPlan)).thenReturn(List.of(planned.getId()));
-        assertTrue(service.supersedeOlderPlans(other, newPlan, NOW).isEmpty());
+        assertTrue(service.supersedeOlderPlans(other, newPlan, NOW, ZONE).isEmpty());
     }
 
     @Test
     void overdueAfterPausePlus45() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
         assertFalse(service.overdue(m, NOW.plusMinutes(60)), "exactly pause + 45 is not yet overdue");
         assertTrue(service.overdue(m, NOW.plusMinutes(61)));
 
         stubMealNote();
-        service.eating(user, m.getId(), null, NOW.plusMinutes(70));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(70), ZONE);
         assertFalse(service.overdue(m, NOW.plusMinutes(90)), "an eaten meal is never overdue");
+    }
+
+    @Test
+    void overdueReadsAZoneLessTookAtOfAnOlderRow() throws Exception {
+        ChatMessage m = planMessage();
+        ObjectNode p = (ObjectNode) objectMapper.readTree(m.getPayload());
+        p.put("state", MealActionService.TOOK).put("tookAt", "2026-10-31T12:00:00").put("pauseMinutes", 15);
+        m.setPayload(p.toString());
+
+        assertFalse(service.overdue(m, NOW.plusMinutes(60)));
+        assertTrue(service.overdue(m, NOW.plusMinutes(61)));
     }
 
     @Test
@@ -431,10 +445,10 @@ class MealActionServiceTest {
     void doubleTookRejected() {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> service.took(user, m.getId(), 4.5, 15, NOW.plusMinutes(1)));
+                () -> service.took(user, m.getId(), 4.5, 15, NOW.plusMinutes(1), ZONE));
         assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
         verify(noteWriter, times(1)).write(any(), any(), any());
     }
@@ -443,7 +457,7 @@ class MealActionServiceTest {
     void tookOnAnotherUsersPlanIsNotFound() {
         ChatMessage m = planMessage();
         assertThrows(ResourceNotFoundException.class,
-                () -> service.took(UUID.randomUUID(), m.getId(), 4.5, 15, NOW));
+                () -> service.took(UUID.randomUUID(), m.getId(), 4.5, 15, NOW, ZONE));
         verifyNoInteractions(noteWriter);
     }
 
@@ -452,11 +466,11 @@ class MealActionServiceTest {
         ChatMessage m = planMessage();
         for (double dose : new double[] {0.0, -1.0, Double.NaN}) {
             ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                    () -> service.took(user, m.getId(), dose, 15, NOW));
+                    () -> service.took(user, m.getId(), dose, 15, NOW, ZONE));
             assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
         }
         for (int pause : new int[] {-1, 61}) {
-            assertThrows(ResponseStatusException.class, () -> service.took(user, m.getId(), 4.0, pause, NOW));
+            assertThrows(ResponseStatusException.class, () -> service.took(user, m.getId(), 4.0, pause, NOW, ZONE));
         }
         verifyNoInteractions(noteWriter);
     }
@@ -466,7 +480,7 @@ class MealActionServiceTest {
         ChatMessage m = planMessage();
         when(noteWriter.write(any(), any(), any())).thenThrow(new QuickLogRejectedException("above max"));
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> service.took(user, m.getId(), 40.0, 15, NOW));
+                () -> service.took(user, m.getId(), 40.0, 15, NOW, ZONE));
         assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
         assertEquals("PLANNED", objectMapper.readTree(m.getPayload()).get("state").asText());
     }
@@ -481,13 +495,13 @@ class MealActionServiceTest {
     void eatingRejectsInvalidMacros() {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         assertThrows(ResponseStatusException.class, () -> service.eating(user, m.getId(),
-                new MealMacros(-5.0, 0, 0, 0, null), NOW.plusMinutes(15)));
+                new MealMacros(-5.0, 0, 0, 0, null), NOW.plusMinutes(15), ZONE));
         assertThrows(ResponseStatusException.class, () -> service.eating(user, m.getId(),
-                new MealMacros(301.0, 0, 0, 0, null), NOW.plusMinutes(15)));
+                new MealMacros(301.0, 0, 0, 0, null), NOW.plusMinutes(15), ZONE));
         assertThrows(ResponseStatusException.class, () -> service.eating(user, m.getId(),
-                new MealMacros(0, 0, 0, 0, null), NOW.plusMinutes(15)));
+                new MealMacros(0, 0, 0, 0, null), NOW.plusMinutes(15), ZONE));
         verify(notesService, never()).createNote(any(), any());
     }
 
@@ -495,14 +509,14 @@ class MealActionServiceTest {
     void skipAfterTookKeepsTheDoseAndEndsThePlan() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
-        MealActionService.ActionResult r = service.skip(user, m.getId(), NOW.plusMinutes(5));
+        MealActionService.ActionResult r = service.skip(user, m.getId(), NOW.plusMinutes(5), ZONE);
         assertEquals(MealActionService.SKIPPED, r.state());
         verify(noteWriter, never()).undo(any(), any());
-        assertThrows(ResponseStatusException.class, () -> service.eating(user, m.getId(), null, NOW.plusMinutes(6)));
+        assertThrows(ResponseStatusException.class, () -> service.eating(user, m.getId(), null, NOW.plusMinutes(6), ZONE));
         assertFalse(service.overdue(m, NOW.plusHours(3)));
-        assertEquals("2026-10-31T12:05:00", objectMapper.readTree(m.getPayload()).get("skippedAt").asText());
+        assertEquals("2026-10-31T12:05:00+03:00", objectMapper.readTree(m.getPayload()).get("skippedAt").asText());
     }
 
     @Test
@@ -542,7 +556,7 @@ class MealActionServiceTest {
         m.setPayload("{\"state\":\"PROPOSED\"}");
         when(repository.findForUpdate(m.getId())).thenReturn(Optional.of(m));
         ResponseStatusException e = assertThrows(ResponseStatusException.class,
-                () -> service.took(user, m.getId(), 3.0, 10, NOW));
+                () -> service.took(user, m.getId(), 3.0, 10, NOW, ZONE));
         assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
     }
 
@@ -606,7 +620,7 @@ class MealActionServiceTest {
         m.setPayload(p.toString());
         UUID mealNote = stubMealNote();
 
-        service.eating(user, m.getId(), null, NOW.plusMinutes(3));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(3), ZONE);
 
         verify(notesService).attachStoredPhoto(user, mealNote, key);
     }
@@ -623,7 +637,7 @@ class MealActionServiceTest {
         m.setPayload(p.toString());
         stubMealNote();
 
-        service.eating(user, m.getId(), null, NOW.plusMinutes(3));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(3), ZONE);
 
         verify(notesService, never()).attachStoredPhoto(any(), any(), any());
     }
@@ -632,7 +646,7 @@ class MealActionServiceTest {
     void portionRescalesThePlannedMealWithoutLoggingAnything() throws Exception {
         ChatMessage m = planMessage();
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
         service.portion(user, m.getId(), 20);
         service.portion(user, m.getId(), 30);
@@ -653,7 +667,7 @@ class MealActionServiceTest {
         ChatMessage m = planMessage();
         assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 30));
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 0));
         assertThrows(ResponseStatusException.class, () -> service.portion(user, m.getId(), 3000));
     }

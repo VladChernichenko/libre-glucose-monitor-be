@@ -154,6 +154,18 @@ class MealActionRecheckGuardsTest {
     }
 
     @Test
+    void doseValidUntilWithAnOffsetIsReadOnItsWallClock() {
+        ChatMessage m = planned();
+        ObjectNode p = (ObjectNode) readTree(m);
+        p.put("plannedAt", "2026-10-31T12:00:00+03:00").put("doseValidUntil", "2026-10-31T12:15:00+03:00");
+        m.setPayload(p.toString());
+
+        assertNull(service.recheck(user, m.getId(), 5.0, NOW.plusMinutes(15), SERVER).refusalCode(), "inclusive");
+        assertEquals(DoseRecheck.PLAN_EXPIRED,
+                service.recheck(user, m.getId(), 5.0, NOW.plusMinutes(16), SERVER).refusalCode());
+    }
+
+    @Test
     void afterDoseValidUntilRefusesPlanExpired() {
         ChatMessage m = planned();
         assertNull(service.recheck(user, m.getId(), 5.0, NOW.plusMinutes(15), SERVER).refusalCode(), "inclusive");
