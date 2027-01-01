@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +35,8 @@ import org.junit.jupiter.api.Test;
 class MealActionInsulinGuardTest {
 
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 10, 31, 12, 0);
+    /** The request's zone: payload times carry its offset (+03:00). */
+    private static final ZoneId ZONE = ZoneId.of("Europe/Moscow");
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private final ChatMessageRepository repository = mock(ChatMessageRepository.class);
@@ -94,13 +97,13 @@ class MealActionInsulinGuardTest {
         // The id query only returns PLANNED rows, but a plan may turn TOOK before its row lock.
         when(repository.findPlannedPlanIds(eq(user), any())).thenReturn(List.of(planned.getId(), took.getId()));
 
-        List<UUID> superseded = service.supersedeForRapidInsulin(user, note, null, NOW);
+        List<UUID> superseded = service.supersedeForRapidInsulin(user, note, null, NOW, ZONE);
 
         assertEquals(List.of(planned.getId()), superseded);
         JsonNode p = payload(planned);
         assertEquals("SUPERSEDED", p.get("state").asText());
         assertEquals(note.toString(), p.get("supersededByNoteId").asText());
-        assertEquals("2026-10-31T12:00:00", p.get("supersededAt").asText());
+        assertEquals("2026-10-31T12:00:00+03:00", p.get("supersededAt").asText());
         assertEquals("TOOK", payload(took).get("state").asText());
     }
 
@@ -110,7 +113,7 @@ class MealActionInsulinGuardTest {
         ChatMessage own = plan(MealActionService.PLANNED);
         when(repository.findPlannedPlanIds(user, own.getId())).thenReturn(List.of());
 
-        assertTrue(service.supersedeForRapidInsulin(user, UUID.randomUUID(), own.getId(), NOW).isEmpty());
+        assertTrue(service.supersedeForRapidInsulin(user, UUID.randomUUID(), own.getId(), NOW, ZONE).isEmpty());
 
         verify(repository).findPlannedPlanIds(user, own.getId());
         verify(repository, never()).save(any());
@@ -119,7 +122,7 @@ class MealActionInsulinGuardTest {
     @Test
     @DisplayName("a null exclude id still finds every PLANNED plan (no SQL '<> null' that matches nothing)")
     void nullExcludeStillQueries() {
-        service.supersedeForRapidInsulin(user, UUID.randomUUID(), null, NOW);
+        service.supersedeForRapidInsulin(user, UUID.randomUUID(), null, NOW, ZONE);
 
         verify(repository).findPlannedPlanIds(eq(user), notNull());
     }
@@ -129,10 +132,10 @@ class MealActionInsulinGuardTest {
     void eatingAfterTookExcludesDoseSnapshot() {
         ChatMessage m = plan(MealActionService.PLANNED);
         UUID doseNote = stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
         stubMealNote();
 
-        service.eating(user, m.getId(), null, NOW.plusMinutes(15));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(15), ZONE);
 
         verify(snapshots).noteExcluded(doseNote);
     }
@@ -142,9 +145,9 @@ class MealActionInsulinGuardTest {
     void skipAfterTookKeepsDoseSnapshot() {
         ChatMessage m = plan(MealActionService.PLANNED);
         stubDoseNote();
-        service.took(user, m.getId(), 4.5, 15, NOW);
+        service.took(user, m.getId(), 4.5, 15, NOW, ZONE);
 
-        service.skip(user, m.getId(), NOW.plusMinutes(30));
+        service.skip(user, m.getId(), NOW.plusMinutes(30), ZONE);
 
         verify(snapshots, never()).noteExcluded(any());
     }
@@ -155,7 +158,7 @@ class MealActionInsulinGuardTest {
         ChatMessage m = plan(MealActionService.PLANNED);
         stubMealNote();
 
-        service.eating(user, m.getId(), null, NOW.plusMinutes(5));
+        service.eating(user, m.getId(), null, NOW.plusMinutes(5), ZONE);
 
         verify(snapshots, never()).noteExcluded(any());
     }

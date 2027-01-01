@@ -5,13 +5,18 @@ import che.glucosemonitorbe.assistant.chat.ChatMessage;
 import che.glucosemonitorbe.assistant.chat.ChatMessageRepository;
 import che.glucosemonitorbe.domain.NoteDeleted;
 import che.glucosemonitorbe.domain.RapidInsulinLogged;
+import che.glucosemonitorbe.domain.UserZones;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.entity.Note;
 import che.glucosemonitorbe.repository.NoteRepository;
+import che.glucosemonitorbe.service.UserSettingsService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,6 +45,7 @@ public class PostMealDoseLinker {
     private final ChatMessageRepository repository;
     private final ChatHistoryService history;
     private final NoteRepository notes;
+    private final UserSettingsService settings;
 
     @EventListener
     public void onRapidInsulin(RapidInsulinLogged e) {
@@ -77,7 +83,7 @@ public class PostMealDoseLinker {
             if (m == null) continue;
             ObjectNode p = history.readPayload(m);
             if (!inWindow(p, at)) continue;
-            attach(p, e.noteId(), note.getInsulin(), at);
+            attach(p, e.noteId(), note.getInsulin(), at, zone(e.userId()));
             m.setPayload(p.toString());
             history.save(m);
             return; // the newest plan in the window wins
@@ -94,32 +100,36 @@ public class PostMealDoseLinker {
     static boolean inWindow(JsonNode p, LocalDateTime at) {
         String state = p.path("state").asText("");
         if (MealActionService.EATEN.equals(state) && p.hasNonNull("eatenAt")) {
-            LocalDateTime ate = LocalDateTime.parse(p.get("eatenAt").asText());
+            LocalDateTime ate = UserZones.parseWall(p.get("eatenAt").asText());
             return !at.isBefore(ate.minus(LEAD)) && !at.isAfter(ate.plus(WINDOW));
         }
         if (MealActionService.TOOK.equals(state) && p.hasNonNull("tookAt")) {
-            LocalDateTime took = LocalDateTime.parse(p.get("tookAt").asText());
+            LocalDateTime took = UserZones.parseWall(p.get("tookAt").asText());
             LocalDateTime eat = took.plusMinutes(p.path("pauseMinutes").asInt(0));
             return !at.isBefore(took) && !at.isAfter(eat.plus(WINDOW));
         }
         return false;
     }
 
-    /** First dose of a plan that has none becomes its dose; any later one is a top-up. */
-    static void attach(ObjectNode p, UUID noteId, double units, LocalDateTime at) {
+    /**
+     * First dose of a plan that has none becomes its dose; any later one is a top-up.
+     *
+     * @param zone the user's zone, on which the note's {@code at} is wall time
+     */
+    static void attach(ObjectNode p, UUID noteId, double units, LocalDateTime at, ZoneId zone) {
         if (!p.hasNonNull("doseNoteId")) {
             p.put("doseNoteId", noteId.toString());
             p.put("doseUnits", units);
             p.put("doseSource", MealActionService.DOSE_SOURCE_USER_ENTERED);
             p.put("doseAfterMeal", true);
-            p.put("doseAt", MealActionService.iso(at));
+            p.put("doseAt", MealActionService.iso(at, zone));
             return;
         }
         ArrayNode topUps = p.withArrayProperty("topUps");
         ObjectNode t = topUps.addObject();
         t.put("noteId", noteId.toString());
         t.put("units", units);
-        t.put("at", MealActionService.iso(at));
+        t.put("at", MealActionService.iso(at, zone));
         refreshTotal(p);
     }
 
@@ -155,6 +165,12 @@ public class PostMealDoseLinker {
         }
         if (changed) refreshTotal(p);
         return changed;
+    }
+
+    /** The user's saved zone, on which note times are wall time. */
+    private ZoneId zone(UUID userId) {
+        UserSettingsDTO s = settings.getUserSettings(userId);
+        return s == null ? ZoneOffset.UTC : UserZones.resolve(s.getTimezone(), s.getUtcOffsetMinutes());
     }
 
     private static void refreshTotal(ObjectNode p) {

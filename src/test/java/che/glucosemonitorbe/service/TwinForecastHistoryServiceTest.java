@@ -17,7 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -98,7 +100,7 @@ class TwinForecastHistoryServiceTest {
 
         // 17:00 wall is reading #12 (112 mg/dL). Misreading UTC as wall time would give #60 (160).
         assertThat(f.startGlucose()).isCloseTo(112 / GlucoseConversion.MGDL_PER_MMOL, within(0.1));
-        assertThat(f.actual()).first().extracting(AnchorForecastDTO.Reading::time).isEqualTo(CGM_START);
+        assertThat(f.actual()).first().extracting(AnchorForecastDTO.Reading::time).isEqualTo(dubai(CGM_START));
     }
 
     @Test
@@ -111,7 +113,7 @@ class TwinForecastHistoryServiceTest {
         assertThat(first.lower()).isEqualTo(first.glucose());
         assertThat(first.upper()).isEqualTo(first.glucose());
         assertThat(last.minute()).isEqualTo(240);
-        assertThat(last.time()).isEqualTo(T0.plusHours(4));
+        assertThat(last.time()).isEqualTo(dubai(T0.plusHours(4)));
         // 2 U x ISF 27 = 54 mg/dL down, less the 15:00 meal's unabsorbed tail: 30 g x 27/10 = 81 mg/dL,
         // 14% of it (gamma(2), k 35 min, 120 min in) still to come = ~12 mg/dL up. Net ~2.35 mmol/L down.
         assertThat(first.glucose() - last.glucose()).isCloseTo((54 - 11.6) / 18.016, within(0.2));
@@ -166,6 +168,11 @@ class TwinForecastHistoryServiceTest {
 
     // -- learning gate on the frozen forecast ---------------------------------------------------
 
+    /** A Dubai wall time as the DTOs carry it: with its +04:00 offset. */
+    private static OffsetDateTime dubai(LocalDateTime wall) {
+        return wall.atOffset(ZoneOffset.ofHours(4));
+    }
+
     private TwinForecastHistoryService withSnapshotAndGoodMeals(int checks) throws Exception {
         ForecastSnapshotRepository snaps = mock(ForecastSnapshotRepository.class);
         che.glucosemonitorbe.assistant.snapshot.ForecastSnapshot s = new che.glucosemonitorbe.assistant.snapshot.ForecastSnapshot();
@@ -213,7 +220,7 @@ class TwinForecastHistoryServiceTest {
 
         assertThat(f.learning()).isFalse();
         assertThat(f.forecast()).extracting(AnchorForecastDTO.Point::time)
-                .containsExactly(T0.plusMinutes(60), T0.plusMinutes(120));
+                .containsExactly(dubai(T0.plusMinutes(60)), dubai(T0.plusMinutes(120)));
         assertThat(f.checks().get(0).forecast()).isEqualTo(5.5);
     }
 }

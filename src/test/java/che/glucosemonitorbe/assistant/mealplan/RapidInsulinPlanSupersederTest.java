@@ -33,7 +33,7 @@ class RapidInsulinPlanSupersederTest {
         verify(actions).supersedeForRapidInsulin(eq(user), eq(note), eq(chat), argThat((LocalDateTime t) -> {
             LocalDateTime tbilisi = LocalDateTime.now(ZoneId.of("Asia/Tbilisi"));
             return !t.isAfter(tbilisi) && t.isAfter(tbilisi.minusMinutes(1));
-        }));
+        }), eq(ZoneId.of("Asia/Tbilisi")));
         assertThat(mockingDetails(actions).getInvocations()).hasSize(1);
     }
 }

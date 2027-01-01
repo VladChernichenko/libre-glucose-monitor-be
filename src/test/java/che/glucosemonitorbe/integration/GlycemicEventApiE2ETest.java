@@ -15,6 +15,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -66,7 +67,7 @@ class GlycemicEventApiE2ETest extends AbstractGlycemicEventE2ETest {
         JsonNode arr = mapper.readTree(ok.getBody());
         assertThat(arr).hasSize(1);
         assertThat(arr.get(0).path("id").asText()).isEqualTo(e.getId().toString());
-        assertThat(arr.get(0).path("onsetAt").asText()).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}");
+        assertThat(arr.get(0).path("onsetAt").asText()).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(Z|[+-]\\d{2}:\\d{2})");
         assertThat(arr.get(0).path("displayLabel").asText()).isEqualTo("Unaccounted carbs");
 
         assertThat(get("/api/glycemic-events?from=" + utcNow().minusDays(40) + "&to=" + utcNow()).getStatusCode())
@@ -175,8 +176,12 @@ class GlycemicEventApiE2ETest extends AbstractGlycemicEventE2ETest {
         JsonNode confirmed = mapper.readTree(post("/api/glycemic-events/" + e.getId() + "/confirm",
                 new ConfirmGlycemicEventRequest(null, null, null)).getBody());
         JsonNode h = mapper.readTree(get("/api/glycemic-events/" + e.getId() + "/history").getBody());
-        LocalDateTime at = LocalDateTime.parse(h.get(h.size() - 1).path("at").asText());
-        LocalDateTime resolvedAt = LocalDateTime.parse(confirmed.path("resolvedAt").asText());
+        String atText = h.get(h.size() - 1).path("at").asText();
+        String resolvedText = confirmed.path("resolvedAt").asText();
+        assertThat(atText).endsWith("-10:00");
+        assertThat(resolvedText).endsWith("-10:00");
+        LocalDateTime at = OffsetDateTime.parse(atText).toLocalDateTime();
+        LocalDateTime resolvedAt = OffsetDateTime.parse(resolvedText).toLocalDateTime();
 
         assertThat(Duration.between(localNow, at).abs()).isLessThan(Duration.ofMinutes(2));
         assertThat(Duration.between(localNow, resolvedAt).abs()).isLessThan(Duration.ofMinutes(2));

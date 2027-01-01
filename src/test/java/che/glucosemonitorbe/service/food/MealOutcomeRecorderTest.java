@@ -184,6 +184,27 @@ class MealOutcomeRecorderTest {
     }
 
     @Test
+    void observedWaitReadsPayloadTimesWithAnOffset_andAnOlderZoneLessOne() {
+        Note meal = meal(MEAL_AT, 40);
+        UUID msgId = UUID.randomUUID();
+        meal.setChatMessageId(msgId);
+        ChatMessage msg = new ChatMessage();
+        ObjectNode payload = mapper.createObjectNode();
+        payload.putObject("plan").putObject("pause").put("pauseMinutes", 10).put("personalFoodId", 7);
+        // A plan taken before the wire change and eaten after it: one of each form.
+        payload.put("tookAt", "2026-12-03T18:00:00").put("eatenAt", "2026-12-03T18:12:00+03:00");
+        when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any())).thenReturn(List.of(meal));
+        when(chat.findById(msgId)).thenReturn(Optional.of(msg));
+        when(chatHistory.readPayload(msg)).thenReturn(payload);
+        when(shares.sharesOf(meal)).thenReturn(List.of(new FoodShare("7", 40)));
+        appliedRowRefitAt(MEAL_AT.minusHours(14));
+
+        recorder.recordDue(USER, NOW);
+
+        assertThat(savedRow().getObservedWaitMin()).isEqualTo(12);
+    }
+
+    @Test
     void chatMealWithoutPersonalFoodIdOrFarWaitIsNotFollowed() {
         Note meal = meal(MEAL_AT, 40);
         UUID msgId = UUID.randomUUID();

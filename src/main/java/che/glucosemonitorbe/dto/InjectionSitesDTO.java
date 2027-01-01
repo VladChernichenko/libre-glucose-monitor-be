@@ -1,13 +1,14 @@
 package che.glucosemonitorbe.dto;
 
-import com.fasterxml.jackson.annotation.JsonFormat;
+import che.glucosemonitorbe.dto.json.OffsetSecondsSerializer;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
 /**
- * Injection-site rotation for the body map (spec F7). Times are the user's local wall time.
+ * Injection-site rotation for the body map (spec F7). Times are the user's local wall time with its offset.
  *
  * @param zones     every body zone with when it was last used and its colour band
  * @param suggested zone code to suggest next
@@ -24,7 +25,7 @@ public record InjectionSitesDTO(
     public record Zone(
             String zone,
             String label,
-            @JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime lastUsedAt,
+            @JsonSerialize(using = OffsetSecondsSerializer.class) OffsetDateTime lastUsedAt,
             String status
     ) {}
 
@@ -33,7 +34,7 @@ public record InjectionSitesDTO(
     /** @param zone a zone code, or {@code unknown} */
     public record Recent(
             UUID noteId,
-            @JsonFormat(pattern = GlycemicEventDTO.TIME) LocalDateTime time,
+            @JsonSerialize(using = OffsetSecondsSerializer.class) OffsetDateTime time,
             String zone,
             double units,
             boolean basal

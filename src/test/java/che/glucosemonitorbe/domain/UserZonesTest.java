@@ -64,4 +64,43 @@ class UserZonesTest {
         // Three real hours elapse across a two-hour move of the wall clock.
         assertThat(elapsedMs).isEqualTo(3 * 3600_000L);
     }
+
+    @Test
+    @DisplayName("withOffset: the user's wall time with that zone's offset, to the second; null stays null")
+    void withOffset_keepsWallTimeAndAddsTheZonesOffset() {
+        LocalDateTime wall = LocalDateTime.of(2027, 1, 1, 10, 0, 7, 123_456_789);
+
+        assertThat(UserZones.withOffset(wall, ZoneId.of("Europe/Moscow")))
+                .isEqualTo(java.time.OffsetDateTime.of(2027, 1, 1, 10, 0, 7, 0, ZoneOffset.ofHours(3)));
+        assertThat(UserZones.formatWithOffset(wall, ZoneId.of("Europe/Moscow"))).isEqualTo("2027-01-01T10:00:07+03:00");
+        assertThat(UserZones.formatWithOffset(wall.withSecond(0), ZoneOffset.UTC)).isEqualTo("2027-01-01T10:00:00Z");
+        assertThat(UserZones.withOffset(null, ZoneOffset.UTC)).isNull();
+        assertThat(UserZones.formatWithOffset(null, ZoneOffset.UTC)).isNull();
+    }
+
+    @Test
+    @DisplayName("withOffset: the offset follows DST on the date itself")
+    void withOffset_followsDst() {
+        ZoneId berlin = ZoneId.of("Europe/Berlin");
+        assertThat(UserZones.formatWithOffset(LocalDateTime.of(2026, 7, 1, 12, 0), berlin))
+                .isEqualTo("2026-07-01T12:00:00+02:00");
+        assertThat(UserZones.formatWithOffset(LocalDateTime.of(2026, 12, 1, 12, 0), berlin))
+                .isEqualTo("2026-12-01T12:00:00+01:00");
+    }
+
+    @Test
+    @DisplayName("parseWall: reads stored times with or without an offset, keeping their wall clock")
+    void parseWall_acceptsBothStoredForms() {
+        LocalDateTime wall = LocalDateTime.of(2026, 10, 31, 12, 0);
+
+        assertThat(UserZones.parseWall("2026-10-31T12:00:00")).isEqualTo(wall);
+        assertThat(UserZones.parseWall("2026-10-31T12:00")).isEqualTo(wall);
+        assertThat(UserZones.parseWall("2026-10-31T12:00:00.5")).isEqualTo(wall.withNano(500_000_000));
+        assertThat(UserZones.parseWall("2026-10-31T12:00:00+03:00")).isEqualTo(wall);
+        assertThat(UserZones.parseWall("2026-10-31T12:00:00-10:00")).isEqualTo(wall);
+        assertThat(UserZones.parseWall("2026-10-31T12:00:00Z")).isEqualTo(wall);
+        assertThat(UserZones.parseWall(UserZones.formatWithOffset(wall, ZoneId.of("Asia/Dubai")))).isEqualTo(wall);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> UserZones.parseWall("12:00"))
+                .isInstanceOf(java.time.format.DateTimeParseException.class);
+    }
 }

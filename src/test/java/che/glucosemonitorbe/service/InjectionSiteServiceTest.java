@@ -6,6 +6,8 @@ import che.glucosemonitorbe.repository.NoteRepository;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,6 +21,7 @@ class InjectionSiteServiceTest {
 
     private static final UUID USER = UUID.randomUUID();
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 10, 13, 12, 0);
+    private static final ZoneId MOSCOW = ZoneId.of("Europe/Moscow");
 
     private final NoteRepository notes = mock(NoteRepository.class);
     private final InjectionSiteService service = new InjectionSiteService(notes, mock(UserSettingsService.class));
@@ -42,15 +45,16 @@ class InjectionSiteServiceTest {
                 note(14, 20.0, "abd_ur", Note.TYPE_LONG_ACTING),
                 note(40, 1.0, "thigh_l", Note.TYPE_NORMAL)));
 
-        InjectionSitesDTO dto = service.summary(USER, true, NOW);
+        InjectionSitesDTO dto = service.summary(USER, true, NOW, MOSCOW);
 
         assertThat(dto.recent()).extracting(InjectionSitesDTO.Recent::noteId).first().isEqualTo(latest.getId());
+        assertThat(dto.recent().get(0).time()).isEqualTo(latest.getTimestamp().atOffset(ZoneOffset.ofHours(3)));
         assertThat(dto.recent()).hasSize(4);
         assertThat(dto.recent().get(2).basal()).isTrue();
         assertThat(dto.zones()).filteredOn(z -> z.zone().equals("abd_ur"))
                 .singleElement().satisfies(z -> {
                     assertThat(z.status()).isEqualTo("USED_24H");
-                    assertThat(z.lastUsedAt()).isEqualTo(latest.getTimestamp());
+                    assertThat(z.lastUsedAt()).isEqualTo(latest.getTimestamp().atOffset(ZoneOffset.ofHours(3)));
                 });
         assertThat(dto.zones()).filteredOn(z -> z.zone().equals("thigh_l"))
                 .singleElement().extracting(InjectionSitesDTO.Zone::status).isEqualTo("USED_72H");
@@ -65,7 +69,7 @@ class InjectionSiteServiceTest {
     void anEmptyHistorySuggestsTheFirstZoneWithoutAWarning() {
         when(notes.findByUserIdAndTimestampBetween(eq(USER), any(), any())).thenReturn(List.of());
 
-        InjectionSitesDTO dto = service.summary(USER, true, NOW);
+        InjectionSitesDTO dto = service.summary(USER, true, NOW, MOSCOW);
 
         assertThat(dto.suggested()).isEqualTo("abd_ur");
         assertThat(dto.warning()).isNull();
