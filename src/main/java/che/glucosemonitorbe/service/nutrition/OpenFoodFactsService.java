@@ -108,14 +108,7 @@ public class OpenFoodFactsService {
                key = "'off:search:' + #query.toLowerCase() + ':' + #pageSize")
     public List<OFFProductDto> searchProducts(String query, int pageSize) {
         int limit = Math.min(pageSize, 50);
-        List<OFFProductDocument> local;
-        try {
-            local = offProductRepository.findByProductNameContaining(query, PageRequest.of(0, limit));
-        } catch (Exception e) {
-            // Timed out or Mongo unavailable: the remote API below can still answer.
-            log.warn("OFF local search failed: query='{}' error={}", query, e.toString());
-            local = List.of();
-        }
+        List<OFFProductDocument> local = searchLocal(query, limit);
         if (!local.isEmpty()) {
             log.debug("OFF local search hit: query='{}' results={}", query, local.size());
             return local.stream().map(doc -> toDto(doc, doc.getCode())).toList();
@@ -139,6 +132,42 @@ public class OpenFoodFactsService {
             log.warn("OFF search failed: query={} error={}", query, e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * Local dump search: by name words through the {@code _keywords} index first; only when that finds
+     * nothing (a part of a word, a typo) the slow substring scan, which Mongo stops after two seconds.
+     * A failure of either is a miss, so the remote API below can still answer.
+     */
+    private List<OFFProductDocument> searchLocal(String query, int limit) {
+        List<String> words = keywords(query);
+        if (!words.isEmpty()) {
+            try {
+                List<OFFProductDocument> found = offProductRepository.findByKeywords(words, PageRequest.of(0, limit));
+                if (!found.isEmpty()) return found;
+            } catch (Exception e) {
+                log.warn("OFF keyword search failed: query='{}' error={}", query, e.toString());
+            }
+        }
+        try {
+            return offProductRepository.findByProductNameContaining(query, PageRequest.of(0, limit));
+        } catch (Exception e) {
+            // Timed out or Mongo unavailable.
+            log.warn("OFF local search failed: query='{}' error={}", query, e.toString());
+            return List.of();
+        }
+    }
+
+    /** The query as the dump's {@code _keywords}: lowercase words, accents removed. */
+    static List<String> keywords(String query) {
+        if (query == null) return List.of();
+        String plain = java.text.Normalizer.normalize(query, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        return java.util.Arrays.stream(plain.split("[^\\p{L}\\p{N}]+"))
+                .filter(w -> w.length() >= 2)
+                .distinct()
+                .toList();
     }
 
     private static OFFProductDto toDto(OFFProductDocument doc, String barcode) {
