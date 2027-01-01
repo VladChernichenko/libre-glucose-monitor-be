@@ -233,8 +233,8 @@ public class LibreLinkUpController {
     static ResponseStatusException libreFailure(String what, Exception e) {
         for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
             if (t instanceof LibreCredentialsRejectedException) {
-                return new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        what + ": LibreLinkUp rejected the email or password. Check them and sign in again.", e);
+                // Shown to the user as the whole message, so no "Could not ..." prefix.
+                return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Incorrect email or password", e);
             }
             if (t instanceof InvalidConfigurationException) {
                 return new ResponseStatusException(HttpStatus.BAD_REQUEST, what + ": " + t.getMessage(), e);
