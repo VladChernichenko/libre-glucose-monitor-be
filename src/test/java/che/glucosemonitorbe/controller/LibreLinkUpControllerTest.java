@@ -1,6 +1,10 @@
 package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.dto.*;
+import che.glucosemonitorbe.exception.GlobalExceptionHandler;
+import che.glucosemonitorbe.exception.InvalidConfigurationException;
+import che.glucosemonitorbe.service.libre.LibreCredentialsRejectedException;
+import che.glucosemonitorbe.service.libre.LibreRateLimitedException;
 import che.glucosemonitorbe.service.LibreLinkUpService;
 import che.glucosemonitorbe.service.UserDataSourceConfigService;
 import che.glucosemonitorbe.service.UserService;
@@ -52,7 +56,9 @@ class LibreLinkUpControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
         userId = UUID.randomUUID();
         UserDto userDto = UserDto.builder().id(userId).username("testuser").build();
         when(userService.getUserByUsername("testuser")).thenReturn(userDto);
@@ -153,17 +159,51 @@ class LibreLinkUpControllerTest {
     }
 
     @Test
-    @DisplayName("POST /auth/login - service error returns 400")
-    void authenticate_serviceThrows_returns400() throws Exception {
+    @DisplayName("POST /auth/login - upstream failure returns 502 JSON without the upstream text")
+    void authenticate_upstreamFails_returns502Json() throws Exception {
         LibreAuthRequest req = new LibreAuthRequest("bad@example.com", "wrong");
-        when(libreLinkUpService.authenticate(any(), any())).thenThrow(new RuntimeException("Auth failed"));
+        when(libreLinkUpService.authenticate(any(), any()))
+                .thenThrow(new RuntimeException("LibreLinkUp authentication failed: HTTP 500 - internal detail"));
+
+        mockMvc.perform(post("/api/libre/auth/login")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(req)))
+                .andExpect(status().isBadGateway())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(502))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("Could not sign in to LibreLinkUp")))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("internal detail"))));
+    }
+
+    @Test
+    @DisplayName("POST /auth/login - rejected email/password stays 400 with a JSON reason")
+    void authenticate_credentialsRejected_returns400Json() throws Exception {
+        LibreAuthRequest req = new LibreAuthRequest("bad@example.com", "wrong");
+        when(libreLinkUpService.authenticate(any(), any()))
+                .thenThrow(new LibreCredentialsRejectedException("LibreLinkUp authentication error: incorrect username/password"));
 
         mockMvc.perform(post("/api/libre/auth/login")
                         .principal(auth)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(req)))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Authentication failed")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("rejected the email or password")));
+    }
+
+    @Test
+    @DisplayName("POST /auth/login - LibreLinkUp rate limit returns 429 JSON")
+    void authenticate_rateLimited_returns429Json() throws Exception {
+        LibreAuthRequest req = new LibreAuthRequest("a@example.com", "pw");
+        when(libreLinkUpService.authenticate(any(), any()))
+                .thenThrow(new LibreRateLimitedException("LibreLinkUp authentication failed: HTTP 429", null));
+
+        mockMvc.perform(post("/api/libre/auth/login")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(req)))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Wait a few minutes")));
     }
 
     @Test
@@ -235,13 +275,35 @@ class LibreLinkUpControllerTest {
     }
 
     @Test
-    @DisplayName("GET /connections - service error returns 400")
-    void getConnections_serviceThrows_returns400() throws Exception {
-        when(libreLinkUpService.getConnections(any())).thenThrow(new RuntimeException("Not authenticated"));
+    @DisplayName("GET /connections - no LibreLinkUp login stored returns 400 JSON")
+    void getConnections_notConnected_returns400Json() throws Exception {
+        when(libreLinkUpService.getConnections(any())).thenThrow(new InvalidConfigurationException(
+                "Not authenticated with LibreLinkUp. Sign in to LibreLinkUp in Settings."));
 
         mockMvc.perform(get("/api/libre/connections").principal(auth))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Failed to fetch connections")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Not authenticated with LibreLinkUp")));
+    }
+
+    @Test
+    @DisplayName("GET /connections - rejected stored credentials wrapped in a fetch failure stay 400")
+    void getConnections_wrappedCredentialsRejected_returns400Json() throws Exception {
+        when(libreLinkUpService.getConnections(any())).thenThrow(new RuntimeException("Failed to fetch LibreLinkUp connections",
+                new LibreCredentialsRejectedException("incorrect username/password")));
+
+        mockMvc.perform(get("/api/libre/connections").principal(auth))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("rejected the email or password")));
+    }
+
+    @Test
+    @DisplayName("GET /connections - upstream error returns 502 JSON")
+    void getConnections_serviceThrows_returns502Json() throws Exception {
+        when(libreLinkUpService.getConnections(any())).thenThrow(new RuntimeException("Connection refused"));
+
+        mockMvc.perform(get("/api/libre/connections").principal(auth))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.startsWith("Could not fetch LibreLinkUp connections")));
     }
 
     // -- GET /api/libre/connections/{patientId}/graph --------------------------
@@ -278,14 +340,16 @@ class LibreLinkUpControllerTest {
     }
 
     @Test
-    @DisplayName("GET /connections/{id}/history - service error returns 400")
-    void getGlucoseHistory_serviceThrows_returns400() throws Exception {
+    @DisplayName("GET /connections/{id}/history - upstream error returns 502 JSON")
+    void getGlucoseHistory_serviceThrows_returns502Json() throws Exception {
         when(libreLinkUpService.getGlucoseHistory(any(), anyInt(), any(), any(), any()))
                 .thenThrow(new RuntimeException("History error"));
 
         mockMvc.perform(get("/api/libre/connections/p1/history").principal(auth))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Failed to fetch glucose history")));
+                .andExpect(status().isBadGateway())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(502))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("LibreLinkUp")));
     }
 
     // -- GET /api/libre/connections/{patientId}/sensor -------------------------
@@ -306,14 +370,16 @@ class LibreLinkUpControllerTest {
     }
 
     @Test
-    @DisplayName("GET /connections/{id}/sensor - service error returns 400")
-    void getSensorInfo_serviceThrows_returns400() throws Exception {
+    @DisplayName("GET /connections/{id}/sensor - upstream error returns 502 JSON")
+    void getSensorInfo_serviceThrows_returns502Json() throws Exception {
         when(libreLinkUpService.getSensorInfo(any(), any()))
                 .thenThrow(new RuntimeException("Sensor error"));
 
         mockMvc.perform(get("/api/libre/connections/p1/sensor").principal(auth))
-                .andExpect(status().isBadRequest())
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("Failed to fetch sensor info")));
+                .andExpect(status().isBadGateway())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(502))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("LibreLinkUp")));
     }
 
 }

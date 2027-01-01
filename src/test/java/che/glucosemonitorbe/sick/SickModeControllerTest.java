@@ -1,6 +1,7 @@
 package che.glucosemonitorbe.sick;
 
 import che.glucosemonitorbe.dto.UserDto;
+import che.glucosemonitorbe.exception.GlobalExceptionHandler;
 import che.glucosemonitorbe.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,9 @@ class SickModeControllerTest {
     @BeforeEach
     void setUp() {
         when(userService.getUserByUsername("alice")).thenReturn(UserDto.builder().id(userId).username("alice").build());
-        mockMvc = MockMvcBuilders.standaloneSetup(new SickModeController(sickModeService, userService)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new SickModeController(sickModeService, userService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
     }
 
     private static SickModeStatusDTO active() {
@@ -83,12 +86,26 @@ class SickModeControllerTest {
     }
 
     @Test
-    void anIllegalArgumentBecomesBadRequest() throws Exception {
+    void anIllegalArgumentBecomesBadRequestWithTheJsonErrorBody() throws Exception {
         when(sickModeService.start(userId, SickSeverity.MILD, Since.NOW))
                 .thenThrow(new IllegalArgumentException("Sick mode is already active"));
         mockMvc.perform(post("/api/sick-mode/start").principal(auth).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"severity\":\"MILD\",\"since\":\"NOW\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string("Sick mode is already active"));
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Sick mode is already active"))
+                .andExpect(jsonPath("$.path").value("/api/sick-mode/start"));
+    }
+
+    @Test
+    void aRejectedStepUpAlsoCarriesTheReason() throws Exception {
+        UUID noteId = UUID.randomUUID();
+        when(sickModeService.decideStepUp(userId, noteId, true))
+                .thenThrow(new IllegalArgumentException("Sick mode is not active"));
+        mockMvc.perform(post("/api/sick-mode/step-up").principal(auth).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"noteId\":\"" + noteId + "\",\"accept\":true}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Sick mode is not active"));
     }
 }

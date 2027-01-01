@@ -6,9 +6,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 import java.util.function.Function;
@@ -41,19 +43,19 @@ public class SickModeController {
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Sick mode started"),
                     @ApiResponse(responseCode = "400", description = "Already active, unselectable severity or start too early") })
     @PostMapping("/start")
-    public ResponseEntity<?> start(Authentication authentication, @RequestBody StartRequest request) {
+    public ResponseEntity<SickModeStatusDTO> start(Authentication authentication, @RequestBody StartRequest request) {
         return run(authentication, id -> sickModeService.start(id, request.severity(), request.since()));
     }
 
     @Operation(summary = "Change the severity of the active episode")
     @PutMapping("/severity")
-    public ResponseEntity<?> changeSeverity(Authentication authentication, @RequestBody SeverityRequest request) {
+    public ResponseEntity<SickModeStatusDTO> changeSeverity(Authentication authentication, @RequestBody SeverityRequest request) {
         return run(authentication, id -> sickModeService.changeSeverity(id, request.severity()));
     }
 
     @Operation(summary = "End sick mode (reason USER or MORNING_NO)")
     @PostMapping("/end")
-    public ResponseEntity<?> end(Authentication authentication, @RequestBody EndRequest request) {
+    public ResponseEntity<SickModeStatusDTO> end(Authentication authentication, @RequestBody EndRequest request) {
         return run(authentication, id -> sickModeService.end(id, request.reason()));
     }
 
@@ -61,15 +63,16 @@ public class SickModeController {
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Decision recorded (or already recorded)"),
                     @ApiResponse(responseCode = "400", description = "Not active, or the note is not the current proposal") })
     @PostMapping("/step-up")
-    public ResponseEntity<?> stepUp(Authentication authentication, @RequestBody StepUpRequest request) {
+    public ResponseEntity<SickModeStatusDTO> stepUp(Authentication authentication, @RequestBody StepUpRequest request) {
         return run(authentication, id -> sickModeService.decideStepUp(id, request.noteId(), request.accept()));
     }
 
-    private ResponseEntity<?> run(Authentication authentication, Function<UUID, SickModeStatusDTO> command) {
+    /** A rejected command is a 400 with the service's reason, as the standard JSON error body. */
+    private ResponseEntity<SickModeStatusDTO> run(Authentication authentication, Function<UUID, SickModeStatusDTO> command) {
         try {
             return ResponseEntity.ok(command.apply(userId(authentication)));
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
         }
     }
 

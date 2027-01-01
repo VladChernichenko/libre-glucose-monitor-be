@@ -1,10 +1,13 @@
 package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.dto.*;
+import che.glucosemonitorbe.exception.InvalidConfigurationException;
 import che.glucosemonitorbe.service.LibreLinkUpService;
 import che.glucosemonitorbe.service.LibreLinkUpSyncService;
 import che.glucosemonitorbe.service.UserDataSourceConfigService;
 import che.glucosemonitorbe.service.UserService;
+import che.glucosemonitorbe.service.libre.LibreCredentialsRejectedException;
+import che.glucosemonitorbe.service.libre.LibreRateLimitedException;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -16,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -43,14 +47,16 @@ public class LibreLinkUpController {
 
     @Operation(summary = "Authenticate with LibreLinkUp API")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Auth token returned"),
-                    @ApiResponse(responseCode = "400", description = "Authentication failed") })
+                    @ApiResponse(responseCode = "400", description = "LibreLinkUp rejected the email or password"),
+                    @ApiResponse(responseCode = "429", description = "LibreLinkUp rate-limited the request"),
+                    @ApiResponse(responseCode = "502", description = "LibreLinkUp unreachable or failed") })
     @PostMapping("/auth/login")
     public ResponseEntity<?> authenticate(@RequestBody LibreAuthRequest authRequest, Authentication authentication) {
+        UUID uid = userId(authentication);
         try {
             String username = authentication.getName();
             logger.info("User {} requesting LibreLinkUp authentication", username);
 
-            UUID uid = userId(authentication);
             LibreAuthResponse response = libreLinkUpService.authenticate(authRequest, uid);
             logger.info("LibreLinkUp authentication successful for user {}", username);
 
@@ -70,7 +76,7 @@ public class LibreLinkUpController {
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             logger.error("LibreLinkUp authentication failed for user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Authentication failed: " + e.getMessage());
+            throw libreFailure("Could not sign in to LibreLinkUp", e);
         }
     }
 
@@ -79,11 +85,11 @@ public class LibreLinkUpController {
      */
     @GetMapping("/connections")
     public ResponseEntity<?> getConnections(Authentication authentication) {
+        UUID uid = userId(authentication);
         try {
             String username = authentication.getName();
             logger.info("User {} requesting LibreLinkUp connections", username);
 
-            UUID uid = userId(authentication);
             List<LibreConnection> connections = libreLinkUpService.getConnections(uid);
 
             // Persist patientId from first connection so the scheduler can poll glucose data.
@@ -102,7 +108,7 @@ public class LibreLinkUpController {
             return ResponseEntity.ok(connections);
         } catch (Exception e) {
             logger.error("Failed to fetch LibreLinkUp connections for user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Failed to fetch connections: " + e.getMessage());
+            throw libreFailure("Could not fetch LibreLinkUp connections", e);
         }
     }
 
@@ -175,11 +181,12 @@ public class LibreLinkUpController {
             @RequestParam(required = false) String startDate,
             @RequestParam(required = false) String endDate,
             Authentication authentication) {
+        UUID uid = userId(authentication);
         try {
             String username = authentication.getName();
             logger.info("User {} requesting LibreLinkUp glucose history for patient {} ({} days)", username, patientId, days);
 
-            LibreGlucoseData historyData = libreLinkUpService.getGlucoseHistory(patientId, days, startDate, endDate, userId(authentication));
+            LibreGlucoseData historyData = libreLinkUpService.getGlucoseHistory(patientId, days, startDate, endDate, uid);
             logger.info("Retrieved {} historical glucose readings for patient {} and user {}", 
                        historyData.getData().size(), patientId, username);
 
@@ -187,7 +194,7 @@ public class LibreLinkUpController {
         } catch (Exception e) {
             logger.error("Failed to fetch LibreLinkUp glucose history for patient {} and user {}: {}", 
                         patientId, authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Failed to fetch glucose history: " + e.getMessage());
+            throw libreFailure("Could not fetch glucose history from LibreLinkUp", e);
         }
     }
 
@@ -201,19 +208,43 @@ public class LibreLinkUpController {
     public ResponseEntity<?> getSensorInfo(
             @PathVariable String patientId,
             Authentication authentication) {
+        UUID uid = userId(authentication);
         try {
             String username = authentication.getName();
             logger.info("User {} requesting sensor info for patient {}", username, patientId);
 
-            LibreSensorInfo info = libreLinkUpService.getSensorInfo(patientId, userId(authentication));
+            LibreSensorInfo info = libreLinkUpService.getSensorInfo(patientId, uid);
             logger.info("Retrieved sensor info for patient {} and user {}: {}", patientId, username, info);
 
             return ResponseEntity.ok(info);
         } catch (Exception e) {
             logger.error("Failed to fetch sensor info for patient {} and user {}: {}",
                     patientId, authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().body("Failed to fetch sensor info: " + e.getMessage());
+            throw libreFailure("Could not fetch sensor info from LibreLinkUp", e);
         }
     }
 
+    /**
+     * Maps a LibreLinkUp failure (already logged by the caller) to the standard JSON error body.
+     * Only what the user can act on is 4xx: rejected credentials or a missing LibreLinkUp login
+     * (400) and LibreLinkUp rate-limiting (429). Anything else is LibreLinkUp failing or
+     * unreachable (502). The upstream error text is never returned, only a fixed message.
+     */
+    static ResponseStatusException libreFailure(String what, Exception e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof LibreCredentialsRejectedException) {
+                return new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        what + ": LibreLinkUp rejected the email or password. Check them and sign in again.", e);
+            }
+            if (t instanceof InvalidConfigurationException) {
+                return new ResponseStatusException(HttpStatus.BAD_REQUEST, what + ": " + t.getMessage(), e);
+            }
+            if (t instanceof LibreRateLimitedException) {
+                return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                        what + ": LibreLinkUp is limiting requests. Wait a few minutes and try again.", e);
+            }
+        }
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                what + ": LibreLinkUp did not respond as expected. Please try again later.", e);
+    }
 }
