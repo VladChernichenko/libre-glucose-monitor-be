@@ -29,7 +29,6 @@ public class UserDataSourceConfigController {
 
     private final UserDataSourceConfigService configService;
     private final UserService userService;
-    private final NightScoutIntegration nightScoutIntegration;
 
     @Operation(summary = "Save or update a CGM data source configuration")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Configuration saved"),
@@ -107,79 +106,6 @@ public class UserDataSourceConfigController {
     }
 
     /**
-     * Get configuration status for the authenticated user
-     */
-    @GetMapping("/status")
-    public ResponseEntity<DataSourceConfigStatusDto> getConfigStatus(Authentication authentication) {
-        try {
-            log.info("User {} requesting configuration status", authentication.getName());
-            
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            DataSourceConfigStatusDto status = configService.getConfigStatus(userId);
-            
-            log.info("Retrieved configuration status for user {}: hasAnyConfig={}, preferredDataSource={}", 
-                    authentication.getName(), status.isHasAnyConfig(), status.getPreferredDataSource());
-            return ResponseEntity.ok(status);
-            
-        } catch (Exception e) {
-            log.error("Error retrieving configuration status for user {}: {}", authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-    }
-
-    /**
-     * Activate a specific configuration
-     */
-    @PostMapping("/{configId}/activate")
-    public ResponseEntity<UserDataSourceConfigDto> activateConfig(
-            @PathVariable UUID configId,
-            Authentication authentication) {
-        
-        try {
-            log.info("User {} activating configuration {}", authentication.getName(), configId);
-            
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            UserDataSourceConfigDto activatedConfig = configService.activateConfig(userId, configId);
-            
-            log.info("Successfully activated configuration {} for user {}", configId, authentication.getName());
-            return ResponseEntity.ok(activatedConfig);
-            
-        } catch (IllegalArgumentException e) {
-            log.error("Invalid activation request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
-            log.error("Error activating configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-    }
-
-    /**
-     * Deactivate a specific configuration
-     */
-    @PostMapping("/{configId}/deactivate")
-    public ResponseEntity<String> deactivateConfig(
-            @PathVariable UUID configId,
-            Authentication authentication) {
-        
-        try {
-            log.info("User {} deactivating configuration {}", authentication.getName(), configId);
-            
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            configService.deactivateConfig(userId, configId);
-            
-            log.info("Successfully deactivated configuration {} for user {}", configId, authentication.getName());
-            return ResponseEntity.ok("Configuration deactivated successfully");
-            
-        } catch (IllegalArgumentException e) {
-            log.error("Invalid deactivation request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
-            log.error("Error deactivating configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-    }
-
-    /**
      * Delete a configuration
      */
     @DeleteMapping("/{configId}")
@@ -205,89 +131,4 @@ public class UserDataSourceConfigController {
         }
     }
 
-    @Operation(summary = "Test Nightscout connectivity without saving credentials")
-    @ApiResponses({ @ApiResponse(responseCode = "200", description = "Connection test result returned (ok=true/false)") })
-    @PostMapping("/test-nightscout")
-    public ResponseEntity<NightscoutTestResponseDto> testNightscout(
-            @Valid @RequestBody NightscoutTestRequestDto request,
-            Authentication authentication) {
-        return runNightscoutProbe(request, authentication);
-    }
-
-    private ResponseEntity<NightscoutTestResponseDto> runNightscoutProbe(
-            NightscoutTestRequestDto request,
-            Authentication authentication
-    ) {
-        try {
-            String username = authentication != null ? authentication.getName() : "anonymous";
-            log.info("User {} running Nightscout connection test", username);
-            NightscoutTestResponseDto result = nightScoutIntegration.probeNightscout(
-                    request.getNightscoutUrl(),
-                    request.getNightscoutApiSecret(),
-                    request.getNightscoutApiToken());
-            return ResponseEntity.ok(result);
-        } catch (Exception e) {
-            log.warn("Nightscout connection test failed unexpectedly: {}", e.getMessage());
-            return ResponseEntity.ok(NightscoutTestResponseDto.builder()
-                    .ok(false)
-                    .message("Connection test failed. Please verify URL/credentials and try again.")
-                    .build());
-        }
-    }
-
-    /**
-     * Test a configuration
-     */
-    @PostMapping("/{configId}/test")
-    public ResponseEntity<String> testConfig(
-            @PathVariable UUID configId,
-            Authentication authentication) {
-        
-        try {
-            log.info("User {} testing configuration {}", authentication.getName(), configId);
-            
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            boolean isValid = configService.testConfig(userId, configId);
-            
-            if (isValid) {
-                log.info("Configuration {} test passed for user {}", configId, authentication.getName());
-                return ResponseEntity.ok("Configuration test successful");
-            } else {
-                log.warn("Configuration {} test failed for user {}", configId, authentication.getName());
-                return ResponseEntity.badRequest().body("Configuration test failed");
-            }
-            
-        } catch (IllegalArgumentException e) {
-            log.error("Invalid test request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
-            log.error("Error testing configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-    }
-
-    /**
-     * Update last used timestamp for a configuration
-     */
-    @PostMapping("/{configId}/last-used")
-    public ResponseEntity<String> updateLastUsed(
-            @PathVariable UUID configId,
-            Authentication authentication) {
-        
-        try {
-            log.debug("User {} updating last used timestamp for configuration {}", authentication.getName(), configId);
-            
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            configService.updateLastUsed(userId, configId);
-            
-            return ResponseEntity.ok("Last used timestamp updated");
-            
-        } catch (IllegalArgumentException e) {
-            log.error("Invalid last used update request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
-        } catch (Exception e) {
-            log.error("Error updating last used timestamp for configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
-        }
-    }
 }

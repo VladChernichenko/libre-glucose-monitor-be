@@ -116,29 +116,6 @@ class NightscoutCgmIntegrationTest {
     }
 
     @Test
-    @DisplayName("Test Nightscout endpoint with invalid URL returns error response (not 500)")
-    void testNightscout_invalidUrl_returnsErrorNotServerError() {
-        RegisterRequest req = validRegister();
-        HttpHeaders headers = authedHeaders(req);
-
-        NightscoutTestRequestDto testReq = new NightscoutTestRequestDto();
-        testReq.setNightscoutUrl("not-a-valid-url");
-        testReq.setNightscoutApiSecret("");
-        testReq.setNightscoutApiToken("");
-
-        ResponseEntity<NightscoutTestResponseDto> resp = rest.exchange(
-                "/api/user/data-source-config/test-nightscout",
-                HttpMethod.POST,
-                new HttpEntity<>(testReq, headers),
-                NightscoutTestResponseDto.class);
-
-        // Should be 200 with ok=false, NOT a 500
-        assertEquals(HttpStatus.OK, resp.getStatusCode());
-        assertNotNull(resp.getBody());
-        assertFalse(resp.getBody().isOk(), "Expected ok=false for invalid URL");
-    }
-
-    @Test
     @DisplayName("Fetch stored chart data returns empty list when no data synced")
     void getStoredChartData_emptyWhenNoSync() {
         RegisterRequest req = validRegister();

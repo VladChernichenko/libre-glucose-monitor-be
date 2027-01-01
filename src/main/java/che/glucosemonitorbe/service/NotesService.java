@@ -3,7 +3,6 @@ package che.glucosemonitorbe.service;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger;
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.NoteDto;
-import che.glucosemonitorbe.dto.NotesSummaryResponse;
 import che.glucosemonitorbe.dto.UpdateNoteRequest;
 import che.glucosemonitorbe.domain.ActivityIntensity;
 import che.glucosemonitorbe.domain.ActivityType;
@@ -66,16 +65,6 @@ public class NotesService {
     @Cacheable(value = "userNotes", key = "#userId")
     public List<NoteDto> getAllNotes(UUID userId) {
         List<Note> notes = noteRepository.findByUserIdOrderByTimestampDesc(userId);
-        return notes.stream()
-                .map(this::toDtoWithPhoto)
-                .collect(Collectors.toList());
-    }
-    
-    /**
-     * Get notes within a date range for a user
-     */
-    public List<NoteDto> getNotesInRange(UUID userId, LocalDateTime startDate, LocalDateTime endDate) {
-        List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId, startDate, endDate);
         return notes.stream()
                 .map(this::toDtoWithPhoto)
                 .collect(Collectors.toList());
@@ -327,56 +316,6 @@ public class NotesService {
         return r == Math.rint(r) ? String.valueOf((long) r) : String.valueOf(r);
     }
     
-    /**
-     * Get notes summary for a user
-     */
-    public NotesSummaryResponse getNotesSummary(UUID userId) {
-        Long totalNotes = noteRepository.countByUserId(userId);
-        
-        // Get today's date range
-        LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-        LocalDateTime endOfDay = startOfDay.plusDays(1);
-        
-        Double totalCarbsToday = noteRepository.sumCarbsTodayByUserId(userId, startOfDay, endOfDay);
-        Double totalInsulinToday = noteRepository.sumInsulinTodayByUserId(userId, startOfDay, endOfDay);
-        Double averageGlucose = noteRepository.averageGlucoseTodayByUserId(userId, startOfDay, endOfDay);
-        
-        // Calculate carb-insulin ratio
-        Double carbInsulinRatio = 0.0;
-        if (totalInsulinToday != null && totalInsulinToday > 0) {
-            carbInsulinRatio = totalCarbsToday / totalInsulinToday;
-        }
-        
-        return new NotesSummaryResponse(
-            totalNotes,
-            totalCarbsToday != null ? totalCarbsToday : 0.0,
-            totalInsulinToday != null ? totalInsulinToday : 0.0,
-            averageGlucose,
-            carbInsulinRatio
-        );
-    }
-    
-    /**
-     * Get today's notes for a user
-     */
-    public List<NoteDto> getTodayNotes(UUID userId) {
-        // Get today's date range
-        LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-        LocalDateTime endOfDay = startOfDay.plusDays(1);
-        
-        List<Note> notes = noteRepository.findTodayNotesByUserId(userId, startOfDay, endOfDay);
-        return notes.stream()
-                .map(this::toDtoWithPhoto)
-                .collect(Collectors.toList());
-    }
-    
-    /**
-     * Check if a note exists and belongs to the user
-     */
-    public boolean noteExistsAndBelongsToUser(UUID userId, UUID noteId) {
-        return noteRepository.findByIdAndUserId(noteId, userId).isPresent();
-    }
-
     /**
      * Upload a meal photo for an existing note, replacing any previous photo.
      */

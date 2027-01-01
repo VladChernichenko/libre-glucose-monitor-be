@@ -28,12 +28,6 @@ public class ClinicalKnowledgeChunk {
     @Column(nullable = false, length = 64)
     private String conditionTag;
 
-    @Column(length = 64)
-    private String insulinTypeTag;
-
-    @Column(length = 32)
-    private String riskClass;
-
     @Column(length = 32)
     private String evidenceLevel;
 

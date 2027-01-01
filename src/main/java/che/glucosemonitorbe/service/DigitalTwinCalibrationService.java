@@ -417,32 +417,6 @@ public class DigitalTwinCalibrationService {
         return UserZones.resolve(tz, offsetMinutes);
     }
 
-    /** Current twin status for a user (for the API / UI). */
-    @Transactional(readOnly = true)
-    public che.glucosemonitorbe.dto.DigitalTwinStatusDTO getStatus(UUID userId) {
-        return twinRepository.findByUserId(userId)
-                .map(t -> che.glucosemonitorbe.dto.DigitalTwinStatusDTO.builder()
-                        .applied(Boolean.TRUE.equals(t.getApplied()))
-                        .isfScale(t.getIsfScale())
-                        .agScale(t.getAgScale())
-                        .maeBaseline(t.getMaeBaseline())
-                        .maeCalibrated(t.getMaeCalibrated())
-                        .improvementPct(t.getImprovementPct())
-                        .trainSamples(t.getTrainSamples())
-                        .valSamples(t.getValSamples())
-                        .confidence(t.getConfidence())
-                        .status(t.getStatus())
-                        .fittedAt(t.getFittedAt())
-                        .neverCalibrated(false)
-                        .build())
-                .orElseGet(() -> che.glucosemonitorbe.dto.DigitalTwinStatusDTO.builder()
-                        .applied(false)
-                        .isfScale(1.0).agScale(1.0)
-                        .neverCalibrated(true)
-                        .status("not yet calibrated")
-                        .build());
-    }
-
     // -- Persistence ----------------------------------------------------------
 
     /** @param activityFit the activity stage's outcome, or {@code null} when it did not run (stored as neutral) */

@@ -57,13 +57,10 @@ class UserDataSourceConfigServiceTest {
         UserDataSourceConfig config = new UserDataSourceConfig(user(userId), "libre@example.com", "pw", "patient", true);
         config.setId(configId);
         when(repository.findById(configId)).thenReturn(Optional.of(config));
-        when(repository.save(config)).thenReturn(config);
 
-        service.activateConfig(userId, configId);
-        service.deactivateConfig(userId, configId);
         service.deleteConfig(userId, configId);
 
-        verify(libreSessionStore, times(3)).clear(userId);
+        verify(libreSessionStore).clear(userId);
     }
 
     @Test
@@ -74,7 +71,6 @@ class UserDataSourceConfigServiceTest {
         config.setId(configId);
         when(repository.findById(configId)).thenReturn(Optional.of(config));
 
-        service.deactivateConfig(userId, configId);
         service.deleteConfig(userId, configId);
 
         verifyNoInteractions(libreSessionStore);
@@ -122,49 +118,16 @@ class UserDataSourceConfigServiceTest {
     }
 
     @Test
-    void activateConfigFailsForDifferentUser() {
-        UUID userId = UUID.randomUUID();
-        UUID otherUserId = UUID.randomUUID();
-        UUID configId = UUID.randomUUID();
-
-        UserDataSourceConfig config = new UserDataSourceConfig();
-        config.setId(configId);
-        config.setDataSource(UserDataSourceConfig.DataSourceType.NIGHTSCOUT);
-        config.setUser(user(otherUserId));
-        when(repository.findById(configId)).thenReturn(Optional.of(config));
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.activateConfig(userId, configId));
-        assertTrue(ex.getMessage().contains("does not belong"));
-    }
-
-    @Test
-    void deactivateAndDeleteConfigCallsRepository() {
+    void deleteConfigCallsRepository() {
         UUID userId = UUID.randomUUID();
         UUID configId = UUID.randomUUID();
         UserDataSourceConfig config = new UserDataSourceConfig(user(userId), NIGHTSCOUT_URL, "sec", "tok");
         config.setId(configId);
         when(repository.findById(configId)).thenReturn(Optional.of(config));
 
-        service.deactivateConfig(userId, configId);
         service.deleteConfig(userId, configId);
 
-        verify(repository).save(config);
         verify(repository).delete(config);
-    }
-
-    @Test
-    void testConfigNightscoutReturnsFalseWhenUrlBlank() {
-        UUID userId = UUID.randomUUID();
-        UUID configId = UUID.randomUUID();
-        UserDataSourceConfig config = new UserDataSourceConfig();
-        config.setId(configId);
-        config.setUser(user(userId));
-        config.setDataSource(UserDataSourceConfig.DataSourceType.NIGHTSCOUT);
-        config.setNightscoutUrl("   ");
-        when(repository.findById(configId)).thenReturn(Optional.of(config));
-
-        boolean result = service.testConfig(userId, configId);
-        assertFalse(result);
     }
 
     // -- Re-saving the form must not wipe credentials the GET never returns ------

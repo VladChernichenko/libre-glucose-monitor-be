@@ -92,20 +92,6 @@ public class TokenBlacklistService {
     }
 
     /**
-     * Logout-all-devices: every token for this user issued before now is rejected from here on.
-     * The watermark is never cleared - a later login simply mints tokens issued after it.
-     */
-    @Transactional
-    public void blacklistAllDevicesForUser(String username) {
-        if (username == null || username.isBlank()) {
-            return;
-        }
-        Instant now = Instant.now();
-        watermarkRepository.save(new UserTokenWatermark(username.trim(), now));
-        log.info("Logout-all watermark set for user {} at {}", username, now);
-    }
-
-    /**
      * True if a token issued at {@code issuedAt} for {@code username} predates the user's last
      * logout-all. A token with no issue time cannot be shown to postdate it, so it is rejected
      * whenever a watermark exists.

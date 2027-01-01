@@ -177,20 +177,4 @@ public class AuthService {
         }
     }
     
-    /**
-     * Logout from all devices by blacklisting all user's tokens
-     * Note: This is a simplified implementation. In production, you'd track user sessions.
-     */
-    public LogoutResponse logoutAllDevices(String username) {
-        try {
-            // Moves the user's "tokens valid after" watermark to now: every token issued before
-            // this call is rejected from here on, including after the user logs in again.
-            log.info("Logout all devices requested for user: {}", username);
-            tokenBlacklistService.blacklistAllDevicesForUser(username);
-            return LogoutResponse.success("Logged out from all devices");
-        } catch (Exception e) {
-            log.error("Error during logout all devices: {}", e.getMessage());
-            return LogoutResponse.error("Logout all devices failed: " + e.getMessage());
-        }
-    }
 }
