@@ -13,14 +13,16 @@ public class CreateNoteRequest {
     private LocalDateTime timestamp;
 
     @NotNull
+    @JsonAlias("carbsGrams")
     private Double carbs;
     /** Bounds of an estimated carb value (g); null when the value is exact. */
     private Double carbsLow;
     private Double carbsHigh;
+    @JsonAlias("insulinUnits")
     private Double insulin;
     private String meal;
     private String comment;
-    @JsonAlias("glucoseLevel")
+    @JsonAlias({"glucoseLevel", "glucoseMmolL"})
     private Double glucoseValue;
     private String detailedInput;
     private String insulinDose;
