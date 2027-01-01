@@ -3,6 +3,7 @@ package che.glucosemonitorbe.controller;
 import che.glucosemonitorbe.dto.UserDto;
 import che.glucosemonitorbe.exception.GlobalExceptionHandler;
 import che.glucosemonitorbe.exception.ResourceNotFoundException;
+import che.glucosemonitorbe.service.NoteNutritionPreparer;
 import che.glucosemonitorbe.service.NotesService;
 import che.glucosemonitorbe.service.UserService;
 import che.glucosemonitorbe.storage.NotePhotoStorageService;
@@ -28,6 +29,7 @@ class NotesControllerPhotoTest {
 
     @Mock NotesService notesService;
     @Mock UserService userService;
+    @Mock NoteNutritionPreparer noteNutritionPreparer;
 
     private final UUID userId = UUID.randomUUID();
     private final UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken("alice", null);
@@ -36,7 +38,7 @@ class NotesControllerPhotoTest {
     @BeforeEach
     void setUp() {
         when(userService.getUserByUsername("alice")).thenReturn(UserDto.builder().id(userId).username("alice").build());
-        mockMvc = MockMvcBuilders.standaloneSetup(new NotesController(notesService, userService))
+        mockMvc = MockMvcBuilders.standaloneSetup(new NotesController(notesService, userService, noteNutritionPreparer))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

@@ -126,6 +126,8 @@ public class NotesService {
                     }
                 } catch (Exception ignored) {}
             }
+        } else if (request.isNutritionLookupDone()) {
+            keepDefaultAbsorption(note);
         } else {
             enrichNutrition(note);
         }
@@ -230,7 +232,11 @@ public class NotesService {
         if (!clientProfileSupplied
                 && (existingNote.getNutritionProfile() == null
                     || existingNote.getNutritionProfile().isBlank())) {
-            enrichNutrition(existingNote);
+            if (request.isNutritionLookupDone()) {
+                keepDefaultAbsorption(existingNote);
+            } else {
+                enrichNutrition(existingNote);
+            }
         }
 
         Note updatedNote = noteRepository.save(existingNote);
@@ -418,6 +424,11 @@ public class NotesService {
         return dto;
     }
 
+    /**
+     * Calls USDA, Open Food Facts and the LLM. Inside this class's transaction that holds a database
+     * connection for seconds, so the API's note endpoints do the lookup first, in
+     * {@link NoteNutritionPreparer}, and only other callers still land here.
+     */
     private void enrichNutrition(Note note) {
         try {
             NutritionSnapshot snapshot = foodCompositionService.composeFromText(
@@ -428,12 +439,18 @@ public class NotesService {
             );
             note.setAbsorptionMode(snapshot.getAbsorptionMode());
             note.setNutritionProfile(objectMapper.writeValueAsString(snapshot));
-        } catch (Exception ignored) {
-            // Preserve client-supplied absorptionMode when enrichment fails; fall back to DEFAULT_DECAY.
-            if (note.getAbsorptionMode() == null) {
-                note.setAbsorptionMode("DEFAULT_DECAY");
-            }
-            note.setNutritionProfile(null);
+        } catch (Exception e) {
+            log.warn("Nutrition enrichment failed for a note of user {}; using the default absorption: {}",
+                    note.getUserId(), e.toString());
+            keepDefaultAbsorption(note);
         }
+    }
+
+    /** No profile: keeps a client-supplied absorptionMode, else DEFAULT_DECAY. */
+    private static void keepDefaultAbsorption(Note note) {
+        if (note.getAbsorptionMode() == null) {
+            note.setAbsorptionMode("DEFAULT_DECAY");
+        }
+        note.setNutritionProfile(null);
     }
 }
