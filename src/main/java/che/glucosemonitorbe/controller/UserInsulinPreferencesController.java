@@ -10,9 +10,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
@@ -38,7 +40,7 @@ public class UserInsulinPreferencesController {
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Preferences updated"),
                     @ApiResponse(responseCode = "400", description = "Invalid values") })
     @PutMapping
-    public ResponseEntity<?> put(
+    public ResponseEntity<UserInsulinPreferencesDTO> put(
             Authentication authentication,
             @Valid @RequestBody UpdateUserInsulinPreferencesRequest request) {
         try {
@@ -46,7 +48,7 @@ public class UserInsulinPreferencesController {
             UserInsulinPreferencesDTO saved = userInsulinPreferencesService.savePreferences(userId, request);
             return ResponseEntity.ok(saved);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
         }
     }
 }

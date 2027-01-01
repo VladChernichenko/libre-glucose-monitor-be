@@ -5,6 +5,7 @@ import che.glucosemonitorbe.circuitbreaker.CircuitBreakerException;
 import che.glucosemonitorbe.circuitbreaker.CircuitBreakerManager;
 import che.glucosemonitorbe.domain.UserDataSourceConfig;
 import che.glucosemonitorbe.dto.*;
+import che.glucosemonitorbe.exception.InvalidConfigurationException;
 import che.glucosemonitorbe.repository.UserDataSourceConfigRepository;
 import che.glucosemonitorbe.service.libre.LibreCredentialsRejectedException;
 import che.glucosemonitorbe.service.libre.LibreLinkUpClient;
@@ -555,7 +556,8 @@ public class LibreLinkUpService {
             }
             LibreAuthRequest stored = storedCredentials(userId);
             if (stored == null) {
-                throw new RuntimeException("Not authenticated with LibreLinkUp");
+                // No LibreLinkUp login stored: the user has to sign in, so it is a client error (400), not an outage.
+                throw new InvalidConfigurationException("Not authenticated with LibreLinkUp. Sign in to LibreLinkUp in Settings.");
             }
             logger.info("LibreLinkUp session missing for user {} - logging in again from stored credentials", userId);
             try {

@@ -16,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.UUID;
@@ -51,10 +52,10 @@ public class UserDataSourceConfigController {
             
         } catch (IllegalArgumentException e) {
             log.error("Invalid configuration request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error saving configuration for user {}: {}", authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not save the data source configuration. Please try again.", e);
         }
     }
 
@@ -74,7 +75,7 @@ public class UserDataSourceConfigController {
             
         } catch (Exception e) {
             log.error("Error retrieving configurations for user {}: {}", authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not load the data source configurations. Please try again.", e);
         }
     }
 
@@ -102,7 +103,7 @@ public class UserDataSourceConfigController {
             
         } catch (Exception e) {
             log.error("Error retrieving active {} configuration for user {}: {}", dataSource, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not load the active data source configuration. Please try again.", e);
         }
     }
 
@@ -123,7 +124,7 @@ public class UserDataSourceConfigController {
             
         } catch (Exception e) {
             log.error("Error retrieving configuration status for user {}: {}", authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not load the data source configuration status. Please try again.", e);
         }
     }
 
@@ -146,10 +147,10 @@ public class UserDataSourceConfigController {
             
         } catch (IllegalArgumentException e) {
             log.error("Invalid activation request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error activating configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not activate the data source configuration. Please try again.", e);
         }
     }
 
@@ -172,10 +173,10 @@ public class UserDataSourceConfigController {
             
         } catch (IllegalArgumentException e) {
             log.error("Invalid deactivation request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error deactivating configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not deactivate the data source configuration. Please try again.", e);
         }
     }
 
@@ -198,10 +199,10 @@ public class UserDataSourceConfigController {
             
         } catch (IllegalArgumentException e) {
             log.error("Invalid deletion request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error deleting configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not delete the data source configuration. Please try again.", e);
         }
     }
 
@@ -242,28 +243,28 @@ public class UserDataSourceConfigController {
     public ResponseEntity<String> testConfig(
             @PathVariable UUID configId,
             Authentication authentication) {
-        
+
+        boolean isValid;
         try {
             log.info("User {} testing configuration {}", authentication.getName(), configId);
-            
+
             UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            boolean isValid = configService.testConfig(userId, configId);
-            
-            if (isValid) {
-                log.info("Configuration {} test passed for user {}", configId, authentication.getName());
-                return ResponseEntity.ok("Configuration test successful");
-            } else {
-                log.warn("Configuration {} test failed for user {}", configId, authentication.getName());
-                return ResponseEntity.badRequest().body("Configuration test failed");
-            }
-            
+            isValid = configService.testConfig(userId, configId);
         } catch (IllegalArgumentException e) {
             log.error("Invalid test request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error testing configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not test the data source configuration. Please try again.", e);
         }
+
+        if (!isValid) {
+            log.warn("Configuration {} test failed for user {}", configId, authentication.getName());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Configuration test failed. Check the URL and credentials.");
+        }
+        log.info("Configuration {} test passed for user {}", configId, authentication.getName());
+        return ResponseEntity.ok("Configuration test successful");
     }
 
     /**
@@ -284,10 +285,20 @@ public class UserDataSourceConfigController {
             
         } catch (IllegalArgumentException e) {
             log.error("Invalid last used update request from user {}: {}", authentication.getName(), e.getMessage());
-            return ResponseEntity.badRequest().build();
+            throw badRequest(e);
         } catch (Exception e) {
             log.error("Error updating last used timestamp for configuration {} for user {}: {}", configId, authentication.getName(), e.getMessage(), e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            throw internalError("Could not update the data source configuration. Please try again.", e);
         }
+    }
+
+    /** Client-actionable rejection from the service: 400 with its reason in the standard JSON error body. */
+    private static ResponseStatusException badRequest(IllegalArgumentException e) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage(), e);
+    }
+
+    /** Unexpected failure (already logged): 500 with a safe message, never the exception text. */
+    private static ResponseStatusException internalError(String message, Exception e) {
+        return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, message, e);
     }
 }
