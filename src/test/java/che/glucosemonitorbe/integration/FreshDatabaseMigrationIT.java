@@ -49,7 +49,7 @@ class FreshDatabaseMigrationIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM food_alias", Integer.class)).isEqualTo(274);
         // the identity sequence continues past the seeded ids
         Long next = jdbc.queryForObject(
-                "INSERT INTO food (canonical_name) VALUES ('rebaseline probe') RETURNING id", Long.class);
+                "INSERT INTO food (canonical_name, typical_serving_g) VALUES ('rebaseline probe', 100) RETURNING id", Long.class);
         assertThat(next).isGreaterThan(1025L);
     }
 }

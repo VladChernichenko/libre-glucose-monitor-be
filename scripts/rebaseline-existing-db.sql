@@ -14,9 +14,8 @@
 --   6. Start the new build. Flyway sees no history table, baselines the database
 --      at V2 (spring.flyway.baseline-version) and runs nothing; Hibernate validates.
 --
--- ROLLBACK before step 6: ALTER TABLE flyway_schema_history_pre_rebaseline
--- RENAME TO flyway_schema_history; the dropped tables and columns only come
--- back from the step-2 backup (pg_restore).
+-- ROLLBACK: restore the step-2 backup (pg_restore --clean). The dropped tables
+-- and columns and the original history table names only come back from it.
 -- =============================================================================
 
 BEGIN;
@@ -28,6 +27,30 @@ ALTER TABLE clinical_knowledge_chunk DROP COLUMN IF EXISTS insulin_type_tag;
 ALTER TABLE clinical_knowledge_chunk DROP COLUMN IF EXISTS risk_class;
 
 -- Keep the old history under another name: the new build starts without one.
+-- Its primary key and index keep their names after a table rename
+-- (flyway_schema_history_pk, flyway_schema_history_s_idx), and Flyway needs those
+-- names for the new history table, so they are renamed too.
 ALTER TABLE flyway_schema_history RENAME TO flyway_schema_history_pre_rebaseline;
+
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT conname FROM pg_constraint
+             WHERE conrelid = 'flyway_schema_history_pre_rebaseline'::regclass
+               AND conname LIKE 'flyway_schema_history%'
+               AND conname NOT LIKE 'flyway_schema_history_pre_rebaseline%'
+    LOOP
+        EXECUTE format('ALTER TABLE flyway_schema_history_pre_rebaseline RENAME CONSTRAINT %I TO %I',
+                       r.conname, replace(r.conname, 'flyway_schema_history', 'flyway_schema_history_pre_rebaseline'));
+    END LOOP;
+    FOR r IN SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+             WHERE i.indrelid = 'flyway_schema_history_pre_rebaseline'::regclass
+               AND c.relname LIKE 'flyway_schema_history%'
+               AND c.relname NOT LIKE 'flyway_schema_history_pre_rebaseline%'
+    LOOP
+        EXECUTE format('ALTER INDEX %I RENAME TO %I',
+                       r.relname, replace(r.relname, 'flyway_schema_history', 'flyway_schema_history_pre_rebaseline'));
+    END LOOP;
+END $$;
 
 COMMIT;
