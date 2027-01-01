@@ -44,17 +44,33 @@ public class UserDataSourceConfigService {
         // Get user
         User user = userService.getUserById(userId);
         
+        // Read before deactivating: the active config is the one whose credentials may carry over.
+        Optional<UserDataSourceConfig> previousNightscout = request.isNightscoutConfig()
+                ? repository.findByUserIdAndDataSourceAndIsActiveTrue(userId, request.getDataSource())
+                : Optional.empty();
+
         // Deactivate existing configs of the same type
         repository.deactivateConfigsByUserIdAndDataSource(userId, request.getDataSource());
         
         // Create new configuration
         UserDataSourceConfig config;
         if (request.isNightscoutConfig()) {
+            String secret = request.getNightscoutApiSecret();
+            String token = request.getNightscoutApiToken();
+            // GET never returns the secret or token, so a client that re-saves the form without
+            // retyping them sends both blank. Keep the stored ones in that case, but only for the
+            // same server: a new URL must never receive the old server's credentials.
+            if (isBlank(secret) && isBlank(token) && previousNightscout
+                    .filter(prev -> sameNightscoutUrl(prev.getNightscoutUrl(), request.getNightscoutUrl()))
+                    .isPresent()) {
+                secret = previousNightscout.get().getNightscoutApiSecret();
+                token = previousNightscout.get().getNightscoutApiToken();
+            }
             config = new UserDataSourceConfig(
                 user,
                 request.getNightscoutUrl(),
-                request.getNightscoutApiSecret(),
-                request.getNightscoutApiToken()
+                secret,
+                token
             );
         } else if (request.isLibreConfig()) {
             config = new UserDataSourceConfig(
@@ -299,6 +315,22 @@ public class UserDataSourceConfigService {
         }
         
         return false;
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.trim().isEmpty();
+    }
+
+    /** Same server if the URLs match ignoring case, surrounding spaces and trailing slashes. */
+    static boolean sameNightscoutUrl(String a, String b) {
+        if (a == null || b == null) return false;
+        return stripTrailingSlashes(a.trim()).equalsIgnoreCase(stripTrailingSlashes(b.trim()));
+    }
+
+    private static String stripTrailingSlashes(String s) {
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '/') end--;
+        return s.substring(0, end);
     }
 
     /**
