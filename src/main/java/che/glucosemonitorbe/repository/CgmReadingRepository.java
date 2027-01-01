@@ -32,6 +32,13 @@ public interface CgmReadingRepository extends JpaRepository<CgmReading, UUID> {
 
     List<CgmReading> findByUserIdOrderByDateTimestampAsc(UUID userId);
 
+    /** The newest readings first, one page of them: the latest {@code n} without reading the rest. */
+    List<CgmReading> findByUserIdOrderByDateTimestampDesc(UUID userId, Pageable pageable);
+
+    /** As above, only readings whose external id starts with {@code prefix} (e.g. {@code llu-}). */
+    List<CgmReading> findByUserIdAndExternalIdStartingWithOrderByDateTimestampDesc(
+            UUID userId, String prefix, Pageable pageable);
+
     /** The user's most recent stored reading, from any data source. */
     Optional<CgmReading> findFirstByUserIdOrderByDateTimestampDesc(UUID userId);
 
