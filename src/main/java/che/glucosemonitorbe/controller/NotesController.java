@@ -2,8 +2,8 @@ package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.NoteDto;
-import che.glucosemonitorbe.dto.NotesSummaryResponse;
 import che.glucosemonitorbe.dto.UpdateNoteRequest;
+import che.glucosemonitorbe.service.NoteNutritionPreparer;
 import che.glucosemonitorbe.service.NotesService;
 import che.glucosemonitorbe.service.UserService;
 import che.glucosemonitorbe.storage.NotePhotoStorageService;
@@ -40,6 +40,7 @@ public class NotesController {
 
     private final NotesService notesService;
     private final UserService userService;
+    private final NoteNutritionPreparer noteNutritionPreparer;
 
     @Operation(summary = "Get all notes for the authenticated user")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "Notes list returned"),
@@ -48,16 +49,6 @@ public class NotesController {
     public ResponseEntity<List<NoteDto>> getAllNotes(Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
         return ResponseEntity.ok(notesService.getAllNotes(userId));
-    }
-
-    @Operation(summary = "Get notes within a date range for the authenticated user")
-    @GetMapping("/range")
-    public ResponseEntity<List<NoteDto>> getNotesInRange(
-            Authentication authentication,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate) {
-        UUID userId = getUserIdFromAuthentication(authentication);
-        return ResponseEntity.ok(notesService.getNotesInRange(userId, startDate, endDate));
     }
 
     @Operation(summary = "Get a specific note by ID for the authenticated user")
@@ -74,6 +65,8 @@ public class NotesController {
     @PostMapping
     public ResponseEntity<NoteDto> createNote(@Valid @RequestBody CreateNoteRequest request, Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
+        // Food lookups (USDA, Open Food Facts, LLM) run here, before the save's transaction.
+        noteNutritionPreparer.prepare(userId, request);
         NoteDto createdNote = notesService.createNote(userId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(createdNote);
     }
@@ -81,9 +74,10 @@ public class NotesController {
     @Operation(summary = "Update an existing note for the authenticated user")
     @PutMapping("/{id}")
     public ResponseEntity<NoteDto> updateNote(@PathVariable UUID id,
-                                              @RequestBody UpdateNoteRequest request,
+                                              @Valid @RequestBody UpdateNoteRequest request,
                                               Authentication authentication) {
         UUID userId = getUserIdFromAuthentication(authentication);
+        noteNutritionPreparer.prepare(userId, id, request);
         NoteDto updatedNote = notesService.updateNote(userId, id, request);
         if (updatedNote == null) {
             return ResponseEntity.notFound().build();
@@ -124,25 +118,6 @@ public class NotesController {
                 ? MediaType.parseMediaType(photo.contentType())
                 : MediaType.APPLICATION_OCTET_STREAM;
         return ResponseEntity.ok().contentType(mediaType).body(photo.data());
-    }
-
-    @Operation(summary = "Get notes summary for the authenticated user")
-    @GetMapping("/summary")
-    public ResponseEntity<NotesSummaryResponse> getNotesSummary(Authentication authentication) {
-        UUID userId = getUserIdFromAuthentication(authentication);
-        return ResponseEntity.ok(notesService.getNotesSummary(userId));
-    }
-
-    @Operation(summary = "Get today's notes for the authenticated user")
-    @GetMapping("/today")
-    public ResponseEntity<List<NoteDto>> getTodayNotes(Authentication authentication) {
-        UUID userId = getUserIdFromAuthentication(authentication);
-        return ResponseEntity.ok(notesService.getTodayNotes(userId));
-    }
-
-    @GetMapping("/health")
-    public ResponseEntity<String> healthCheck() {
-        return ResponseEntity.ok("Notes API is healthy");
     }
 
     /** Resolve the authenticated user's id; the security filter guarantees authentication is present. */

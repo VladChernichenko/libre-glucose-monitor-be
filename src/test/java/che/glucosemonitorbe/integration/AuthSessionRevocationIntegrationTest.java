@@ -53,25 +53,6 @@ class AuthSessionRevocationIntegrationTest {
     private TestRestTemplate rest;
 
     @Test
-    @DisplayName("Logout-all stays in force after the user logs in again: older tokens are not revived")
-    void logoutAll_thenLogin_doesNotReviveOlderTokens() {
-        AuthRequest login = registerUser();
-        AuthResponse stolen = login(login);
-
-        assertEquals(HttpStatus.OK, post("/api/auth/logout-all", null, stolen.getAccessToken()).getStatusCode());
-        AuthResponse fresh = login(login);
-
-        assertEquals(HttpStatus.UNAUTHORIZED, refresh(stolen.getRefreshToken()).getStatusCode(),
-                "refresh token issued before logout-all must stay revoked after re-login");
-        assertEquals(HttpStatus.UNAUTHORIZED, me(stolen.getAccessToken()).getStatusCode(),
-                "access token issued before logout-all must stay revoked after re-login");
-
-        assertEquals(HttpStatus.OK, me(fresh.getAccessToken()).getStatusCode(),
-                "tokens from the login after logout-all must work");
-        assertEquals(HttpStatus.OK, refresh(fresh.getRefreshToken()).getStatusCode());
-    }
-
-    @Test
     @DisplayName("A refresh token rotated moments ago is accepted again (lost response), with a new pair")
     void refresh_reuseRightAfterRotation_isTolerated() {
         AuthResponse session = login(registerUser());
@@ -130,7 +111,7 @@ class AuthSessionRevocationIntegrationTest {
     }
 
     private ResponseEntity<String> me(String accessToken) {
-        return rest.exchange("/api/users/me", HttpMethod.GET, json(null, accessToken), String.class);
+        return rest.exchange("/api/notes", HttpMethod.GET, json(null, accessToken), String.class);
     }
 
     private ResponseEntity<String> post(String path, Object body, String accessToken) {

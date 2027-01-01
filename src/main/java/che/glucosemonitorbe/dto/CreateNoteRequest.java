@@ -1,5 +1,11 @@
 package che.glucosemonitorbe.dto;
 
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
+
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotNull;
@@ -13,20 +19,38 @@ public class CreateNoteRequest {
     private LocalDateTime timestamp;
 
     @NotNull
+    @JsonAlias("carbsGrams")
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_CARBS_G_TEXT)
     private Double carbs;
     /** Bounds of an estimated carb value (g); null when the value is exact. */
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_CARBS_G_TEXT)
     private Double carbsLow;
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_CARBS_G_TEXT)
     private Double carbsHigh;
+    @JsonAlias("insulinUnits")
+    @DecimalMin("0.0")
+    @DecimalMax(NoteLimits.MAX_INSULIN_UNITS_TEXT)
     private Double insulin;
+    @Size(max = NoteLimits.MEAL_CHARS)
     private String meal;
+    @Size(max = NoteLimits.COMMENT_CHARS)
     private String comment;
-    @JsonAlias("glucoseLevel")
+    @JsonAlias({"glucoseLevel", "glucoseMmolL"})
+    @DecimalMin(NoteLimits.MIN_GLUCOSE_MMOL_TEXT)
+    @DecimalMax(NoteLimits.MAX_GLUCOSE_MMOL_TEXT)
     private Double glucoseValue;
+    @Size(max = NoteLimits.DETAILED_INPUT_CHARS)
     private String detailedInput;
+    @Size(max = NoteLimits.INSULIN_DOSE_CHARS)
     private String insulinDose;
     private Boolean mockData;
+    @Size(max = NoteLimits.ABSORPTION_MODE_CHARS)
     private String absorptionMode;
     /** Note category: "normal" (default) or "long_acting". */
+    @Size(max = NoteLimits.TYPE_CHARS)
     private String type;
 
     /** Server-side only: set by the assistant when it logs a note from chat. Never read from client JSON. */
@@ -40,6 +64,7 @@ public class CreateNoteRequest {
      * pattern, bolus strategy and {@code suggestedDurationHours} which drive the
      * 8 h HFHP prediction path.
      */
+    @Size(max = NoteLimits.NUTRITION_PROFILE_CHARS)
     private String nutritionProfile;
     
     @com.fasterxml.jackson.annotation.JsonIgnore
@@ -170,8 +195,13 @@ public class CreateNoteRequest {
         this.type = type;
     }
 
+    @Size(max = NoteLimits.ACTIVITY_TYPE_CHARS)
+
     private String activityType;
+    @Size(max = NoteLimits.INTENSITY_CHARS)
     private String intensity;
+    @Min(0)
+    @Max(NoteLimits.MAX_ACTIVITY_MINUTES)
     private Integer durationMin;
 
     public String getActivityType() { return activityType; }
@@ -182,8 +212,22 @@ public class CreateNoteRequest {
     public void setDurationMin(Integer durationMin) { this.durationMin = durationMin; }
 
     /** Injection site code for an insulin note (see {@link che.glucosemonitorbe.domain.InjectionSiteZone}). */
+    @Size(max = NoteLimits.SITE_ZONE_CHARS)
     private String siteZone;
 
     public String getSiteZone() { return siteZone; }
     public void setSiteZone(String siteZone) { this.siteZone = siteZone; }
+
+    /**
+     * Server-side only: {@link che.glucosemonitorbe.service.NoteNutritionPreparer} already tried the
+     * food lookup outside the transaction and it failed, so the save must not try again inside it.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean nutritionLookupDone;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isNutritionLookupDone() { return nutritionLookupDone; }
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public void setNutritionLookupDone(boolean nutritionLookupDone) { this.nutritionLookupDone = nutritionLookupDone; }
 }

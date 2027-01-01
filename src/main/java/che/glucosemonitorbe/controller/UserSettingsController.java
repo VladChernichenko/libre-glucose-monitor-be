@@ -9,9 +9,11 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.UUID;
 
@@ -21,6 +23,10 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UserSettingsController {
 
+    // No try/catch here: GlobalExceptionHandler answers every failure with its status and a logged
+    // correlation id (503 for the database, 400 for bad input). These settings (ISF, carb ratios)
+    // feed the dose, so a database failure must not look like a bad request.
+
     private final UserSettingsService userSettingsService;
     private final UserService userService;
     
@@ -29,13 +35,9 @@ public class UserSettingsController {
                     @ApiResponse(responseCode = "401", description = "Unauthorized") })
     @GetMapping
     public ResponseEntity<UserSettingsDTO> getUserSettings(Authentication authentication) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
-            return ResponseEntity.ok(settings);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
+        UUID userId = getUserIdFromAuthentication(authentication);
+        UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
+        return ResponseEntity.ok(settings);
     }
     
     @Operation(summary = "Create or update COB settings")
@@ -44,13 +46,9 @@ public class UserSettingsController {
     public ResponseEntity<UserSettingsDTO> saveUserSettings(
             Authentication authentication,
             @Valid @RequestBody UserSettingsDTO settingsDTO) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            UserSettingsDTO savedSettings = userSettingsService.saveUserSettings(userId, settingsDTO);
-            return ResponseEntity.ok(savedSettings);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
+        UUID userId = getUserIdFromAuthentication(authentication);
+        UserSettingsDTO savedSettings = userSettingsService.saveUserSettings(userId, settingsDTO);
+        return ResponseEntity.ok(savedSettings);
     }
     
     /**
@@ -63,13 +61,9 @@ public class UserSettingsController {
     public ResponseEntity<UserSettingsDTO> updateUserSettings(
             Authentication authentication,
             @Valid @RequestBody UserSettingsDTO settingsDTO) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            UserSettingsDTO updatedSettings = userSettingsService.saveUserSettings(userId, settingsDTO);
-            return ResponseEntity.ok(updatedSettings);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
+        UUID userId = getUserIdFromAuthentication(authentication);
+        UserSettingsDTO updatedSettings = userSettingsService.saveUserSettings(userId, settingsDTO);
+        return ResponseEntity.ok(updatedSettings);
     }
     
     /**
@@ -79,29 +73,9 @@ public class UserSettingsController {
      */
     @DeleteMapping
     public ResponseEntity<Void> deleteUserSettings(Authentication authentication) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            userSettingsService.deleteUserSettings(userId);
-            return ResponseEntity.ok().build();
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
-    }
-    
-    /**
-     * Check if COB settings exist for the authenticated user
-     * @param authentication the authentication object
-     * @return true if settings exist, false otherwise
-     */
-    @GetMapping("/exists")
-    public ResponseEntity<Boolean> hasUserSettings(Authentication authentication) {
-        try {
-            UUID userId = getUserIdFromAuthentication(authentication);
-            boolean exists = userSettingsService.hasUserSettings(userId);
-            return ResponseEntity.ok(exists);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().build();
-        }
+        UUID userId = getUserIdFromAuthentication(authentication);
+        userSettingsService.deleteUserSettings(userId);
+        return ResponseEntity.ok().build();
     }
     
     /**
@@ -114,6 +88,6 @@ public class UserSettingsController {
             String username = authentication.getName();
             return userService.getUserByUsername(username).getId();
         }
-        throw new IllegalArgumentException("Invalid authentication");
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not authenticated");
     }
 }

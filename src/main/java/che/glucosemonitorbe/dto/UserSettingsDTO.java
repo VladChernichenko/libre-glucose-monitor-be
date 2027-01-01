@@ -7,6 +7,7 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import che.glucosemonitorbe.sick.SickProfile;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
@@ -46,7 +47,11 @@ public class UserSettingsDTO {
     private String timezone;
     /** Minutes EAST of UTC (UTC+4 = 240); fallback when timezone is absent or unparseable. */
     private Integer utcOffsetMinutes;
+    /** Minutes. Also accepted as {@code carbHalfLifeMinutes}. */
+    @JsonAlias("carbHalfLifeMinutes")
     private Integer carbHalfLife;
+    /** Minutes. Also accepted as {@code maxCobDurationMinutes}. */
+    @JsonAlias("maxCobDurationMinutes")
     private Integer maxCOBDuration;
     /** Body weight in kg - used for Hovorka model VG/VI scaling. NULL = 70 kg population default. */
     private Double bodyWeightKg;
@@ -262,5 +267,20 @@ public class UserSettingsDTO {
 
     private double sickMultiplierAt(LocalDateTime time) {
         return (sickProfile == null ? SickProfile.EMPTY : sickProfile).isfMultiplierAt(time);
+    }
+
+    // Unit-bearing names, sent next to the old ones while clients move over. Requests accept both
+    // (see the @JsonAlias on each field). The old names go once every client reads the new ones.
+
+    /** {@code carbHalfLife} in minutes. */
+    @JsonProperty(value = "carbHalfLifeMinutes", access = JsonProperty.Access.READ_ONLY)
+    public Integer getCarbHalfLifeMinutes() {
+        return carbHalfLife;
+    }
+
+    /** {@code maxCOBDuration} in minutes. */
+    @JsonProperty(value = "maxCobDurationMinutes", access = JsonProperty.Access.READ_ONLY)
+    public Integer getMaxCobDurationMinutes() {
+        return maxCOBDuration;
     }
 }

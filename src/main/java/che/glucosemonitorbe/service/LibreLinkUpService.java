@@ -355,18 +355,6 @@ public class LibreLinkUpService {
         }
     }
 
-    /** Most recent reading for a patient. BE-1: per-user credentials. */
-    public LibreGlucoseReading getCurrentGlucose(String patientId, UUID userId) throws Exception {
-        LibreGlucoseData glucoseData = getGlucoseData(patientId, 1, userId);
-        if (glucoseData.getData() != null && !glucoseData.getData().isEmpty()) {
-            // LLU graphData is sorted oldest-first; return the last element (most recent).
-            List<LibreGlucoseReading> readings = glucoseData.getData();
-            return readings.get(readings.size() - 1);
-        } else {
-            throw new RuntimeException("No glucose data available for patient " + patientId);
-        }
-    }
-
     /**
      * Historical glucose data for a patient. Delegates to {@link #getGlucoseData} (same /graph
      * endpoint) and applies optional date filtering on the result.

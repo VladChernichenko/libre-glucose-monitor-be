@@ -15,6 +15,7 @@
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS vector;
 
 -- -----------------------------------------------------------------------------
 -- Identity
@@ -31,8 +32,13 @@ CREATE TABLE IF NOT EXISTS users (
     credentials_non_expired  BOOLEAN      NOT NULL DEFAULT TRUE,
     account_non_locked       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    updated_at               TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    -- FALSE once the user has not used the app for 10 daytime hours (night excluded); inactive
+    -- users are left out of the CGM sync lanes. Any authenticated request sets it back to TRUE.
+    is_active                BOOLEAN      NOT NULL DEFAULT TRUE,
+    last_activity_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 
 -- -----------------------------------------------------------------------------
 -- Per-user COB / ISF parameters (single source of truth)
@@ -40,7 +46,10 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS user_settings (
     id                  UUID             PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id             UUID             NOT NULL UNIQUE,
-    carb_ratio          DOUBLE PRECISION NOT NULL DEFAULT 2.0,
+    csf_breakfast DOUBLE PRECISION DEFAULT 2.0,           -- mmol/L rise per 10 g carbs without insulin, 05:00-11:00; NULL = no ratio, dosing refused
+    csf_lunch DOUBLE PRECISION DEFAULT 2.0,               -- mmol/L rise per 10 g carbs without insulin, 11:00-16:00; NULL = no ratio, dosing refused
+    csf_dinner DOUBLE PRECISION DEFAULT 2.0,              -- mmol/L rise per 10 g carbs without insulin, 16:00-22:00; NULL = no ratio, dosing refused
+    csf_night DOUBLE PRECISION DEFAULT 2.0,               -- mmol/L rise per 10 g carbs without insulin, 22:00-05:00; NULL = no ratio, dosing refused
     isf                 DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     carb_half_life      INTEGER          NOT NULL DEFAULT 45,
     max_cob_duration    INTEGER          NOT NULL DEFAULT 240,
@@ -52,10 +61,15 @@ CREATE TABLE IF NOT EXISTS user_settings (
     timezone            VARCHAR(64),                             -- IANA zone id (e.g. 'Europe/Berlin'); authoritative, DST-aware
     utc_offset_minutes  INTEGER,                                 -- minutes EAST of UTC (UTC+4 = 240); fallback when timezone is absent/unknown
     prediction_engine   VARCHAR(16)      NOT NULL DEFAULT 'HOVORKA', -- dashboard forecast engine: HOVORKA | EMPIRICAL | BOTH
+    target_glucose_mmol DOUBLE PRECISION NOT NULL DEFAULT 5.55,      -- correction target (mmol/L); validated 4.4-10.0 at the API
+    rescue_carbs_g      INTEGER          NOT NULL DEFAULT 15,        -- rescue carb amount for hypo treatment (g); validated 5-40 at the API
     created_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     CONSTRAINT fk_user_settings_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    CONSTRAINT chk_user_settings_carb_ratio_positive CHECK (carb_ratio > 0),
+    CONSTRAINT chk_user_settings_csf_breakfast CHECK (csf_breakfast IS NULL OR (csf_breakfast >= 0.2 AND csf_breakfast <= 10)),
+    CONSTRAINT chk_user_settings_csf_lunch CHECK (csf_lunch IS NULL OR (csf_lunch >= 0.2 AND csf_lunch <= 10)),
+    CONSTRAINT chk_user_settings_csf_dinner CHECK (csf_dinner IS NULL OR (csf_dinner >= 0.2 AND csf_dinner <= 10)),
+    CONSTRAINT chk_user_settings_csf_night CHECK (csf_night IS NULL OR (csf_night >= 0.2 AND csf_night <= 10)),
     CONSTRAINT chk_user_settings_weight_positive CHECK (body_weight_kg IS NULL OR body_weight_kg > 0),
     CONSTRAINT chk_user_settings_isf_breakfast_positive CHECK (isf_breakfast IS NULL OR isf_breakfast > 0),
     CONSTRAINT chk_user_settings_isf_lunch_positive CHECK (isf_lunch IS NULL OR isf_lunch > 0),
@@ -93,6 +107,15 @@ CREATE TABLE IF NOT EXISTS notes (
     duration_min        INTEGER,
     -- Injection site of an insulin note (InjectionSiteZone code, e.g. 'abd_ur', or 'unknown'); NULL = not asked
     site_zone           VARCHAR(16),
+    -- Catalog code of the insulin this dose was (insulin_catalog.code), stamped from the user's
+    -- preferences when the note is saved; NULL = not recorded (treated as the current preference)
+    insulin_code        VARCHAR(32),
+    -- Assistant chat: uncertainty band on estimated carbs, context tags (JSON array of ContextTag names)
+    -- and the chat message that produced this note.
+    carbs_low           DOUBLE PRECISION,
+    carbs_high          DOUBLE PRECISION,
+    context_tags        JSONB,
+    chat_message_id     UUID,
     created_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     CONSTRAINT fk_notes_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -157,6 +180,9 @@ CREATE TABLE IF NOT EXISTS user_data_source_config (
     libre_password          VARCHAR(255),
     libre_patient_id        VARCHAR(255),
     libre_locale            VARCHAR(20),
+    -- Set when LibreLinkUp rejected the stored email/password ("incorrect username/password"):
+    -- the sync stops logging in until the user saves credentials again (which clears it).
+    libre_credentials_rejected_at TIMESTAMPTZ,
     is_active               BOOLEAN      NOT NULL DEFAULT TRUE,
     last_used               TIMESTAMPTZ,
     created_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
@@ -235,9 +261,17 @@ CREATE TABLE IF NOT EXISTS clinical_knowledge_chunk (
     source_topic        VARCHAR(128),
     source_published_at TIMESTAMPTZ,
     source_type         VARCHAR(32)  DEFAULT 'INTERNAL',
-    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    -- Clinical library (spec 6.9): chunked guideline/abstract passages, upserted by source_doc_id + chunk_index.
+    embedding           vector(1536),
+    citation            TEXT,
+    chunk_index         INT,
+    source_doc_id       VARCHAR(128),
+    CONSTRAINT uq_clinical_knowledge_chunk_doc_chunk UNIQUE (source_doc_id, chunk_index)
 );
 CREATE INDEX IF NOT EXISTS idx_clinical_knowledge_chunk_condition    ON clinical_knowledge_chunk(condition_tag);
+CREATE INDEX IF NOT EXISTS idx_clinical_knowledge_chunk_embedding
+    ON clinical_knowledge_chunk USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS idx_clinical_knowledge_chunk_source_type  ON clinical_knowledge_chunk(source_type);
 CREATE INDEX IF NOT EXISTS idx_clinical_knowledge_chunk_source_topic ON clinical_knowledge_chunk(source_topic);
 

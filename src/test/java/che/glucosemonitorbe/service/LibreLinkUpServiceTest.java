@@ -297,15 +297,6 @@ class LibreLinkUpServiceTest {
     }
 
     @Test
-    @DisplayName("getCurrentGlucose - unauthenticated user throws RuntimeException")
-    void getCurrentGlucose_requiresAuthentication() {
-        UUID userId = UUID.randomUUID();
-        assertThatThrownBy(() -> service.getCurrentGlucose("patient-1", userId))
-                .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("Not authenticated");
-    }
-
-    @Test
     @DisplayName("getGlucoseData - unauthenticated user throws RuntimeException")
     void getGlucoseData_requiresAuthentication() {
         UUID userId = UUID.randomUUID();

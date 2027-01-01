@@ -17,29 +17,14 @@ import java.util.UUID;
 public interface UserDataSourceConfigRepository extends JpaRepository<UserDataSourceConfig, UUID> {
 
     /**
-     * Find all configurations for a specific user
-     */
-    List<UserDataSourceConfig> findByUserOrderByCreatedAtDesc(User user);
-
-    /**
      * Find all configurations for a user by user ID
      */
     List<UserDataSourceConfig> findByUserIdOrderByCreatedAtDesc(UUID userId);
 
     /**
-     * Find active configuration for a specific user and data source type
-     */
-    Optional<UserDataSourceConfig> findByUserAndDataSourceAndIsActiveTrue(User user, UserDataSourceConfig.DataSourceType dataSource);
-
-    /**
      * Find active configuration for a user by user ID and data source type
      */
     Optional<UserDataSourceConfig> findByUserIdAndDataSourceAndIsActiveTrue(UUID userId, UserDataSourceConfig.DataSourceType dataSource);
-
-    /**
-     * Find all active configurations for a user
-     */
-    List<UserDataSourceConfig> findByUserIdAndIsActiveTrueOrderByCreatedAtDesc(UUID userId);
 
     /**
      * User IDs that have an active configuration of {@code dataSource} and are themselves active
@@ -59,37 +44,6 @@ public interface UserDataSourceConfigRepository extends JpaRepository<UserDataSo
             + " AND c.libreEmail IS NOT NULL AND c.librePassword IS NOT NULL"
             + " AND c.librePatientId IS NOT NULL AND TRIM(c.librePatientId) <> ''")
     List<UUID> findActiveLibreUserIdsWithCredentials();
-
-    /**
-     * Find all active Nightscout configurations for a user
-     */
-    @Query("SELECT c FROM UserDataSourceConfig c WHERE c.user.id = :userId AND c.dataSource = 'NIGHTSCOUT' AND c.isActive = true ORDER BY c.createdAt DESC")
-    List<UserDataSourceConfig> findActiveNightscoutConfigsByUserId(@Param("userId") UUID userId);
-
-    /**
-     * Find all active LibreLinkUp configurations for a user
-     */
-    @Query("SELECT c FROM UserDataSourceConfig c WHERE c.user.id = :userId AND c.dataSource = 'LIBRE_LINK_UP' AND c.isActive = true ORDER BY c.createdAt DESC")
-    List<UserDataSourceConfig> findActiveLibreConfigsByUserId(@Param("userId") UUID userId);
-
-    /**
-     * Check if a user has any active configuration of a specific type
-     */
-    boolean existsByUserIdAndDataSourceAndIsActiveTrue(UUID userId, UserDataSourceConfig.DataSourceType dataSource);
-
-    /**
-     * Find the most recently used configuration for a user
-     */
-    @Query("SELECT c FROM UserDataSourceConfig c WHERE c.user.id = :userId AND c.isActive = true ORDER BY c.lastUsed DESC NULLS LAST, c.createdAt DESC")
-    Optional<UserDataSourceConfig> findMostRecentlyUsedConfigByUserId(@Param("userId") UUID userId);
-
-    /**
-     * Deactivate all configurations for a user
-     */
-    @Modifying
-    @Transactional
-    @Query("UPDATE UserDataSourceConfig c SET c.isActive = false WHERE c.user.id = :userId")
-    void deactivateAllConfigsByUserId(@Param("userId") UUID userId);
 
     /**
      * Deactivate all configurations of a specific type for a user

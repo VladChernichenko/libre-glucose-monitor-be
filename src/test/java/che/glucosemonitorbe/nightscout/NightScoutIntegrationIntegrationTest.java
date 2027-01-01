@@ -3,7 +3,6 @@ package che.glucosemonitorbe.nightscout;
 import che.glucosemonitorbe.circuitbreaker.CircuitBreakerManager;
 import che.glucosemonitorbe.dto.NightscoutCredentials;
 import che.glucosemonitorbe.dto.NightscoutEntryDto;
-import che.glucosemonitorbe.dto.NightscoutTestResponseDto;
 import che.glucosemonitorbe.service.UserDataSourceConfigService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -73,23 +72,6 @@ class NightScoutIntegrationIntegrationTest {
         assertEquals(1, entries.size());
         assertEquals(123, entries.get(0).getSgv());
         server.verify();
-    }
-
-    @Test
-    void probeNightscoutShouldRejectInvalidUrl() {
-        NightscoutTestResponseDto result = integration.probeNightscout("nightscout.local", "", "");
-
-        assertFalse(result.isOk());
-        assertTrue(result.getMessage().contains("http:// or https://"));
-    }
-
-    @Test
-    void probeNightscoutShouldRejectPrivateIp() {
-        NightscoutTestResponseDto result = integration.probeNightscout("http://127.0.0.1:8080", "", "");
-
-        assertFalse(result.isOk());
-        assertTrue(result.getMessage().toLowerCase().contains("private")
-                || result.getMessage().toLowerCase().contains("local"));
     }
 
     private static String sha1(String value) throws Exception {

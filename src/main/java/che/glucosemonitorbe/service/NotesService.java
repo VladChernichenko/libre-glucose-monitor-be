@@ -3,7 +3,6 @@ package che.glucosemonitorbe.service;
 import che.glucosemonitorbe.assistant.snapshot.ForecastSnapshotTrigger;
 import che.glucosemonitorbe.dto.CreateNoteRequest;
 import che.glucosemonitorbe.dto.NoteDto;
-import che.glucosemonitorbe.dto.NotesSummaryResponse;
 import che.glucosemonitorbe.dto.UpdateNoteRequest;
 import che.glucosemonitorbe.domain.ActivityIntensity;
 import che.glucosemonitorbe.domain.ActivityType;
@@ -72,16 +71,6 @@ public class NotesService {
     }
     
     /**
-     * Get notes within a date range for a user
-     */
-    public List<NoteDto> getNotesInRange(UUID userId, LocalDateTime startDate, LocalDateTime endDate) {
-        List<Note> notes = noteRepository.findByUserIdAndTimestampBetween(userId, startDate, endDate);
-        return notes.stream()
-                .map(this::toDtoWithPhoto)
-                .collect(Collectors.toList());
-    }
-    
-    /**
      * Get a specific note by ID for a user
      */
     public NoteDto getNoteById(UUID userId, UUID noteId) {
@@ -137,6 +126,8 @@ public class NotesService {
                     }
                 } catch (Exception ignored) {}
             }
+        } else if (request.isNutritionLookupDone()) {
+            keepDefaultAbsorption(note);
         } else {
             enrichNutrition(note);
         }
@@ -241,7 +232,11 @@ public class NotesService {
         if (!clientProfileSupplied
                 && (existingNote.getNutritionProfile() == null
                     || existingNote.getNutritionProfile().isBlank())) {
-            enrichNutrition(existingNote);
+            if (request.isNutritionLookupDone()) {
+                keepDefaultAbsorption(existingNote);
+            } else {
+                enrichNutrition(existingNote);
+            }
         }
 
         Note updatedNote = noteRepository.save(existingNote);
@@ -327,56 +322,6 @@ public class NotesService {
         return r == Math.rint(r) ? String.valueOf((long) r) : String.valueOf(r);
     }
     
-    /**
-     * Get notes summary for a user
-     */
-    public NotesSummaryResponse getNotesSummary(UUID userId) {
-        Long totalNotes = noteRepository.countByUserId(userId);
-        
-        // Get today's date range
-        LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-        LocalDateTime endOfDay = startOfDay.plusDays(1);
-        
-        Double totalCarbsToday = noteRepository.sumCarbsTodayByUserId(userId, startOfDay, endOfDay);
-        Double totalInsulinToday = noteRepository.sumInsulinTodayByUserId(userId, startOfDay, endOfDay);
-        Double averageGlucose = noteRepository.averageGlucoseTodayByUserId(userId, startOfDay, endOfDay);
-        
-        // Calculate carb-insulin ratio
-        Double carbInsulinRatio = 0.0;
-        if (totalInsulinToday != null && totalInsulinToday > 0) {
-            carbInsulinRatio = totalCarbsToday / totalInsulinToday;
-        }
-        
-        return new NotesSummaryResponse(
-            totalNotes,
-            totalCarbsToday != null ? totalCarbsToday : 0.0,
-            totalInsulinToday != null ? totalInsulinToday : 0.0,
-            averageGlucose,
-            carbInsulinRatio
-        );
-    }
-    
-    /**
-     * Get today's notes for a user
-     */
-    public List<NoteDto> getTodayNotes(UUID userId) {
-        // Get today's date range
-        LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
-        LocalDateTime endOfDay = startOfDay.plusDays(1);
-        
-        List<Note> notes = noteRepository.findTodayNotesByUserId(userId, startOfDay, endOfDay);
-        return notes.stream()
-                .map(this::toDtoWithPhoto)
-                .collect(Collectors.toList());
-    }
-    
-    /**
-     * Check if a note exists and belongs to the user
-     */
-    public boolean noteExistsAndBelongsToUser(UUID userId, UUID noteId) {
-        return noteRepository.findByIdAndUserId(noteId, userId).isPresent();
-    }
-
     /**
      * Upload a meal photo for an existing note, replacing any previous photo.
      */
@@ -479,6 +424,11 @@ public class NotesService {
         return dto;
     }
 
+    /**
+     * Calls USDA, Open Food Facts and the LLM. Inside this class's transaction that holds a database
+     * connection for seconds, so the API's note endpoints do the lookup first, in
+     * {@link NoteNutritionPreparer}, and only other callers still land here.
+     */
     private void enrichNutrition(Note note) {
         try {
             NutritionSnapshot snapshot = foodCompositionService.composeFromText(
@@ -489,12 +439,18 @@ public class NotesService {
             );
             note.setAbsorptionMode(snapshot.getAbsorptionMode());
             note.setNutritionProfile(objectMapper.writeValueAsString(snapshot));
-        } catch (Exception ignored) {
-            // Preserve client-supplied absorptionMode when enrichment fails; fall back to DEFAULT_DECAY.
-            if (note.getAbsorptionMode() == null) {
-                note.setAbsorptionMode("DEFAULT_DECAY");
-            }
-            note.setNutritionProfile(null);
+        } catch (Exception e) {
+            log.warn("Nutrition enrichment failed for a note of user {}; using the default absorption: {}",
+                    note.getUserId(), e.toString());
+            keepDefaultAbsorption(note);
         }
+    }
+
+    /** No profile: keeps a client-supplied absorptionMode, else DEFAULT_DECAY. */
+    private static void keepDefaultAbsorption(Note note) {
+        if (note.getAbsorptionMode() == null) {
+            note.setAbsorptionMode("DEFAULT_DECAY");
+        }
+        note.setNutritionProfile(null);
     }
 }

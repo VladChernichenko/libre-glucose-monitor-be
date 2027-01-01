@@ -31,6 +31,9 @@ import java.util.UUID;
 @RequestMapping("/api/nightscout")
 @RequiredArgsConstructor
 public class NightscoutController {
+
+    /** External-id prefix of readings written by the LibreLinkUp scheduler. */
+    private static final String LLU_ID_PREFIX = "llu-";
     
     private final NightScoutIntegration nightScoutIntegration;
     private final CgmReadingService chartDataService;
@@ -51,11 +54,7 @@ public class NightscoutController {
         UUID userId = userService.getUserByUsername(authentication.getName()).getId();
 
         if (useStored) {
-            List<NightscoutEntryDto> storedEntries = chartDataService.getChartDataAsEntries(userId);
-            if (storedEntries.size() > count) {
-                int from = Math.max(0, storedEntries.size() - count);
-                storedEntries = storedEntries.subList(from, storedEntries.size());
-            }
+            List<NightscoutEntryDto> storedEntries = chartDataService.getLatestEntries(userId, count, null);
             applyTimezoneOffsetToEntries(storedEntries, timezoneOffset);
             log.info("Returning {} stored chart entries for user {}", storedEntries.size(), authentication.getName());
             return ResponseEntity.ok(storedEntries);
@@ -120,93 +119,6 @@ public class NightscoutController {
         }
     }
     
-    @GetMapping("/entries/current")
-    public ResponseEntity<NightscoutEntryDto> getCurrentGlucose(
-            @RequestHeader(value = "X-Timezone-Offset", required = false) String timezoneOffset,
-            @RequestHeader(value = "X-Timezone", required = false) String timezone,
-            Authentication authentication) {
-        log.info("User {} requesting current glucose", authentication.getName());
-        
-        try {
-            // Get user UUID
-            UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-            NightscoutEntryDto currentGlucose = nightScoutIntegration.getCurrentGlucose(userId);
-            log.info("Fetched current glucose from Nightscout");
-            
-            // Apply timezone offset from frontend if available and entry doesn't have utcOffset
-            if (timezoneOffset != null && currentGlucose != null) {
-                try {
-                    int offsetMinutes = Integer.parseInt(timezoneOffset);
-                    // Convert from JavaScript offset (minutes behind UTC) to standard offset (minutes ahead of UTC)
-                    int utcOffset = -offsetMinutes;
-                    log.info("Applying frontend timezone offset {} minutes (UTC offset: {}) to current glucose entry", 
-                            offsetMinutes, utcOffset);
-                    
-                    if (currentGlucose.getUtcOffset() == null) {
-                        currentGlucose.setUtcOffset(utcOffset);
-                        log.debug("Set utcOffset to {} for current glucose entry {}", utcOffset, currentGlucose.getId());
-                    }
-                } catch (NumberFormatException e) {
-                    log.warn("Invalid timezone offset format: {}", timezoneOffset);
-                }
-            }
-            
-            return ResponseEntity.ok(currentGlucose);
-        } catch (Exception e) {
-            log.error("Failed to fetch current glucose", e);
-            throw new ExternalServiceException("Failed to fetch current glucose: " + rootCauseMessage(e), e);
-        }
-    }
-    
-    @GetMapping("/entries/date-range")
-    public ResponseEntity<List<NightscoutEntryDto>> getGlucoseEntriesByDate(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endDate,
-            @RequestParam(value = "useStored", defaultValue = "false") boolean useStored,
-            @RequestHeader(value = "X-Timezone-Offset", required = false) String timezoneOffset,
-            @RequestHeader(value = "X-Timezone", required = false) String timezone,
-            Authentication authentication) {
-        
-        log.info("User {} requesting glucose entries from {} to {} (useStored: {})", 
-                authentication.getName(), startDate, endDate, useStored);
-        
-        // Get user UUID
-        UUID userId = userService.getUserByUsername(authentication.getName()).getId();
-        
-        if (useStored) {
-            List<NightscoutEntryDto> storedEntries = chartDataService.getChartDataAsEntries(userId);
-            // BE-10 fix: filter by the requested date window; previously returned all stored entries.
-            // NightscoutEntryDto.date is Unix epoch-ms (Long).
-            long filterStartMs = startDate.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
-            long filterEndMs   = endDate.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli();
-            storedEntries = storedEntries.stream()
-                    .filter(e -> e.getDate() != null
-                            && e.getDate() >= filterStartMs
-                            && e.getDate() <= filterEndMs)
-                    .collect(java.util.stream.Collectors.toList());
-            applyTimezoneOffsetToEntries(storedEntries, timezoneOffset);
-            log.info("Returning {} stored entries (filtered {} to {}) for user {}",
-                    storedEntries.size(), startDate, endDate, authentication.getName());
-            return ResponseEntity.ok(storedEntries);
-        }
-
-        Instant startInstant = startDate.atZone(java.time.ZoneId.systemDefault()).toInstant();
-        Instant endInstant = endDate.atZone(java.time.ZoneId.systemDefault()).toInstant();
-
-        try {
-            List<NightscoutEntryDto> entries = nightScoutIntegration.getGlucoseEntriesByDate(userId, startInstant, endInstant);
-            log.info("Fetched {} entries from Nightscout", entries.size());
-
-            applyTimezoneOffsetToEntries(entries, timezoneOffset);
-
-            chartDataService.storeChartDataAsync(userId, entries, CgmReading.DataSource.NIGHTSCOUT);
-            return ResponseEntity.ok(entries);
-        } catch (Exception e) {
-            log.error("Failed to fetch glucose entries by date", e);
-            throw new ExternalServiceException("Failed to fetch glucose data: " + rootCauseMessage(e), e);
-        }
-    }
-    
     @Operation(summary = "Get stored chart data for the authenticated user")
     @ApiResponse(responseCode = "200", description = "Stored chart data returned")
     @GetMapping("/chart-data")
@@ -217,26 +129,24 @@ public class NightscoutController {
 
         UUID userId = userService.getUserByUsername(authentication.getName()).getId();
 
-        List<NightscoutEntryDto> chartData = sinceEpochMs != null
-                ? chartDataService.getChartDataAsEntriesSince(userId, sinceEpochMs)
-                : chartDataService.getChartDataAsEntries(userId);
-
         // For LibreLinkUp users, only return entries written by the LLU scheduler
         // (id prefix "llu-"). This filters out any stale Nightscout data that may
         // remain in the table from a previous data-source configuration.
         boolean isLibreUser = dataSourceConfigService
                 .getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP)
                 .isPresent();
-        if (isLibreUser) {
-            chartData = chartData.stream()
-                    .filter(e -> e.getId() != null && e.getId().startsWith("llu-"))
-                    .collect(java.util.stream.Collectors.toList());
-        }
 
-        // When doing a full fetch (no since), cap to most recent `count` points
-        if (sinceEpochMs == null && chartData.size() > count) {
-            int from = Math.max(0, chartData.size() - count);
-            chartData = chartData.subList(from, chartData.size());
+        List<NightscoutEntryDto> chartData;
+        if (sinceEpochMs != null) {
+            chartData = chartDataService.getChartDataAsEntriesSince(userId, sinceEpochMs);
+            if (isLibreUser) {
+                chartData = chartData.stream()
+                        .filter(e -> e.getId() != null && e.getId().startsWith(LLU_ID_PREFIX))
+                        .collect(java.util.stream.Collectors.toList());
+            }
+        } else {
+            // Full fetch: only the most recent `count` points are read from the database.
+            chartData = chartDataService.getLatestEntries(userId, count, isLibreUser ? LLU_ID_PREFIX : null);
         }
 
         log.info("Retrieved {} stored chart data entries for user {} (libreFiltered={}, since={})",
@@ -258,9 +168,4 @@ public class NightscoutController {
         return ResponseEntity.ok("Chart data cleared successfully");
     }
     
-    @GetMapping("/health")
-    public ResponseEntity<String> healthCheck(Authentication authentication) {
-        log.info("User {} checking Nightscout proxy health", authentication.getName());
-        return ResponseEntity.ok("Nightscout proxy is healthy");
-    }
 }

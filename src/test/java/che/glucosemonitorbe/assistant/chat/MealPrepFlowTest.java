@@ -17,7 +17,6 @@ import che.glucosemonitorbe.assistant.mealplan.MealPlan;
 import che.glucosemonitorbe.assistant.mealplan.MealPlanService;
 import che.glucosemonitorbe.assistant.mealplan.NutritionRange;
 import che.glucosemonitorbe.assistant.mealplan.PauseChoice;
-import che.glucosemonitorbe.repository.AiAnalysisTraceRepository;
 import che.glucosemonitorbe.service.nutrition.NutritionSnapshot;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
@@ -45,7 +44,6 @@ class MealPrepFlowTest {
     private final FactsService facts = mock(FactsService.class);
     private final EpisodeRetrieval retrieval = mock(EpisodeRetrieval.class);
     private final LlmGatewayService llm = mock(LlmGatewayService.class);
-    private final AiAnalysisTraceRepository traces = mock(AiAnalysisTraceRepository.class);
     private final HistoryBannerService banners = mock(HistoryBannerService.class);
     private final UUID user = UUID.randomUUID();
     private final List<AssistantEvent> events = new ArrayList<>();
@@ -61,7 +59,7 @@ class MealPrepFlowTest {
         });
         ChatHistoryService history = new ChatHistoryService(repository, objectMapper);
         flow = new MealPrepFlow(history, nutrition, planService, actions, objectMapper, facts, retrieval,
-                new GuardedReplyService(llm, traces, objectMapper), banners);
+                new GuardedReplyService(llm), banners);
         userMessage = history.appendUser(user, "40 g rye bread", null, Instant.now());
         when(nutrition.resolve(any(), any(), any(), any(), any(), anyList(), any()))
                 .thenReturn(Optional.of(NutritionSnapshot.builder().totalCarbs(40.0).build()));

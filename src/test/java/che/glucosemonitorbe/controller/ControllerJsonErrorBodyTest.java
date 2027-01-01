@@ -2,7 +2,6 @@ package che.glucosemonitorbe.controller;
 
 import che.glucosemonitorbe.dto.UserDto;
 import che.glucosemonitorbe.exception.GlobalExceptionHandler;
-import che.glucosemonitorbe.nightscout.NightScoutIntegration;
 import che.glucosemonitorbe.service.InsulinCatalogService;
 import che.glucosemonitorbe.service.UserDataSourceConfigService;
 import che.glucosemonitorbe.service.UserInsulinPreferencesService;
@@ -40,7 +39,6 @@ class ControllerJsonErrorBodyTest {
     @Mock InsulinCatalogService insulinCatalogService;
     @Mock UserInsulinPreferencesService userInsulinPreferencesService;
     @Mock UserDataSourceConfigService configService;
-    @Mock NightScoutIntegration nightScoutIntegration;
     @Mock UserService userService;
 
     private final UUID userId = UUID.randomUUID();
@@ -83,7 +81,7 @@ class ControllerJsonErrorBodyTest {
     }
 
     private UserDataSourceConfigController dataSourceController() {
-        return new UserDataSourceConfigController(configService, userService, nightScoutIntegration);
+        return new UserDataSourceConfigController(configService, userService);
     }
 
     @Test
@@ -115,17 +113,5 @@ class ControllerJsonErrorBodyTest {
                 .andExpect(jsonPath("$.status").value(500))
                 .andExpect(jsonPath("$.message").value(containsString("Could not save the data source configuration")))
                 .andExpect(jsonPath("$.message").value(not(containsString("internal detail"))));
-    }
-
-    @Test
-    void failedConfigurationTestIs400WithTheReason() throws Exception {
-        knownUser();
-        UUID configId = UUID.randomUUID();
-        when(configService.testConfig(userId, configId)).thenReturn(false);
-
-        mvc(dataSourceController())
-                .perform(post("/api/user/data-source-config/" + configId + "/test").principal(auth))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(containsString("Configuration test failed")));
     }
 }

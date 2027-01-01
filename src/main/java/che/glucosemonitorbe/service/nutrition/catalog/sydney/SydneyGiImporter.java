@@ -53,13 +53,12 @@ public class SydneyGiImporter {
         Integer matched = tx.execute(status -> {
             int count = 0;
             for (SydneyGiRow row : parsed.rows()) {
-                repo.upsertStaging(row, SOURCE);
                 Long foodId = match(row, mapping);
                 if (foodId == null) {
+                    log.info("Sydney GI row not matched to the catalog: {} ({})", row.name(), row.foodId());
                     continue;
                 }
                 repo.insertGi(foodId, row.gi(), SOURCE, row.foodId(), "measured", null);
-                repo.markStagingMatched(SOURCE, row.foodId(), foodId);
                 repo.deleteBorrowedGi(foodId);
                 count++;
             }

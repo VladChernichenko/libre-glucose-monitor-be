@@ -28,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -76,99 +77,11 @@ class NightscoutControllerDateRangeTest {
 
     // -- BE-10: date-range filter for stored entries ---------------------------
 
-    /**
-     * BUG: BE-10 - Before the fix, getGlucoseEntriesByDate with useStored=true
-     * returned ALL stored entries (chartDataService.getChartDataAsEntries) without
-     * filtering by the requested [startDate, endDate] window.
-     *
-     * This test:
-     *  - Sets up 3 stored entries spanning 3 different hours
-     *  - Requests only a 1-hour window covering only the middle entry
-     *  - Asserts the response contains only the entry within the window (e2)
-     *    and not the entries outside it (e1, e3)
-     *
-     * Before the fix: all 3 entries are returned -> test FAILS.
-     * After the fix: only 1 entry within the window is returned -> test PASSES.
-     */
-    @Test
-    void be10_dateRange_useStored_mustFilterByRequestedWindow() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
-
-        // Three entries: 3 hours ago, 2 hours ago, 1 hour ago
-        long ts3HoursAgo = now.minusHours(3).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-        long ts2HoursAgo = now.minusHours(2).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-        long ts1HourAgo  = now.minusHours(1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-
-        NightscoutEntryDto entry1 = new NightscoutEntryDto("e1", 120, ts3HoursAgo, null, 4, "Flat", "dev", "sgv", 0, null);
-        NightscoutEntryDto entry2 = new NightscoutEntryDto("e2", 130, ts2HoursAgo, null, 4, "Flat", "dev", "sgv", 0, null);
-        NightscoutEntryDto entry3 = new NightscoutEntryDto("e3", 140, ts1HourAgo,  null, 4, "Flat", "dev", "sgv", 0, null);
-
-        when(chartDataService.getChartDataAsEntries(userId))
-                .thenReturn(List.of(entry1, entry2, entry3));
-
-        // Request window: 2.5 hours ago to 1.5 hours ago -> only entry2 falls inside
-        LocalDateTime windowStart = now.minusHours(2).minusMinutes(30);
-        LocalDateTime windowEnd   = now.minusHours(1).minusMinutes(30);
-
-        MvcResult result = mockMvc.perform(get("/api/nightscout/entries/date-range")
-                        .principal(auth)
-                        .param("startDate", windowStart.toString())
-                        .param("endDate", windowEnd.toString())
-                        .param("useStored", "true"))
-                .andExpect(status().isOk())
-                .andReturn();
-
-        String body = result.getResponse().getContentAsString();
-
-        // BUG: before fix, response would contain all 3 entries ("e1","e2","e3")
-        // After fix, only entry2 is within the window
-        assertThat(body)
-                .as("Only entry within the time window (e2) must appear in response")
-                .contains("e2");
-        assertThat(body)
-                .as("Entry before the window (e1, 3h ago) must NOT appear - BUG: BE-10")
-                .doesNotContain("e1");
-        assertThat(body)
-                .as("Entry after the window (e3, 1h ago) must NOT appear - BUG: BE-10")
-                .doesNotContain("e3");
-    }
-
-    /**
-     * BE-10 companion - when no stored entries fall within the window, return
-     * an empty list (not all stored entries).
-     */
-    @Test
-    void be10_dateRange_useStored_emptyWindowReturnsNoOldEntries() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
-        long tsYesterday = now.minusDays(1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-
-        NightscoutEntryDto entry = new NightscoutEntryDto("e1", 120, tsYesterday, null, 4, "Flat", "dev", "sgv", 0, null);
-        when(chartDataService.getChartDataAsEntries(userId)).thenReturn(List.of(entry));
-
-        // Request a window from 1 hour ago to now - entry from yesterday is outside
-        LocalDateTime windowStart = now.minusHours(1);
-        LocalDateTime windowEnd   = now;
-
-        MvcResult result = mockMvc.perform(get("/api/nightscout/entries/date-range")
-                        .principal(auth)
-                        .param("startDate", windowStart.toString())
-                        .param("endDate", windowEnd.toString())
-                        .param("useStored", "true"))
-                .andExpect(status().isOk())
-                .andReturn();
-
-        String body = result.getResponse().getContentAsString();
-        // BUG: before fix, "e1" (yesterday) would be in the response
-        assertThat(body)
-                .as("Entry from yesterday must not appear when window is last 1h - BUG: BE-10")
-                .doesNotContain("e1");
-    }
-
     // -- /api/nightscout/chart-data - since param routing -------------------------
 
     /**
      * When ?since=<epochMs> is supplied, the controller must delegate to
-     * getChartDataAsEntriesSince (incremental fetch) rather than getChartDataAsEntries.
+     * getChartDataAsEntriesSince (incremental fetch) rather than getLatestEntries.
      */
     @Test
     void chartData_withSinceParam_callsEntriesSince() throws Exception {
@@ -188,20 +101,20 @@ class NightscoutControllerDateRangeTest {
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("llu-new");
         verify(chartDataService).getChartDataAsEntriesSince(userId, sinceMs);
-        verify(chartDataService, never()).getChartDataAsEntries(userId);
+        verify(chartDataService, never()).getLatestEntries(any(UUID.class), anyInt(), any());
     }
 
     /**
-     * Without ?since, the controller must call getChartDataAsEntries (full fetch)
-     * and cap results to the default count of 100.
+     * Without ?since, the controller asks the service for the newest `count` points (default 100)
+     * instead of loading the whole history and trimming it.
      */
     @Test
-    void chartData_withoutSince_callsGetAllEntries() throws Exception {
-        List<NightscoutEntryDto> allEntries = List.of(
+    void chartData_withoutSince_readsOnlyTheLatestCount() throws Exception {
+        List<NightscoutEntryDto> latest = List.of(
                 new NightscoutEntryDto("e1", 120, 1000L, null, 4, "Flat", "dev", "sgv", 0, null),
                 new NightscoutEntryDto("e2", 130, 2000L, null, 4, "Flat", "dev", "sgv", 0, null)
         );
-        when(chartDataService.getChartDataAsEntries(userId)).thenReturn(allEntries);
+        when(chartDataService.getLatestEntries(userId, 100, null)).thenReturn(latest);
         when(dataSourceConfigService.getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP))
                 .thenReturn(Optional.empty());
 
@@ -212,8 +125,25 @@ class NightscoutControllerDateRangeTest {
 
         String body = result.getResponse().getContentAsString();
         assertThat(body).contains("e1").contains("e2");
-        verify(chartDataService).getChartDataAsEntries(userId);
+        verify(chartDataService).getLatestEntries(userId, 100, null);
         verify(chartDataService, never()).getChartDataAsEntriesSince(any(UUID.class), any(Long.class));
+    }
+
+    /** A LibreLinkUp user's full fetch reads only the scheduler's own readings (id prefix llu-). */
+    @Test
+    void chartData_withoutSince_libreUserReadsOnlyLluReadings() throws Exception {
+        when(chartDataService.getLatestEntries(userId, 50, "llu-")).thenReturn(List.of(
+                new NightscoutEntryDto("llu-1", 110, 1000L, null, 4, "Flat", "dev", "sgv", 0, null)));
+        when(dataSourceConfigService.getActiveConfigEntity(userId, UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP))
+                .thenReturn(Optional.of(new UserDataSourceConfig()));
+
+        MvcResult result = mockMvc.perform(get("/api/nightscout/chart-data")
+                        .principal(auth).param("count", "50"))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        assertThat(result.getResponse().getContentAsString()).contains("llu-1");
+        verify(chartDataService).getLatestEntries(userId, 50, "llu-");
     }
 
     /**
