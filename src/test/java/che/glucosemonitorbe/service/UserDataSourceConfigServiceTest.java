@@ -167,6 +167,66 @@ class UserDataSourceConfigServiceTest {
         assertFalse(result);
     }
 
+    // -- Re-saving the form must not wipe credentials the GET never returns ------
+
+    private UserDataSourceConfig resaveWithBlankCredentials(String storedUrl, String requestUrl) {
+        UUID userId = UUID.randomUUID();
+        User user = user(userId);
+        when(userService.getUserById(userId)).thenReturn(user);
+        UserDataSourceConfig previous = new UserDataSourceConfig(user, storedUrl, "stored-secret", "stored-token");
+        when(repository.findByUserIdAndDataSourceAndIsActiveTrue(userId, UserDataSourceConfig.DataSourceType.NIGHTSCOUT))
+                .thenReturn(Optional.of(previous));
+        when(repository.save(any(UserDataSourceConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.saveConfig(userId, DataSourceConfigRequestDto.builder()
+                .dataSource(UserDataSourceConfig.DataSourceType.NIGHTSCOUT)
+                .nightscoutUrl(requestUrl)
+                .isActive(true)
+                .build());
+
+        org.mockito.ArgumentCaptor<UserDataSourceConfig> saved = org.mockito.ArgumentCaptor.forClass(UserDataSourceConfig.class);
+        verify(repository).save(saved.capture());
+        return saved.getValue();
+    }
+
+    @Test
+    void saveConfig_sameUrlWithBlankCredentials_keepsStoredSecretAndToken() {
+        UserDataSourceConfig saved = resaveWithBlankCredentials(NIGHTSCOUT_URL, NIGHTSCOUT_URL + "/");
+
+        assertEquals("stored-secret", saved.getNightscoutApiSecret());
+        assertEquals("stored-token", saved.getNightscoutApiToken());
+    }
+
+    @Test
+    void saveConfig_newUrlWithBlankCredentials_doesNotCarryOldCredentials() {
+        UserDataSourceConfig saved = resaveWithBlankCredentials("https://198.18.0.8", NIGHTSCOUT_URL);
+
+        assertNull(saved.getNightscoutApiSecret());
+        assertNull(saved.getNightscoutApiToken());
+    }
+
+    @Test
+    void saveConfig_newSecretTyped_replacesStoredCredentials() {
+        UUID userId = UUID.randomUUID();
+        User user = user(userId);
+        when(userService.getUserById(userId)).thenReturn(user);
+        when(repository.findByUserIdAndDataSourceAndIsActiveTrue(userId, UserDataSourceConfig.DataSourceType.NIGHTSCOUT))
+                .thenReturn(Optional.of(new UserDataSourceConfig(user, NIGHTSCOUT_URL, "old", "old-token")));
+        when(repository.save(any(UserDataSourceConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.saveConfig(userId, DataSourceConfigRequestDto.builder()
+                .dataSource(UserDataSourceConfig.DataSourceType.NIGHTSCOUT)
+                .nightscoutUrl(NIGHTSCOUT_URL)
+                .nightscoutApiSecret("new")
+                .isActive(true)
+                .build());
+
+        org.mockito.ArgumentCaptor<UserDataSourceConfig> saved = org.mockito.ArgumentCaptor.forClass(UserDataSourceConfig.class);
+        verify(repository).save(saved.capture());
+        assertEquals("new", saved.getValue().getNightscoutApiSecret());
+        assertNull(saved.getValue().getNightscoutApiToken());
+    }
+
     // -- A4: convertToDto must not expose plaintext credentials ---------------
 
     /**
