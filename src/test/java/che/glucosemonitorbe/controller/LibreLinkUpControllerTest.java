@@ -188,7 +188,7 @@ class LibreLinkUpControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(req)))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("rejected the email or password")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.is("Incorrect email or password")));
     }
 
     @Test
@@ -293,7 +293,7 @@ class LibreLinkUpControllerTest {
 
         mockMvc.perform(get("/api/libre/connections").principal(auth))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("rejected the email or password")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.is("Incorrect email or password")));
     }
 
     @Test
