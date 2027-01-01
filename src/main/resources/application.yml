@@ -47,6 +47,10 @@ spring:
   flyway:
     enabled: true
     baseline-on-migrate: true
+    # A database that already has the tables but no flyway_schema_history (an existing database
+    # after the rebaseline runbook) is marked as being at V2, so V1 and V2 are not run on it.
+    # Only ever do that to a database whose schema matches V1 exactly.
+    baseline-version: 2
     locations: classpath:db/migration
   mvc:
     async:
