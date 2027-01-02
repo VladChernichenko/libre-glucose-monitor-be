@@ -2,8 +2,6 @@ package che.glucosemonitorbe.repository;
 
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.User;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Testcontainers
-@Transactional  // wraps each test in a tx so the @Modifying delete query (deleteOlderThan)
+@Transactional  // wraps each test in a tx so the @Modifying delete query (deleteTakenBefore)
                 // and the derived deleteByUserId have an
                 // enclosing transaction. Rolls back at end of each test for isolation.
 @SuppressWarnings({"resource", "null"})
@@ -58,7 +56,6 @@ class CgmReadingRepositoryIntegrationTest {
 
     @Autowired private CgmReadingRepository repository;
     @Autowired private UserRepository userRepository;
-    @PersistenceContext private EntityManager em;
 
     private UUID userId;
     private UUID otherUserId;
@@ -166,28 +163,21 @@ class CgmReadingRepositoryIntegrationTest {
     }
 
     @Test
-    @DisplayName("deleteOlderThan removes rows by lastUpdated only")
-    void deleteOlderThan_byTimestamp() {
-        // Save both rows normally (@PrePersist stamps lastUpdated = now for both).
-        CgmReading old   = repository.saveAndFlush(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "x", 1L, 100));
-        CgmReading fresh = repository.saveAndFlush(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "y", 2L, 110));
+    @DisplayName("deleteTakenBefore removes rows by reading time, for every user, and keeps rows with none")
+    void deleteTakenBefore_byReadingTime() {
+        long cutoff = 1_000_000L;
+        repository.saveAndFlush(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "old", cutoff - 1, 100));
+        repository.saveAndFlush(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "edge", cutoff, 105));
+        repository.saveAndFlush(reading(userId, CgmReading.DataSource.NIGHTSCOUT, "undated", null, 110));
+        repository.saveAndFlush(reading(otherUserId, CgmReading.DataSource.LIBRE_LINK_UP, "other-old", cutoff - 60_000L, 120));
 
-        // Back-date "old" via JPQL bulk update - @PrePersist/@PreUpdate do not fire for bulk
-        // statements, so this is the only way to inject a historical lastUpdated without
-        // removing the lifecycle hook from the production entity.
-        em.createQuery("UPDATE CgmReading r SET r.lastUpdated = :ts WHERE r.id = :id")
-                .setParameter("ts", LocalDateTime.now().minusDays(30))
-                .setParameter("id", old.getId())
-                .executeUpdate();
-        em.flush();
+        int deleted = repository.deleteTakenBefore(cutoff);
 
-        int deleted = repository.deleteOlderThan(LocalDateTime.now().minusDays(7));
-
-        assertThat(deleted).isEqualTo(1);
-        assertThat(repository.countByUserId(userId)).isEqualTo(1);
-        // The remaining row must be the fresh one
-        assertThat(repository.findByUserIdOrderByDateTimestampAsc(userId).get(0).getExternalId())
-                .isEqualTo(fresh.getExternalId());
+        assertThat(deleted).isEqualTo(2);
+        assertThat(repository.findByUserIdOrderByDateTimestampAsc(userId))
+                .extracting(CgmReading::getExternalId)
+                .containsExactlyInAnyOrder("edge", "undated");
+        assertThat(repository.countByUserId(otherUserId)).isZero();
     }
 
     // -- helpers ------------------------------------------------------------------

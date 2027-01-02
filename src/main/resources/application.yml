@@ -251,6 +251,11 @@ app:
     idle-keepalive-interval: PT6H
     idle-keepalive-check-ms: 900000
 
+  # CGM readings older than this many days (by reading time) are deleted daily at 03:15 UTC;
+  # 0 keeps everything. Export cgm_readings first if older data is wanted for backtests.
+  cgm-retention:
+    days: ${APP_CGM_RETENTION_DAYS:180}
+
   # A user idle for inactive-after of daytime (local night-start..night-end excluded) gets
   # users.is_active=false and is left out of the sync lanes; any request reactivates them.
   user-activity:

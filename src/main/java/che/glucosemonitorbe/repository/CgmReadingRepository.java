@@ -9,7 +9,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,9 +25,14 @@ public interface CgmReadingRepository extends JpaRepository<CgmReading, UUID> {
 
     long countByUserId(UUID userId);
 
+    /**
+     * Deletes every user's readings taken before {@code cutoffEpochMs}, by the reading's own time
+     * ({@code date_timestamp}), not by when the row was written: a backfilled old reading ages out
+     * with the rest. Rows with no reading time are kept.
+     */
     @Modifying
-    @Query("DELETE FROM CgmReading n WHERE n.lastUpdated < :cutoffDate")
-    int deleteOlderThan(@Param("cutoffDate") LocalDateTime cutoffDate);
+    @Query("DELETE FROM CgmReading n WHERE n.dateTimestamp < :cutoffEpochMs")
+    int deleteTakenBefore(@Param("cutoffEpochMs") long cutoffEpochMs);
 
     List<CgmReading> findByUserIdOrderByDateTimestampAsc(UUID userId);
 
