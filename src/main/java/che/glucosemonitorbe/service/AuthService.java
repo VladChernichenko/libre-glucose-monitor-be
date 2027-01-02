@@ -147,6 +147,15 @@ public class AuthService {
     }
     
     /**
+     * Log out on every device: all access and refresh tokens issued to {@code username} so far
+     * (phone, watch, widget) stop working at once. Signing in again afterwards works as usual.
+     */
+    public LogoutResponse logoutAll(String username) {
+        tokenBlacklistService.revokeAllSessions(username);
+        return LogoutResponse.success("Logged out on all devices");
+    }
+
+    /**
      * Logout user by blacklisting their tokens
      */
     public LogoutResponse logout(LogoutRequest request) {

@@ -18,6 +18,7 @@ import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.HexFormat;
 import java.util.concurrent.TimeUnit;
@@ -104,6 +105,33 @@ public class TokenBlacklistService {
         return watermarkRepository.findById(username.trim())
                 .map(w -> issuedAt == null || issuedAt.isBefore(w.getTokensValidAfter()))
                 .orElse(false);
+    }
+
+    /**
+     * Log-out-everywhere: moves the user's watermark to now, so every access and refresh token
+     * issued so far - phone, watch and widget alike - is rejected by {@link #isRevokedByLogoutAll}.
+     *
+     * <p>The watermark is the current millisecond plus one, because {@code iat_ms} has millisecond
+     * resolution and the check is "issued before": a token minted in this very millisecond must be
+     * revoked too. Tokens issued afterwards (the next login) are valid. The watermark only moves
+     * forward: an existing later one is kept.</p>
+     *
+     * @return the watermark now in force
+     */
+    @Transactional
+    public Instant revokeAllSessions(String username) {
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("username is required");
+        }
+        String key = username.trim();
+        Instant candidate = Instant.now().truncatedTo(ChronoUnit.MILLIS).plusMillis(1);
+        Instant watermark = watermarkRepository.findById(key)
+                .map(UserTokenWatermark::getTokensValidAfter)
+                .filter(existing -> existing.isAfter(candidate))
+                .orElse(candidate);
+        watermarkRepository.save(new UserTokenWatermark(key, watermark));
+        log.info("All sessions revoked for {} (tokens issued before {} are rejected)", key, watermark);
+        return watermark;
     }
 
     @Transactional
