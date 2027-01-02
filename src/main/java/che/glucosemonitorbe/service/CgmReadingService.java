@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -126,10 +127,11 @@ public class CgmReadingService {
         repository.deleteByUserId(userId);
     }
 
+    /** Deletes every user's readings taken before {@code cutoff}; returns how many went. */
     @Transactional
-    public int cleanupOldData(LocalDateTime cutoffDate) {
-        log.info("Cleaning up CGM readings older than {}", cutoffDate);
-        return repository.deleteOlderThan(cutoffDate);
+    public int cleanupOldData(Instant cutoff) {
+        log.info("Cleaning up CGM readings taken before {}", cutoff);
+        return repository.deleteTakenBefore(cutoff.toEpochMilli());
     }
 
     /** First occurrence of each external id, or of each timestamp when the entry has no id. */
