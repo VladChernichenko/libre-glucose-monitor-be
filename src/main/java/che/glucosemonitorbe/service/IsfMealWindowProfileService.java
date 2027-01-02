@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.IsfMealWindowSnapshot;
 import che.glucosemonitorbe.domain.MealWindow;
@@ -420,9 +421,9 @@ public class IsfMealWindowProfileService {
         return sgvToMmol(best.getSgv());
     }
 
-    /** Nightscout stores sgv as mg/dL - divide by 18.0182 for mmol/L. */
+    /** Nightscout stores sgv as mg/dL - convert to mmol/L with {@link GlucoseConversion}. */
     static double sgvToMmol(int sgv) {
-        return sgv / 18.0182;
+        return GlucoseConversion.mgdlToMmol(sgv);
     }
 
     static che.glucosemonitorbe.domain.CarbsEntry buildCarbsEntry(Note n) {

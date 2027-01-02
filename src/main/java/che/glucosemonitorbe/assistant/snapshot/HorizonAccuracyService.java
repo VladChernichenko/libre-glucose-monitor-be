@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.snapshot;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.empirical.EmpiricalTwinEngine;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
@@ -30,7 +31,7 @@ public class HorizonAccuracyService {
 
     static final int[] HORIZONS_MIN = {30, 60, 90, 120, 180, 240};
     private static final Duration CACHE_FOR = Duration.ofMinutes(10);
-    private static final double MGDL_PER_MMOL = 18.0;
+    private static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
 
     private final ForecastSnapshotRepository snapshots;
     private final CgmReadingRepository readings;

@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 
 import java.util.ArrayList;
@@ -20,7 +21,7 @@ import java.util.List;
  */
 public final class CgmArtifactFilter {
 
-    static final double MMOL_TO_MGDL = 18.018;
+    static final double MMOL_TO_MGDL = GlucoseConversion.MGDL_PER_MMOL;
     /** Glucose rarely moves faster than ~0.2 mmol/L/min; 0.3 leaves room for fast carbs and noise. */
     static final double MIN_RATE_MMOL_PER_MIN = 0.3;
     /** Smaller steps are sensor noise, not worth a judgement either way. */

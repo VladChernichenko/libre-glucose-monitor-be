@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service.libre;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.dto.LibreConnection;
 import che.glucosemonitorbe.dto.LibreGlucoseData;
 import che.glucosemonitorbe.dto.LibreGlucoseReading;
@@ -171,7 +172,7 @@ public class LibreLinkUpResponseParser {
 
     /**
      * Map a {@code /llu/connections/{id}/graph} success response to domain glucose data. Reads
-     * graphData (ValueInMgPerDl -> mmol/L at the LLU 18.0 divisor, FactoryTimestamp preferred over
+     * graphData (ValueInMgPerDl -> mmol/L by GlucoseConversion, the same factor LibreLinkUpSyncService converts back with, FactoryTimestamp preferred over
      * Timestamp) and appends the live {@code connection.glucoseMeasurement} when it is newer than
      * the last graph point.
      */
@@ -195,7 +196,7 @@ public class LibreLinkUpResponseParser {
                     valueMgDl = point.get("glucoseValue").asDouble();
                 }
 
-                double valueMmolL = valueMgDl / 18.0;
+                double valueMmolL = GlucoseConversion.mgdlToMmol(valueMgDl);
 
                 // FactoryTimestamp is UTC; Timestamp is local. Prefer FactoryTimestamp.
                 String timestamp = "";
@@ -236,7 +237,7 @@ public class LibreLinkUpResponseParser {
                 if (valueMgDl > 0 && !ts.isEmpty()) {
                     Date gmDate = parseTimestamp(ts);
                     if (readings.isEmpty()) {
-                        double mmol = valueMgDl / 18.0;
+                        double mmol = GlucoseConversion.mgdlToMmol(valueMgDl);
                         readings.add(new LibreGlucoseReading(
                             gmDate, mmol, trend, trendToArrow(trend),
                             glucoseStatus(mmol), "mmol/L", gmDate
@@ -246,7 +247,7 @@ public class LibreLinkUpResponseParser {
                     } else {
                         LibreGlucoseReading last = readings.get(readings.size() - 1);
                         if (gmDate.after(last.getTimestamp())) {
-                            double mmol = valueMgDl / 18.0;
+                            double mmol = GlucoseConversion.mgdlToMmol(valueMgDl);
                             readings.add(new LibreGlucoseReading(
                                 gmDate, mmol, trend, trendToArrow(trend),
                                 glucoseStatus(mmol), "mmol/L", gmDate

@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.ai;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.assistant.chat.FactsPayload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,7 +22,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>Numbers match a payload number within rounding: ±0.5 × 10^-d for a reply number with d decimals
- *       (±0.05 for one decimal, ±0.5 for an integer), directly or via ×/÷ 18.016 (mmol/L ↔ mg/dL).</li>
+ *       (±0.05 for one decimal, ±0.5 for an integer), directly or via ×/÷ 18.018 (mmol/L ↔ mg/dL).</li>
  *   <li>Times ({@code HH:mm}) must equal a payload time; dates (ISO, {@code dd.MM.yyyy}, or day + month
  *       name in English/Russian) must equal a payload date (day and month when the reply gives no year).</li>
  *   <li>Digits inside ids ({@code id}, {@code *Id}) are not quotable.</li>
@@ -35,7 +36,7 @@ import java.util.regex.Pattern;
  *   <li>A number followed by a unit is checked against that unit's payload fields only, never against
  *       free text (turns, food text, reasons): {@code U/units/ЕД} against insulin fields within ±0.05 and
  *       no conversion; {@code g/г} against carb and macro fields; {@code mmol/ммоль} against glucose
- *       fields; {@code mg/dL/мг/дл} against glucose fields × 18.016.</li>
+ *       fields; {@code mg/dL/мг/дл} against glucose fields × 18.018.</li>
  *   <li>Imperative dosing phrases fail (see {@link DosingPhraseGuard}); on the plan path a phrase naming
  *       exactly the plan's dose is allowed.</li>
  * </ul>
@@ -44,7 +45,7 @@ public final class NumberGuard {
 
     public record GuardResult(boolean ok, List<String> offending) {}
 
-    static final double MGDL_PER_MMOL = 18.016;
+    static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> SKIPPED_FIELDS = Set.of("id", "excerpt", "citations");
     static final double INSULIN_TOLERANCE = 0.05;
@@ -241,7 +242,7 @@ public final class NumberGuard {
 
     /**
      * @param fixedTolerance null = the rounding tolerance of the reply number (±0.5 × 10^-d)
-     * @param convert        also accept ×/÷ 18.016
+     * @param convert        also accept ×/÷ 18.018
      */
     private static boolean matches(String raw, Set<Double> payload, Double fixedTolerance, boolean convert) {
         String s = raw.replace(',', '.');

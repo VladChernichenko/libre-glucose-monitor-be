@@ -164,7 +164,7 @@ class ReplayMetricsTest {
         assertThat(s.persistenceRmseMgdl())
                 .isCloseTo(s.persistenceRmse() * GlucoseConversion.MGDL_PER_MMOL, within(EPS));
         // sanity: 2.0 mmol/L of persistence error is ~36 mg/dL
-        assertThat(s.persistenceRmseMgdl()).isCloseTo(36.0364, within(1e-4));
+        assertThat(s.persistenceRmseMgdl()).isCloseTo(36.036, within(1e-4));
     }
 
     // -- residual correction ---------------------------------------------------

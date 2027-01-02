@@ -86,11 +86,7 @@ public class FoodCompositionService {
         this(catalog, patterns, null, null, null);
     }
 
-    public NutritionSnapshot compose(List<FoodPortion> items) {
-        return compose(null, items, Set.of());
-    }
-
-    /** As {@link #compose(List)}, with the person's own products and stated numbers applied to them. */
+    /** Catalog nutrition for the portions, with the person's own products and stated numbers applied (userId may be null). */
     public NutritionSnapshot compose(UUID userId, List<FoodPortion> items) {
         return compose(userId, items, Set.of());
     }

@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service.libre;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.dto.LibreConnection;
 import che.glucosemonitorbe.dto.LibreGlucoseData;
 import che.glucosemonitorbe.dto.LibreGlucoseReading;
@@ -171,7 +172,7 @@ class LibreLinkUpResponseParserTest {
     // -- toGlucoseData (graph mapping + live-measurement merge) -----------------
 
     @Test
-    @DisplayName("toGlucoseData - mg/dL -> mmol/L (÷18), correct arrow and status")
+    @DisplayName("toGlucoseData - mg/dL -> mmol/L (÷18.018), correct arrow and status")
     void toGlucoseData_mapsMgDlToMmolWithArrowAndStatus() {
         LibreGlucoseData data = parser.toGlucoseData(json(
                 "{\"data\":{\"graphData\":[{\"ValueInMgPerDl\":180,"
@@ -181,10 +182,11 @@ class LibreLinkUpResponseParserTest {
         assertThat(data.getUnit()).isEqualTo("mmol/L");
         assertThat(data.getData()).hasSize(1);
         LibreGlucoseReading r = data.getData().get(0);
-        assertThat(r.getValue()).isEqualTo(10.0);      // 180 / 18.0
+        assertThat(r.getValue()).isEqualTo(180 / GlucoseConversion.MGDL_PER_MMOL);
         assertThat(r.getTrend()).isEqualTo(3);
         assertThat(r.getTrendArrow()).isEqualTo("\u2192");
-        assertThat(r.getStatus()).isEqualTo("high");   // 10.0 mmol/L
+        // 180 mg/dL is 9.99 mmol/L at 18.018: the top of the 70-180 range, the band the phone shows.
+        assertThat(r.getStatus()).isEqualTo("normal");
         assertThat(r.getUnit()).isEqualTo("mmol/L");
     }
 
@@ -212,7 +214,7 @@ class LibreLinkUpResponseParserTest {
 
         assertThat(data.getData()).hasSize(2);
         LibreGlucoseReading last = data.getData().get(1);
-        assertThat(last.getValue()).isEqualTo(7.0);    // 126 / 18.0
+        assertThat(last.getValue()).isEqualTo(126 / GlucoseConversion.MGDL_PER_MMOL);
         assertThat(last.getTrendArrow()).isEqualTo("\u2198");
     }
 
@@ -257,7 +259,7 @@ class LibreLinkUpResponseParserTest {
                         + "{\"ValueInMgPerDl\":108,\"FactoryTimestamp\":\"2025-01-14T22:25:00Z\",\"Trend\":4}]}}"), "p1");
 
         assertThat(data.getData()).hasSize(1);
-        assertThat(data.getData().get(0).getValue()).isEqualTo(6.0); // 108 / 18.0
+        assertThat(data.getData().get(0).getValue()).isEqualTo(108 / GlucoseConversion.MGDL_PER_MMOL);
     }
 
     // -- toSensorInfo (activeSensors mapping) ----------------------------------

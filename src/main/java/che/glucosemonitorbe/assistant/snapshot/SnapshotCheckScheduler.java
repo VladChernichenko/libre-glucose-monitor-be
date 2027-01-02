@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.snapshot;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.service.CgmArtifactFilter;
 import che.glucosemonitorbe.empirical.EmpiricalTwinEngine;
@@ -29,7 +30,7 @@ public class SnapshotCheckScheduler {
 
     static final Duration TOLERANCE = Duration.ofMinutes(5);
     static final Duration GIVE_UP_AFTER = Duration.ofHours(6);
-    private static final double MGDL_PER_MMOL = 18.0;
+    private static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
 
     private final ForecastSnapshotRepository snapshots;
     private final CgmReadingRepository readings;
