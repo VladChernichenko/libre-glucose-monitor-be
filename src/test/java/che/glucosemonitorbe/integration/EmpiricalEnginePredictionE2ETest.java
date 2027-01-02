@@ -54,7 +54,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "app.features.glucose-calculations-enabled=true",
         "app.features.nutrition-aware-prediction-enabled=true",
         "app.features.activity-logging-enabled=true",
-        "app.features.empirical-twin-enabled=true"
+        "app.features.empirical-twin-enabled=true",
+        // Both terms ship switched off, because replaying this user's own 86 anchors showed each of
+        // them losing accuracy. The cases below exist to document what the terms do when they are
+        // on, so they have to switch them on; FeatureToggleDefaultsTest guards the shipped values.
+        "app.features.exercise-late-phase-enabled=true",
+        "app.features.empirical-trend-carry-enabled=true"
 })
 @SuppressWarnings({"resource", "null"})
 class EmpiricalEnginePredictionE2ETest {
