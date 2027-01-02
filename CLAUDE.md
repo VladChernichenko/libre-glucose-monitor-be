@@ -57,6 +57,19 @@ The canonical schema is defined in `src/main/resources/db/migration/`:
 - **HNSW**: Enabled
 - **Neural**: Enabled
 
+## Stack & Layer Boundaries
+
+- Spring Boot: Controller → Service → Repository
+- React: UI → hooks → API client
+- iOS/watchOS: SwiftUI Views → ViewModels → Services/WatchConnectivity
+
+Each layer calls only the layer directly below it. Calls never go upward and never skip a layer.
+
+In this repo (Spring Boot):
+- Controllers take the HTTP request and call a Service. They never call a Repository.
+- Services hold the logic and call Repositories. They never call Controllers.
+- Repositories only read and write data. They never call Services or Controllers.
+
 ## Build & Test
 
 ```bash
