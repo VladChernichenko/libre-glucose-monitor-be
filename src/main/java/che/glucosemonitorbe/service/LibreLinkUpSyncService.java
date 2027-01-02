@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.circuitbreaker.CircuitBreaker;
 import che.glucosemonitorbe.circuitbreaker.CircuitBreakerException;
 import che.glucosemonitorbe.circuitbreaker.CircuitBreakerManager;
@@ -207,8 +208,9 @@ public class LibreLinkUpSyncService {
             for (var reading : glucoseData.getData()) {
                 if (reading.getTimestamp() == null) continue;
                 long epochMs = reading.getTimestamp().getTime();
-                // Convert mmol/L back to mg/dL for storage (NightscoutEntryDto uses mg/dL).
-                int sgv = (int) Math.round(reading.getValue() * 18.0);
+                // Convert mmol/L back to mg/dL for storage (NightscoutEntryDto uses mg/dL), by the
+                // same factor the parser divided by, so the stored value is LibreLinkUp's own mg/dL.
+                int sgv = (int) Math.round(GlucoseConversion.mmolToMgdl(reading.getValue()));
                 String direction = LibreLinkUpTrend.toNightscoutDirection(
                         reading.getTrend() != null ? reading.getTrend() : 0);
                 String id = "llu-" + cfg.getLibrePatientId().replace("-", "") + "-" + epochMs;

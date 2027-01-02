@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.empirical;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -30,7 +31,7 @@ class EmpiricalForecastConeTest {
 
         assertThat(cone.halfWidthMgdl(5)).isCloseTo(19.0 / 3, within(1e-9)); // 0 → 19 over 15 min
         assertThat(cone.halfWidthMgdl(45)).isCloseTo(42.5, within(1e-9));   // 33 → 52 over 30 min
-        assertThat(cone.halfWidthMmol(60)).isCloseTo(52.0 / 18.016, within(1e-9));
+        assertThat(cone.halfWidthMmol(60)).isCloseTo(52.0 / GlucoseConversion.MGDL_PER_MMOL, within(1e-9));
     }
 
     @Test

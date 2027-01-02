@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.service.observer;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.repository.NoteRepository;
@@ -65,7 +66,7 @@ class GlucoseAnomalyDetectorTest {
         verify(alertService).evaluateAll(eq(USER_ID), eq("tester"), glucoseCaptor.capture(), anyDouble(), any());
         // Latest reading is sgv=108 mg/dL; pins the mg/dL -> mmol/L conversion, not just that
         // *some* value was passed (a wrong or missing conversion would still satisfy anyDouble()).
-        assertThat(glucoseCaptor.getValue()).isCloseTo(108 / 18.0182, within(1e-6));
+        assertThat(glucoseCaptor.getValue()).isCloseTo(108 / GlucoseConversion.MGDL_PER_MMOL, within(1e-6));
         // Notes are still queried once, for the meal-window (minutesSinceLastMeal) lookup -
         // that is intentionally note-based. What must NOT happen is sourcing glucose values
         // from notes, which this scenario (zero glucose-bearing notes) pins.

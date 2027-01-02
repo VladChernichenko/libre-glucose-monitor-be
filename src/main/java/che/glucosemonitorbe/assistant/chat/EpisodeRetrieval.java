@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.chat;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.assistant.episode.EpisodeSearchService;
 import che.glucosemonitorbe.assistant.episode.MealEpisode;
 import che.glucosemonitorbe.assistant.episode.MealEpisodeRepository;
@@ -52,7 +53,7 @@ public class EpisodeRetrieval {
     static final double MIN_FALLBACK_SCORE = 0.75;
     /** Neutral start glucose for the situation term when no fresh reading exists [mmol/L]. */
     static final double NEUTRAL_GLUCOSE = 7.0;
-    private static final double MGDL_PER_MMOL = 18.0;
+    private static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
 
     private final EpisodeSearchService search;
     private final MealEpisodeRepository mealEpisodes;

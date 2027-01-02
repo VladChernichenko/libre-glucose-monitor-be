@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.common;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.dto.LibreUpstreamStatusDTO;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
@@ -51,7 +52,7 @@ class CgmFreshnessServiceTest {
         newestReadingAgeMinutes(14);
         Optional<CgmReadingDTO> r = service.freshReading(userId, NOW);
         assertThat(r).isPresent();
-        assertThat(r.get().mmol()).isEqualTo(7.0);
+        assertThat(r.get().mmol()).isCloseTo(126 / GlucoseConversion.MGDL_PER_MMOL, within(1e-9));
         assertThat(r.get().timestamp()).isEqualTo(LocalDateTime.ofInstant(NOW.minus(Duration.ofMinutes(14)), ZoneOffset.UTC));
     }
 
@@ -110,7 +111,7 @@ class CgmFreshnessServiceTest {
 
         // 151 - 126 = 25 mg/dL over 14 min, from the reading nearest the 15-minute mark
         assertThat(service.freshTrendMmolPerMin(userId, NOW).getAsDouble())
-                .isCloseTo(25.0 / 18.0 / 14.0, within(1e-9));
+                .isCloseTo(25.0 / GlucoseConversion.MGDL_PER_MMOL / 14.0, within(1e-9));
     }
 
     /** A valid stored reading 15 minutes before the newest one, whatever window is asked for. */
@@ -161,7 +162,7 @@ class CgmFreshnessServiceTest {
 
         // 200 - 198 = 2 mg/dL over 6 min: the rise has levelled off, whatever the 15-minute trend says
         assertThat(service.freshRecentTrendMmolPerMin(userId, NOW).getAsDouble())
-                .isCloseTo(2.0 / 18.0 / 6.0, within(1e-9));
+                .isCloseTo(2.0 / GlucoseConversion.MGDL_PER_MMOL / 6.0, within(1e-9));
     }
 
     @Test
@@ -209,7 +210,7 @@ class CgmFreshnessServiceTest {
                 CgmReading.builder().userId(userId).sgv(null).dateTimestamp(newestMs - 40 * 60_000).build(),
                 CgmReading.builder().userId(userId).sgv(164).dateTimestamp(newestMs).build()));
         assertThat(service.recentLowMmol(userId, NOW, Duration.ofMinutes(120)).getAsDouble())
-                .isCloseTo(77 / 18.0, within(1e-9));
+                .isCloseTo(77 / GlucoseConversion.MGDL_PER_MMOL, within(1e-9));
     }
 
     @Test
@@ -240,8 +241,8 @@ class CgmFreshnessServiceTest {
     void trendAtIgnoresLaterReadings() {
         stored(at(-16, 100), at(-6, 124), at(-1, 130), at(1, 300), at(5, 320), at(180, 60));
 
-        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
-        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(6.0 / 18.0 / 5.0, within(1e-9));
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / GlucoseConversion.MGDL_PER_MMOL / 15.0, within(1e-9));
+        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(6.0 / GlucoseConversion.MGDL_PER_MMOL / 5.0, within(1e-9));
     }
 
     @Test
@@ -276,8 +277,8 @@ class CgmFreshnessServiceTest {
                 at(-5, 130, Duration.ZERO), at(-1, 200, late));
 
         // The newest known then is the one 5 min before, not the one 1 min before.
-        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
-        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(10.0 / 18.0 / 5.0, within(1e-9));
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / GlucoseConversion.MGDL_PER_MMOL / 15.0, within(1e-9));
+        assertThat(service.recentTrendAt(userId, NOW).getAsDouble()).isCloseTo(10.0 / GlucoseConversion.MGDL_PER_MMOL / 5.0, within(1e-9));
     }
 
     @Test
@@ -301,7 +302,7 @@ class CgmFreshnessServiceTest {
     void trendAtKeepsImportedHistory() {
         stored(at(-16, 100, Duration.ofDays(20)), at(-1, 130, Duration.ofDays(20)));
 
-        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / 18.0 / 15.0, within(1e-9));
+        assertThat(service.trendAt(userId, NOW).getAsDouble()).isCloseTo(30.0 / GlucoseConversion.MGDL_PER_MMOL / 15.0, within(1e-9));
     }
 
     @Test
