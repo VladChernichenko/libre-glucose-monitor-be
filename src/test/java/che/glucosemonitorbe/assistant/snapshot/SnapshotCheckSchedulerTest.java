@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.snapshot;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,7 +69,7 @@ class SnapshotCheckSchedulerTest {
                 USER, t60.minus(Duration.ofMinutes(35)).toEpochMilli(), t60.plus(Duration.ofMinutes(35)).toEpochMilli()))
                 .thenReturn(List.of(reading(t60.plusSeconds(60), 144))); // 8.0 mmol
         at(MADE.plus(Duration.ofMinutes(70))).checkSnapshots();
-        assertThat(s.getCheck60Actual()).isEqualTo(8.0);
+        assertThat(s.getCheck60Actual()).isEqualTo(144 / GlucoseConversion.MGDL_PER_MMOL);
         assertThat(s.getCheck60Hit()).isTrue();
         assertThat(s.getCheck120Hit()).isNull();
         assertThat(s.isComplete()).isFalse();
@@ -131,7 +132,7 @@ class SnapshotCheckSchedulerTest {
                 USER, t60.minus(Duration.ofMinutes(35)).toEpochMilli(), t60.plus(Duration.ofMinutes(35)).toEpochMilli()))
                 .thenReturn(List.of(reading(t60, 252))); // 14 mmol: unlogged meal pushed glucose up
         at(MADE.plus(Duration.ofMinutes(70))).checkSnapshots();
-        assertThat(s.getCheck60Actual()).isEqualTo(14.0);
+        assertThat(s.getCheck60Actual()).isEqualTo(252 / GlucoseConversion.MGDL_PER_MMOL);
         assertThat(s.getCheck60Hit()).isFalse();
     }
 }

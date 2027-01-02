@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.watch;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.assistant.common.CgmFreshnessService;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.domain.UserDataSourceConfig;
@@ -38,8 +39,8 @@ import java.util.UUID;
 @Service
 public class WatchGlanceService {
 
-    /** The phone's mg/dL per mmol/L ({@code GlucoseUnit.mgdlPerMmol}), not the backend's 18.0. */
-    static final double PHONE_MGDL_PER_MMOL = 18.018;
+    /** The phone's mg/dL per mmol/L ({@code GlucoseUnit.mgdlPerMmol}), the backend's too. */
+    static final double PHONE_MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
     private static final DateTimeFormatter WALL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
 
     private static final Duration HISTORY = Duration.ofHours(4);

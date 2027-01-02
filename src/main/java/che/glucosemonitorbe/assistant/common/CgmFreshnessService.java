@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.assistant.common;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.domain.CgmReading;
 import che.glucosemonitorbe.repository.CgmReadingRepository;
 import che.glucosemonitorbe.service.LibreLinkUpSyncService;
@@ -43,7 +44,7 @@ public class CgmFreshnessService {
      * One stored later still was imported, and its stored time says nothing about the past.
      */
     static final Duration MAX_SYNC_DELAY = Duration.ofHours(24);
-    private static final double MGDL_PER_MMOL = 18.0;
+    private static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
 
     private final CgmReadingRepository readingRepository;
     private final LibreLinkUpSyncService libreLinkUpSyncService;

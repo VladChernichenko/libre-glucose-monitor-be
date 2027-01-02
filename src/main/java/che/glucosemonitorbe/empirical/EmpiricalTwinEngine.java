@@ -1,5 +1,6 @@
 package che.glucosemonitorbe.empirical;
 
+import che.glucosemonitorbe.domain.GlucoseConversion;
 import che.glucosemonitorbe.hovorka.learning.PredictionReplayEngine.Reading;
 
 import java.util.ArrayList;
@@ -27,7 +28,7 @@ import java.util.TreeSet;
 public final class EmpiricalTwinEngine {
 
     /** mg/dL per mmol/L used by this model at its mmol/L boundary. */
-    public static final double MGDL_PER_MMOL = 18.016;
+    public static final double MGDL_PER_MMOL = GlucoseConversion.MGDL_PER_MMOL;
 
     /** Forecast step [min]. */
     public static final int STEP_MIN = 5;
