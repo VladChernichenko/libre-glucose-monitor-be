@@ -52,7 +52,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void juicePortionUsesCatalogGiAndComputesLoad() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("juice", 200)));
+        NutritionSnapshot snap = service().compose(null, List.of(new FoodPortion("juice", 200)));
         // USDA orange juice ~10.4 g/100 g → 20.8 g in 200 g; GL = GI×(carbs−fiber)/100.
         assertEquals(20.8, snap.getTotalCarbs(), 0.1);
         assertEquals(50.0, snap.getEstimatedGi(), 0.1);
@@ -62,7 +62,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void orangeJuiceAliasMatchesSameRow() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("orange juice", 200)));
+        NutritionSnapshot snap = service().compose(null, List.of(new FoodPortion("orange juice", 200)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(20.8, snap.getTotalCarbs(), 0.1);
     }
@@ -76,7 +76,7 @@ class FoodCompositionServiceTest {
                 .totalCarbs(400.0)
                 .build());
 
-        NutritionSnapshot snap = service(off).compose(List.of(
+        NutritionSnapshot snap = service(off).compose(null, List.of(
                 new FoodPortion("barley with fried onions and meat", 250)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(70.5, snap.getTotalCarbs(), 0.5); // 28.2 g/100 g × 2.5
@@ -97,7 +97,7 @@ class FoodCompositionServiceTest {
                 .estimatedGi(50.0)
                 .build());
 
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("grapes", 150)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("grapes", 150)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(27.0, snap.getTotalCarbs(), 0.2); // 18 g/100 g × 1.5
         assertEquals(53.0, snap.getEstimatedGi(), 0.1);
@@ -107,13 +107,13 @@ class FoodCompositionServiceTest {
     @Test
     void whiteBreadHasHigherGiThanPlainBread() throws Exception {
         FoodCompositionService svc = service();
-        assertEquals(75.0, svc.compose(List.of(new FoodPortion("white bread", 100))).getEstimatedGi(), 0.1);
-        assertEquals(70.0, svc.compose(List.of(new FoodPortion("bread", 100))).getEstimatedGi(), 0.1);
+        assertEquals(75.0, svc.compose(null, List.of(new FoodPortion("white bread", 100))).getEstimatedGi(), 0.1);
+        assertEquals(70.0, svc.compose(null, List.of(new FoodPortion("bread", 100))).getEstimatedGi(), 0.1);
     }
 
     @Test
     void unknownFoodDoesNotInventAMeal() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 100)));
+        NutritionSnapshot snap = service().compose(null, List.of(new FoodPortion("zzzz-not-a-food", 100)));
         assertEquals(0.0, snap.getTotalCarbs(), 0.01);
         assertNull(snap.getEstimatedGi());
         assertEquals("UNMATCHED", snap.getSource());
@@ -121,7 +121,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void eggHasNoGlycemicIndex() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("egg", 60)));
+        NutritionSnapshot snap = service().compose(null, List.of(new FoodPortion("egg", 60)));
         assertNull(snap.getEstimatedGi());
         assertNull(snap.getGlycemicLoad());
         assertTrue(snap.getProtein() > 0);
@@ -149,7 +149,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void repeatedRaffaelloPortionsUseTheLabelAndSumTheWeight() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(
+        NutritionSnapshot snap = service().compose(null, List.of(
                 new FoodPortion("Raffaello", 15, true),
                 new FoodPortion("Raffaello", 15, true),
                 new FoodPortion("Raffaello", 15, true)));
@@ -164,7 +164,7 @@ class FoodCompositionServiceTest {
     @Test
     void catalogHitDoesNotCallOpenFoodFacts() throws Exception {
         OpenFoodFactsService off = mock(OpenFoodFactsService.class);
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("apple", 100)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("apple", 100)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertTrue(snap.getTotalCarbs() > 0);
         verify(off, never()).lookupByBarcode(anyString());
@@ -194,7 +194,7 @@ class FoodCompositionServiceTest {
                     .build();
         });
 
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 50)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("Protein Bar XYZ", 50)));
         assertEquals("OPEN_FOOD_FACTS", snap.getSource());
         assertEquals(20.0, snap.getTotalCarbs(), 0.1);
         assertEquals(10.0, snap.getProtein(), 0.1);
@@ -221,7 +221,7 @@ class FoodCompositionServiceTest {
                 .normalizedFoods(List.of(product.getProductName()))
                 .build());
 
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("3017620425035", 50)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("3017620425035", 50)));
         assertEquals("OPEN_FOOD_FACTS", snap.getSource());
         assertEquals(20.0, snap.getTotalCarbs(), 0.1);
         verify(off).lookupByBarcode("3017620425035");
@@ -246,7 +246,7 @@ class FoodCompositionServiceTest {
                 .normalizedFoods(List.of(product.getProductName()))
                 .build());
 
-        NutritionSnapshot snap = service(off).compose(List.of(
+        NutritionSnapshot snap = service(off).compose(null, List.of(
                 new FoodPortion("apple", 100),
                 new FoodPortion("Protein Bar XYZ", 50)));
         assertEquals("MIXED", snap.getSource());
@@ -258,7 +258,7 @@ class FoodCompositionServiceTest {
     void unknownFoodStaysUnmatchedWhenOffMisses() throws Exception {
         OpenFoodFactsService off = mock(OpenFoodFactsService.class);
         when(off.searchProducts(anyString(), anyInt())).thenReturn(List.of());
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("zzzz-not-a-food", 100)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("zzzz-not-a-food", 100)));
         assertEquals("UNMATCHED", snap.getSource());
         assertEquals(0.0, snap.getTotalCarbs(), 0.01);
     }
@@ -280,7 +280,7 @@ class FoodCompositionServiceTest {
                     .build();
         });
 
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("buckwheat", 200)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("buckwheat", 200)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(40.0, snap.getTotalCarbs(), 0.5); // cooked ~20 g/100 g
         verify(off, never()).searchProducts(anyString(), anyInt());
@@ -305,7 +305,7 @@ class FoodCompositionServiceTest {
                 .estimatedGi(55.0)
                 .build());
 
-        NutritionSnapshot snap = service(off).compose(List.of(new FoodPortion("Mystery syrup xyz", 50)));
+        NutritionSnapshot snap = service(off).compose(null, List.of(new FoodPortion("Mystery syrup xyz", 50)));
         assertEquals("OPEN_FOOD_FACTS", snap.getSource());
         assertEquals(20.0, snap.getTotalCarbs(), 0.1);
         verify(off).toNutritionSnapshot(eq(ok), eq(50.0));
@@ -325,7 +325,7 @@ class FoodCompositionServiceTest {
         when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
         FoodCompositionService svc = new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo));
 
-        NutritionSnapshot snap = svc.compose(List.of(new FoodPortion("carrot, boiled", 100)));
+        NutritionSnapshot snap = svc.compose(null, List.of(new FoodPortion("carrot, boiled", 100)));
 
         assertEquals(List.of("carrot, boiled \u2190 carrot, raw"), snap.getGiBorrowedFoods());
         assertEquals(39.0, snap.getEstimatedGi(), 0.01);
@@ -333,7 +333,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void measuredGiLeavesBorrowedListEmpty() throws Exception {
-        NutritionSnapshot snap = service().compose(List.of(new FoodPortion("juice", 200)));
+        NutritionSnapshot snap = service().compose(null, List.of(new FoodPortion("juice", 200)));
         assertTrue(snap.getGiBorrowedFoods().isEmpty());
     }
 
@@ -348,7 +348,7 @@ class FoodCompositionServiceTest {
         when(repo.findAllByOrderByMealSequencingPriorityAsc()).thenReturn(List.of());
         FoodCompositionService svc = new FoodCompositionService(catalog, new GlycemicPatternMatchingService(repo));
 
-        NutritionSnapshot snap = svc.compose(List.of(new FoodPortion("carrot, boiled", 100)));
+        NutritionSnapshot snap = svc.compose(null, List.of(new FoodPortion("carrot, boiled", 100)));
 
         assertNull(snap.getEstimatedGi());
         assertTrue(snap.getGiBorrowedFoods().isEmpty());
@@ -374,7 +374,7 @@ class FoodCompositionServiceTest {
                 new GlycemicPatternMatchingService(repo), off, enrichment);
 
         long start = System.nanoTime();
-        NutritionSnapshot snap = service.compose(List.of(new FoodPortion("zorblax", 100),
+        NutritionSnapshot snap = service.compose(null, List.of(new FoodPortion("zorblax", 100),
                 new FoodPortion("flumpet", 100), new FoodPortion("quaxel", 100)));
         long ms = (System.nanoTime() - start) / 1_000_000;
 
@@ -416,7 +416,7 @@ class FoodCompositionServiceTest {
     @Test
     void breakdownCarriesCatalogIdForExactMatch() throws Exception {
         long buckwheatId = TestCatalogs.fromLegacySeed().findExact("buckwheat").foodId();
-        NutritionSnapshot n = service().compose(List.of(new FoodPortion("buckwheat", 150, false, null),
+        NutritionSnapshot n = service().compose(null, List.of(new FoodPortion("buckwheat", 150, false, null),
                 new FoodPortion("milk", 200, false, null)));
         assertEquals(n.getNormalizedFoods(), n.getFoodMassBreakdown().stream()
                 .map(NutritionSnapshot.FoodMassBreakdown::getLabel).toList());
@@ -428,7 +428,7 @@ class FoodCompositionServiceTest {
 
     @Test
     void guessedMatchHasNoFoodId() throws Exception {
-        NutritionSnapshot n = service().compose(List.of(new FoodPortion("dried apricots", 40, false, null)));
+        NutritionSnapshot n = service().compose(null, List.of(new FoodPortion("dried apricots", 40, false, null)));
         assertFalse(n.getInexactMatches().isEmpty());
         assertNull(n.getFoodMassBreakdown().get(0).getFoodId());
     }
@@ -439,7 +439,7 @@ class FoodCompositionServiceTest {
         when(enrichment.enrich(eq("dried apricots"), any()))
                 .thenReturn(Optional.of(usdaFood("apricots, dried, sulfured, uncooked", 62.6)));
         NutritionSnapshot n = serviceWith(enrichment, null)
-                .compose(List.of(new FoodPortion("dried apricots", 100, false, null)));
+                .compose(null, List.of(new FoodPortion("dried apricots", 100, false, null)));
         assertEquals(5000L, n.getFoodMassBreakdown().get(0).getFoodId());
     }
 
@@ -451,7 +451,7 @@ class FoodCompositionServiceTest {
         when(off.toNutritionSnapshot(eq(product), eq(50.0))).thenReturn(NutritionSnapshot.builder()
                 .source("OPEN_FOOD_FACTS").totalCarbs(20.0).fiber(2.5).protein(10.0).fat(5.0)
                 .normalizedFoods(List.of("Protein Bar XYZ")).build());
-        NutritionSnapshot n = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 50, false, null)));
+        NutritionSnapshot n = service(off).compose(null, List.of(new FoodPortion("Protein Bar XYZ", 50, false, null)));
         NutritionSnapshot.FoodMassBreakdown b = n.getFoodMassBreakdown().get(0);
         assertNull(b.getFoodId());
         assertEquals("Protein Bar XYZ", b.getOffProductName());
@@ -460,9 +460,9 @@ class FoodCompositionServiceTest {
 
     @Test
     void unmatchedItemWithoutGramsHasNullMass() throws Exception {
-        NutritionSnapshot n = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 0, false, null)));
+        NutritionSnapshot n = service().compose(null, List.of(new FoodPortion("zzzz-not-a-food", 0, false, null)));
         assertNull(n.getFoodMassBreakdown().get(0).getMassG());
-        NutritionSnapshot g = service().compose(List.of(new FoodPortion("zzzz-not-a-food", 80, false, null)));
+        NutritionSnapshot g = service().compose(null, List.of(new FoodPortion("zzzz-not-a-food", 80, false, null)));
         assertEquals(80.0, g.getFoodMassBreakdown().get(0).getMassG(), 0.001);
     }
 
@@ -474,7 +474,7 @@ class FoodCompositionServiceTest {
         when(off.toNutritionSnapshot(eq(product), eq(50.0))).thenReturn(NutritionSnapshot.builder()
                 .source("OPEN_FOOD_FACTS").totalCarbs(20.0).fiber(2.5).protein(10.0).fat(5.0)
                 .normalizedFoods(List.of("Protein Bar XYZ")).build());
-        NutritionSnapshot n = service(off).compose(List.of(new FoodPortion("Protein Bar XYZ", 0, false, null)));
+        NutritionSnapshot n = service(off).compose(null, List.of(new FoodPortion("Protein Bar XYZ", 0, false, null)));
         assertNull(n.getFoodMassBreakdown().get(0).getMassG());
         assertEquals(20.0, n.getFoodMassBreakdown().get(0).getCarbs(), 0.001);
     }
@@ -500,7 +500,7 @@ class FoodCompositionServiceTest {
         when(enrichment.enrich(eq("dried apricots"), any()))
                 .thenReturn(Optional.of(usdaFood("apricots, dried, sulfured, uncooked", 62.6)));
         NutritionSnapshot snap = serviceWith(enrichment, null)
-                .compose(List.of(new FoodPortion("dried apricots", 100)));
+                .compose(null, List.of(new FoodPortion("dried apricots", 100)));
         assertEquals(62.6, snap.getTotalCarbs(), 0.1);
         assertTrue(snap.getInexactMatches().isEmpty());
     }
@@ -508,7 +508,7 @@ class FoodCompositionServiceTest {
     @Test
     void exactCatalogMatchNeverAsksUsda() throws Exception {
         CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
-        NutritionSnapshot snap = serviceWith(enrichment, null).compose(List.of(new FoodPortion("grapes", 100)));
+        NutritionSnapshot snap = serviceWith(enrichment, null).compose(null, List.of(new FoodPortion("grapes", 100)));
         assertEquals(18.0, snap.getTotalCarbs(), 0.1);
         verify(enrichment, never()).enrich(any(), any());
         assertTrue(snap.getInexactMatches().isEmpty());
@@ -519,7 +519,7 @@ class FoodCompositionServiceTest {
         CatalogEnrichmentService enrichment = mock(CatalogEnrichmentService.class);
         when(enrichment.enrich(any(), any())).thenReturn(Optional.empty());
         NutritionSnapshot snap = serviceWith(enrichment, null)
-                .compose(List.of(new FoodPortion("macaroni and cheese", 200)));
+                .compose(null, List.of(new FoodPortion("macaroni and cheese", 200)));
         assertEquals("FOOD_CATALOG", snap.getSource());
         assertEquals(List.of("macaroni and cheese → cheese"), snap.getInexactMatches());
         assertEquals(Boolean.TRUE, snap.getMassEstimated());
@@ -558,7 +558,7 @@ class FoodCompositionServiceTest {
     @Test
     void lowCarbItemAloneNoLongerSetsTheMealGi() {
         FoodCatalog catalog = new FoodCatalog(FoodCatalogIndex.of(pastaRows()));
-        NutritionSnapshot snap = serviceOn(catalog).compose(pastaPhoto(null));
+        NutritionSnapshot snap = serviceOn(catalog).compose(null, pastaPhoto(null));
         assertEquals(38.5, snap.getTotalCarbs(), 0.1);
         assertNull(snap.getEstimatedGi(), "0.6 g of parsley carbs must not set a 38.5 g meal's GI");
         assertEquals("DEFAULT_DECAY", snap.getAbsorptionMode());
@@ -570,7 +570,7 @@ class FoodCompositionServiceTest {
         when(repository.loadAll()).thenReturn(pastaRows());
         FoodCatalog catalog = new FoodCatalog(repository);
 
-        NutritionSnapshot snap = serviceOn(catalog).compose(pastaPhoto(50.0));
+        NutritionSnapshot snap = serviceOn(catalog).compose(null, pastaPhoto(50.0));
 
         // carb-weighted: (50 × 30.9 + 5 × 0.6) / 31.5 ≈ 49.1; bacon and cheese carry no GI
         assertEquals(49.1, snap.getEstimatedGi(), 0.1);
@@ -585,7 +585,7 @@ class FoodCompositionServiceTest {
         when(repository.loadAll()).thenReturn(List.of(food(1, "rice", 28, 2.7, 0.3, 73.0, "measured")));
         FoodCatalog catalog = new FoodCatalog(repository);
 
-        NutritionSnapshot snap = serviceOn(catalog).compose(
+        NutritionSnapshot snap = serviceOn(catalog).compose(null,
                 List.of(new FoodPortion("rice", 150, true, 40.0)));
 
         assertEquals(73.0, snap.getEstimatedGi(), 0.01);
