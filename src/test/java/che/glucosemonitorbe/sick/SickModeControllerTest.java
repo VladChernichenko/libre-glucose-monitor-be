@@ -77,6 +77,27 @@ class SickModeControllerTest {
     }
 
     @Test
+    void confirmIsAPostWithNoBodyAndReturnsTheStatus() throws Exception {
+        when(sickModeService.confirm(userId)).thenReturn(active());
+        mockMvc.perform(post("/api/sick-mode/confirm").principal(auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true))
+                .andExpect(jsonPath("$.confirmationDue").value(false));
+        verify(sickModeService).confirm(userId);
+    }
+
+    @Test
+    void confirmWithNothingOpenIsBadRequestWithTheJsonErrorBody() throws Exception {
+        when(sickModeService.confirm(userId)).thenThrow(new IllegalArgumentException("Sick mode is not active"));
+        mockMvc.perform(post("/api/sick-mode/confirm").principal(auth))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message").value("Sick mode is not active"))
+                .andExpect(jsonPath("$.path").value("/api/sick-mode/confirm"));
+    }
+
+    @Test
     void endDelegates() throws Exception {
         when(sickModeService.end(userId, "USER")).thenReturn(SickModeStatusDTO.inactive());
         mockMvc.perform(post("/api/sick-mode/end").principal(auth).contentType(MediaType.APPLICATION_JSON)
