@@ -88,19 +88,41 @@ public class AuthController {
         return ResponseEntity.ok(response);
     }
 
+    @Operation(summary = "Log out on all devices: revoke every access and refresh token issued so far")
+    @ApiResponses({ @ApiResponse(responseCode = "200", description = "All earlier tokens revoked"),
+                    @ApiResponse(responseCode = "401", description = "Caller is not signed in") })
+    @PostMapping("/logout-all")
+    public ResponseEntity<LogoutResponse> logoutAll() {
+        // /api/auth/** is permitAll, so an unauthenticated caller arrives here as anonymous: reject it here.
+        String username = signedInUsername();
+        if (username == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(authService.logoutAll(username));
+    }
+
     @Operation(summary = "Issue a separate session for another device of the signed-in user (Apple Watch)")
     @ApiResponses({ @ApiResponse(responseCode = "200", description = "New, independent JWT pair returned"),
                     @ApiResponse(responseCode = "401", description = "Caller is not signed in") })
     @PostMapping("/device-session")
     public ResponseEntity<AuthResponse> deviceSession() {
         // /api/auth/** is permitAll, so an unauthenticated caller arrives here as anonymous: reject it here.
+        String username = signedInUsername();
+        if (username == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(authService.issueDeviceSession(username));
+    }
+
+    /** The JWT-authenticated caller's username, or null for an anonymous or unauthenticated caller. */
+    private static String signedInUsername() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || authentication instanceof AnonymousAuthenticationToken
                 || !authentication.isAuthenticated()
                 || authentication.getName() == null || authentication.getName().isBlank()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+            return null;
         }
-        return ResponseEntity.ok(authService.issueDeviceSession(authentication.getName()));
+        return authentication.getName();
     }
 
     @GetMapping("/test")

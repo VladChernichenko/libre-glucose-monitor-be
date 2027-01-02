@@ -23,6 +23,8 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,8 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * - A2: POST /api/auth/register must return HTTP 201 Created, not 200 OK
  * - A3: POST /api/auth/logout must return a non-200 status when the service
  *       indicates failure (success=false), not always HTTP 200
- * - A5: POST /api/auth/logout-all is an unimplemented stub and must return
- *       HTTP 501 Not Implemented until the full implementation is wired
+ * - A5: POST /api/auth/logout-all needs a signed-in caller and revokes that user's sessions
  */
 @ExtendWith(MockitoExtension.class)
 class AuthControllerBugTest {
@@ -131,4 +132,25 @@ class AuthControllerBugTest {
                 .andExpect(status().isOk());
     }
 
+    // -- A5: logout-all -------------------------------------------------------
+
+    @Test
+    void a5_logoutAll_withoutASignedInCaller_is401AndRevokesNothing() throws Exception {
+        SecurityContextHolder.clearContext();
+
+        mockMvc.perform(post("/api/auth/logout-all")).andExpect(status().isUnauthorized());
+
+        verify(authService, never()).logoutAll(anyString());
+    }
+
+    @Test
+    void a5_logoutAll_revokesTheSignedInUsersSessions() throws Exception {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("alice", null, List.of()));
+        when(authService.logoutAll("alice")).thenReturn(LogoutResponse.success("Logged out on all devices"));
+
+        mockMvc.perform(post("/api/auth/logout-all")).andExpect(status().isOk());
+
+        verify(authService).logoutAll("alice");
+    }
 }

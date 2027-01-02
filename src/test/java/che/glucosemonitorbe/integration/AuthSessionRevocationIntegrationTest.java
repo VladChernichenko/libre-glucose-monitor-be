@@ -81,7 +81,63 @@ class AuthSessionRevocationIntegrationTest {
         assertEquals(HttpStatus.UNAUTHORIZED, refresh(session.getRefreshToken()).getStatusCode());
     }
 
+    @Test
+    @DisplayName("Logout-all revokes every earlier access and refresh token on phone, watch and widget")
+    void logoutAll_revokesEveryDevicesTokens_andANewLoginStillWorks() {
+        AuthRequest credentials = registerUser();
+        AuthResponse phone = login(credentials);
+        AuthResponse watch = deviceSession(phone.getAccessToken());
+        AuthResponse widget = deviceSession(phone.getAccessToken());
+        for (AuthResponse device : new AuthResponse[] {phone, watch, widget}) {
+            assertEquals(HttpStatus.OK, me(device.getAccessToken()).getStatusCode());
+        }
+
+        assertEquals(HttpStatus.OK, post("/api/auth/logout-all", null, phone.getAccessToken()).getStatusCode());
+
+        for (AuthResponse device : new AuthResponse[] {phone, watch, widget}) {
+            assertEquals(HttpStatus.UNAUTHORIZED, me(device.getAccessToken()).getStatusCode(),
+                    "an access token issued before logout-all must be rejected");
+            assertEquals(HttpStatus.UNAUTHORIZED, refresh(device.getRefreshToken()).getStatusCode(),
+                    "a refresh token issued before logout-all must be rejected");
+        }
+
+        AuthResponse again = login(credentials);
+        assertEquals(HttpStatus.OK, me(again.getAccessToken()).getStatusCode());
+        ResponseEntity<AuthResponse> refreshed = refresh(again.getRefreshToken());
+        assertEquals(HttpStatus.OK, refreshed.getStatusCode());
+        assertNotNull(refreshed.getBody());
+        assertEquals(HttpStatus.OK, me(refreshed.getBody().getAccessToken()).getStatusCode());
+        assertEquals(HttpStatus.UNAUTHORIZED, me(phone.getAccessToken()).getStatusCode(),
+                "the next login must not revive tokens revoked by logout-all");
+    }
+
+    @Test
+    @DisplayName("Logout-all needs a signed-in caller")
+    void logoutAll_withoutToken_is401() {
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/api/auth/logout-all", null, null).getStatusCode());
+    }
+
+    @Test
+    @DisplayName("Logout-all with a revoked access token is 401 and leaves the new session alone")
+    void logoutAll_withARevokedToken_isRejected() {
+        AuthRequest credentials = registerUser();
+        AuthResponse old = login(credentials);
+        assertEquals(HttpStatus.OK, post("/api/auth/logout-all", null, old.getAccessToken()).getStatusCode());
+        AuthResponse fresh = login(credentials);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, post("/api/auth/logout-all", null, old.getAccessToken()).getStatusCode());
+        assertEquals(HttpStatus.OK, me(fresh.getAccessToken()).getStatusCode());
+    }
+
     // -- helpers ---------------------------------------------------------------
+
+    private AuthResponse deviceSession(String accessToken) {
+        ResponseEntity<AuthResponse> response =
+                rest.postForEntity("/api/auth/device-session", json(null, accessToken), AuthResponse.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        return response.getBody();
+    }
 
     private AuthRequest registerUser() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
