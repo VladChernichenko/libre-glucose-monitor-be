@@ -273,7 +273,7 @@ class GlucoseCalculationsServiceTest {
         UUID userId = UUID.randomUUID();
         stubDashboardCall(userId, "alice", null, null);
 
-        service.calculateGlucoseData(requestWithOffset("alice", 240));
+        service.calculateDashboard(requestWithOffset("alice", 240));
 
         verify(userSettingsService).recordClientZone(userId, "Asia/Tbilisi", 240);
     }
@@ -283,7 +283,7 @@ class GlucoseCalculationsServiceTest {
         UUID userId = UUID.randomUUID();
         stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
 
-        service.calculateGlucoseData(requestWithOffset("alice", 240));
+        service.calculateDashboard(requestWithOffset("alice", 240));
 
         // The dashboard polls every 30 s; an unchanged offset must not cost a write or a cache evict.
         verify(userSettingsService, never()).recordClientZone(any(), any(), any());
@@ -294,9 +294,22 @@ class GlucoseCalculationsServiceTest {
         UUID userId = UUID.randomUUID();
         stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
 
-        service.calculateGlucoseData(requestWithZone("alice", "America/New_York", -300));
+        service.calculateDashboard(requestWithZone("alice", "America/New_York", -300));
 
         verify(userSettingsService).recordClientZone(userId, "America/New_York", -300);
+    }
+
+    @Test
+    void anInternalCalculationNeverWritesTheZoneEvenWhenItCarriesTheServersZone() {
+        UUID userId = UUID.randomUUID();
+        UserSettingsDTO stored = stubDashboardCall(userId, "alice", "Asia/Tbilisi", 240);
+
+        // What the alert scan used to send: the server's zone (Europe/London, offset 0).
+        service.calculateGlucoseData(requestWithZone("alice", "Europe/London", 0));
+
+        verify(userSettingsService, never()).recordClientZone(any(), any(), any());
+        assertThat(stored.getTimezone()).isEqualTo("Asia/Tbilisi");
+        assertThat(stored.getUtcOffsetMinutes()).isEqualTo(240);
     }
 
     @Test

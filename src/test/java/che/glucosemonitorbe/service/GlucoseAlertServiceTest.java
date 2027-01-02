@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.*;
@@ -39,65 +40,64 @@ class GlucoseAlertServiceTest {
     @Mock private GlucoseAlertEvaluator evaluator;
     @Mock private GlucoseCalculationsService calculationsService;
     @Mock private FeatureToggleConfig featureToggleConfig;
+    @Mock private che.glucosemonitorbe.service.UserSettingsService userSettingsService;
 
     private GlucoseAlertService alertService;
 
     @BeforeEach
     void setUp() {
-        alertService = new GlucoseAlertService(evaluator, calculationsService, featureToggleConfig);
+        alertService = new GlucoseAlertService(evaluator, calculationsService, featureToggleConfig, userSettingsService);
+        che.glucosemonitorbe.dto.UserSettingsDTO settings = new che.glucosemonitorbe.dto.UserSettingsDTO();
+        settings.setTimezone("Asia/Tbilisi");
+        settings.setUtcOffsetMinutes(240);
+        when(userSettingsService.getUserSettings(any())).thenReturn(settings);
         when(featureToggleConfig.isGlucoseCalculationsEnabled()).thenReturn(true);
     }
 
-    // -- L1: timezone hardcoded to UTC -----------------------------------------
+    // -- Background scans use the user's zone and never send the server's ------
 
     /**
-     * // BUG: L1 - GlucoseAlertService.runCalculations hardcodes timezone="UTC" when
-     * building the GlucoseCalculationsRequest. This causes wrong calculation times for
-     * users in non-UTC timezones - especially for meal/IOB timing.
-     *
-     * This test verifies that when the system (or user) timezone is NOT UTC, the
-     * calculations request does NOT send "UTC".
-     * It FAILS against current code because "UTC" is always hardcoded.
+     * The scan runs on the server (here Europe/Warsaw, UTC+1 in winter) for a user in Asia/Tbilisi
+     * (UTC+4). The forecast request must carry the user's wall time and no zone at all, so the
+     * server's zone can neither shift the forecast nor overwrite the user's stored zone.
      */
     @Test
-    void l1_checkOverInjection_mustNotHardcodeUtcTimezone() throws Exception {
+    void backgroundScanSendsTheUsersWallTimeAndNoZone() {
         TimeZone originalTz = TimeZone.getDefault();
         try {
-            // Run as if system timezone is Warsaw (UTC+2)
             TimeZone.setDefault(TimeZone.getTimeZone("Europe/Warsaw"));
-
-            UUID userId = UUID.randomUUID();
-            String username = "testuser";
-
-            GlucoseCalculationsResponse mockResponse = mock(GlucoseCalculationsResponse.class);
-            when(mockResponse.getCurrentGlucose()).thenReturn(6.5);
-            when(mockResponse.getPredictionPath()).thenReturn(List.of());
-
-            ArgumentCaptor<GlucoseCalculationsRequest> requestCaptor =
+            ArgumentCaptor<GlucoseCalculationsRequest> request =
                     ArgumentCaptor.forClass(GlucoseCalculationsRequest.class);
-            when(calculationsService.calculateGlucoseData(requestCaptor.capture()))
-                    .thenReturn(mockResponse);
+            when(calculationsService.calculateGlucoseData(request.capture()))
+                    .thenReturn(mock(GlucoseCalculationsResponse.class));
+            ArgumentCaptor<LocalDateTime> evaluatedAt = ArgumentCaptor.forClass(LocalDateTime.class);
+            when(evaluator.evaluateAll(any(), any(), anyDouble(), any(), evaluatedAt.capture())).thenReturn(List.of());
 
-            when(evaluator.evaluateOverInjection(any(), any(), anyDouble(), any()))
-                    .thenReturn(Optional.empty());
+            alertService.evaluateAll(UUID.randomUUID(), "testuser", 6.5, -0.05, null);
 
-            // Synchronous invocation (the @Async is bypassed in direct tests)
-            alertService.checkOverInjection(userId, username, 4.0, 6.5);
-
-            // Give the async executor a moment to complete
-            Thread.sleep(200);
-
-            if (!requestCaptor.getAllValues().isEmpty()) {
-                ClientTimeInfo clientTimeInfo = requestCaptor.getValue().getClientTimeInfo();
-                // BUG: currently always "UTC" - this FAILS when system TZ is non-UTC
-                assertThat(clientTimeInfo.getTimezone())
-                        .as("Alert calculations request timezone must NOT be hardcoded to 'UTC'; "
-                                + "should use system/user timezone (BUG: L1)")
-                        .isNotEqualTo("UTC");
-            }
+            ClientTimeInfo time = request.getValue().getClientTimeInfo();
+            assertThat(time.getTimezone()).isNull();
+            assertThat(time.getTimezoneOffset()).isNull();
+            LocalDateTime tbilisiNow = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Tbilisi")).toLocalDateTime();
+            assertThat(time.toLocalDateTime()).isCloseTo(tbilisiNow, within(1, java.time.temporal.ChronoUnit.MINUTES));
+            assertThat(evaluatedAt.getValue()).isCloseTo(tbilisiNow, within(1, java.time.temporal.ChronoUnit.MINUTES));
         } finally {
             TimeZone.setDefault(originalTz);
         }
+    }
+
+    @Test
+    void overInjectionCheckAlsoSendsNoZone() {
+        ArgumentCaptor<GlucoseCalculationsRequest> request =
+                ArgumentCaptor.forClass(GlucoseCalculationsRequest.class);
+        when(calculationsService.calculateGlucoseData(request.capture()))
+                .thenReturn(mock(GlucoseCalculationsResponse.class));
+        when(evaluator.evaluateOverInjection(any(), any(), anyDouble(), any())).thenReturn(Optional.empty());
+
+        alertService.checkOverInjection(UUID.randomUUID(), "testuser", 4.0, 6.5);
+
+        assertThat(request.getValue().getClientTimeInfo().getTimezone()).isNull();
+        assertThat(request.getValue().getClientTimeInfo().getTimezoneOffset()).isNull();
     }
 
     // -- CGM trend sent with the forecast request -------------------------------

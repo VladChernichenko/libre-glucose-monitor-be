@@ -168,8 +168,14 @@ public class GlucoseCalculationsService {
      * re-run cannot recurse. Internal callers (alerts, chat, snapshots) call
      * {@link #calculateGlucoseData} directly and do not evaluate advice, so only dashboard requests
      * count against the hold.
+     *
+     * <p>This is the client's call (phone dashboard, watch glance), so it is the only place that
+     * records the device's zone in {@code user_settings} ({@link #rememberClientZone}). Internal
+     * callers of {@link #calculateGlucoseData} (alert scans, chat, snapshots) never write it: a
+     * scheduler's zone is the server's, not the user's.</p>
      */
     public GlucoseCalculationsResponse calculateDashboard(GlucoseCalculationsRequest request) {
+        rememberClientZone(request);
         GlucoseCalculationsRequest resolved = withResolvedTrend(request);
         GlucoseCalculationsResponse response = calculateGlucoseData(resolved);
         // Before anything reads the forecast: advice and the watch strip must not look past it either.
@@ -327,6 +333,31 @@ public class GlucoseCalculationsService {
     }
 
     /**
+     * Records the client's zone and UTC offset in {@code user_settings} when they differ from the
+     * stored ones. The nightly digital-twin calibration is a batch job with no request context, and
+     * without this it cannot tell that notes.timestamp holds local wall time while cgm_readings holds
+     * true UTC epochs - which put every meal userOffset away from the glucose response it caused
+     * (audit F26). Written only when it changes, so the 30 s dashboard poll stays read-only and does
+     * not evict the settings cache. Called only for client requests ({@link #calculateDashboard}).
+     */
+    private void rememberClientZone(GlucoseCalculationsRequest request) {
+        ClientTimeInfo clientTime = request.getClientTimeInfo();
+        String  clientZone      = clientTime != null ? clientTime.getTimezone()       : null;
+        Integer clientUtcOffset = clientTime != null ? clientTime.getTimezoneOffset() : null;
+        if (clientZone == null && clientUtcOffset == null) {
+            return;
+        }
+        UUID userUUID = userService.getUserByUsername(request.getUserId()).getId();
+        UserSettingsDTO stored = userSettingsService.getUserSettings(userUUID);
+        boolean zoneChanged   = clientZone != null && !clientZone.equals(stored.getTimezone());
+        boolean offsetChanged = clientUtcOffset != null
+                && !clientUtcOffset.equals(stored.getUtcOffsetMinutes());
+        if (zoneChanged || offsetChanged) {
+            userSettingsService.recordClientZone(userUUID, clientZone, clientUtcOffset);
+        }
+    }
+
+    /**
      * Calculate comprehensive glucose calculations including COB, IOB, and predictions
      */
     public GlucoseCalculationsResponse calculateGlucoseData(GlucoseCalculationsRequest request) {
@@ -346,22 +377,9 @@ public class GlucoseCalculationsService {
         UserSettingsDTO userSettings = inputs.settings();
         List<Note> recentNotes = inputs.notes();
 
-        // Capture the client's UTC offset. The nightly digital-twin calibration is a batch job with
-        // no request context, and without this it cannot tell that notes.timestamp holds local wall
-        // time while cgm_readings holds true UTC epochs - which put every meal userOffset away from
-        // the glucose response it caused (audit F26). Written only when it changes, so the 30 s
-        // dashboard poll stays read-only and does not evict the settings cache.
-        ClientTimeInfo clientTime = request.getClientTimeInfo();
-        String  clientZone      = clientTime != null ? clientTime.getTimezone()       : null;
-        Integer clientUtcOffset = clientTime != null ? clientTime.getTimezoneOffset() : null;
-        boolean zoneChanged   = clientZone != null && !clientZone.equals(userSettings.getTimezone());
-        boolean offsetChanged = clientUtcOffset != null
-                && !clientUtcOffset.equals(userSettings.getUtcOffsetMinutes());
-        if (zoneChanged || offsetChanged) {
-            userSettingsService.recordClientZone(userUUID, clientZone, clientUtcOffset);
-            if (clientZone != null)      userSettings.setTimezone(clientZone);
-            if (clientUtcOffset != null) userSettings.setUtcOffsetMinutes(clientUtcOffset);
-        }
+        // The zone in user_settings is read here, never written: only the client's own dashboard call
+        // records it (calculateDashboard -> rememberClientZone). Internal callers, scheduled scans
+        // included, would otherwise overwrite the user's zone with the server's.
 
         // Prospective (un-persisted) what-if events are an OVERLAY: they shape the prediction
         // path/curve only, never the headline COB/IOB. So a hypothetical meal from the Nutrition
