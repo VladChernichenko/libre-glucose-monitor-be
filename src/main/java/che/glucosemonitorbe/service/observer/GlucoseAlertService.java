@@ -1,10 +1,13 @@
 package che.glucosemonitorbe.service.observer;
 
 import che.glucosemonitorbe.config.FeatureToggleConfig;
+import che.glucosemonitorbe.domain.UserZones;
 import che.glucosemonitorbe.dto.ClientTimeInfo;
 import che.glucosemonitorbe.dto.GlucoseCalculationsRequest;
 import che.glucosemonitorbe.dto.GlucoseCalculationsResponse;
+import che.glucosemonitorbe.dto.UserSettingsDTO;
 import che.glucosemonitorbe.service.GlucoseCalculationsService;
+import che.glucosemonitorbe.service.UserSettingsService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +42,7 @@ public class GlucoseAlertService {
     private final GlucoseAlertEvaluator evaluator;
     private final GlucoseCalculationsService calculationsService;
     private final FeatureToggleConfig featureToggleConfig;
+    private final UserSettingsService userSettingsService;
 
     /**
      * Cooldown map: key = "userId:alertType", value = last-sent timestamp.
@@ -65,7 +69,7 @@ public class GlucoseAlertService {
         if (currentGlucose == null || currentGlucose <= 0) return;
 
         try {
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = userNow(userId);
             // Explicit 0: this glucose is the note's own, not the stored reading the stored CGM trend belongs to.
             GlucoseCalculationsResponse calc = runCalculations(username, currentGlucose, 0.0, now);
             if (calc == null) return;
@@ -97,7 +101,7 @@ public class GlucoseAlertService {
         if (!featureToggleConfig.isGlucoseCalculationsEnabled()) return;
 
         try {
-            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime now = userNow(userId);
             // Prefer the forecast the dashboard just showed, so RAPID_DROP & co. judge the same curve
             // as the chart and watch strip. Otherwise run one: no trend, as this glucose is the latest
             // stored reading and the server applies the stored trend.
@@ -157,7 +161,27 @@ public class GlucoseAlertService {
 
     // -- Calculation helper ----------------------------------------------------
 
-    /** @param trendMmolPerMin the CGM trend to send with {@code currentGlucose}; null sends none */
+    /**
+     * The user's own wall clock, on the zone stored in {@code user_settings}. Notes and the dashboard
+     * forecast are in the user's wall time, so a scan on the server's clock would misplace both by
+     * the zone difference. Falls back to the server clock only if the settings cannot be read.
+     */
+    LocalDateTime userNow(UUID userId) {
+        try {
+            UserSettingsDTO settings = userSettingsService.getUserSettings(userId);
+            return UserZones.toWallTime(System.currentTimeMillis(),
+                    UserZones.resolve(settings.getTimezone(), settings.getUtcOffsetMinutes()));
+        } catch (RuntimeException e) {
+            log.warn("User settings unavailable for {}, alert scan uses the server clock: {}", userId, e.toString());
+            return LocalDateTime.now();
+        }
+    }
+
+    /**
+     * @param trendMmolPerMin the CGM trend to send with {@code currentGlucose}; null sends none
+     * @param now             the user's wall time ({@link #userNow}); sent as a timestamp only, with no
+     *                        zone, so this background call can never change the user's stored zone
+     */
     private GlucoseCalculationsResponse runCalculations(
             String username, double currentGlucose, Double trendMmolPerMin, LocalDateTime now) {
         try {
@@ -166,12 +190,7 @@ public class GlucoseAlertService {
                     .currentTrendMmolPerMin(trendMmolPerMin)
                     .userId(username)
                     .includePredictionFactors(true)
-                    .clientTimeInfo(ClientTimeInfo.builder()
-                            .timestamp(now.toString())
-                            .timezone(TimeZone.getDefault().getID())
-                            .locale("en-US")
-                            .timezoneOffset(TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000)
-                            .build())
+                    .clientTimeInfo(ClientTimeInfo.builder().timestamp(now.toString()).build())
                     .build();
             return calculationsService.calculateGlucoseData(req);
         } catch (Exception e) {
