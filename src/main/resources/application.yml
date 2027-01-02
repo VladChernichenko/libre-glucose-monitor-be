@@ -83,7 +83,9 @@ server:
 logging:
   level:
     root: INFO
-    che.glucosemonitorbe.ai: DEBUG
+    # INFO in every profile: at DEBUG QwenGatewayService writes whole prompts and replies (glucose,
+    # doses, notes). For local prompt debugging pass --logging.level.che.glucosemonitorbe.ai=DEBUG.
+    che.glucosemonitorbe.ai: INFO
   pattern:
     console: "%d{HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId}] [%X{userId}] %logger{36} - %msg%n"
 

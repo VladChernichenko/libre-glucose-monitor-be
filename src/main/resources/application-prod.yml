@@ -43,8 +43,8 @@ logging:
   level:
     root: INFO
     che.glucosemonitorbe: INFO
-    # application.yml sets the ai package to DEBUG for local work, and the more specific logger
-    # wins over the line above. At DEBUG it writes whole prompts and replies (glucose, doses, notes).
+    # Kept explicit so a later DEBUG in application.yml cannot reach prod: at DEBUG the ai package
+    # writes whole prompts and replies (glucose, doses, notes).
     che.glucosemonitorbe.ai: INFO
     org.springframework.security: WARN
     org.hibernate.SQL: WARN
