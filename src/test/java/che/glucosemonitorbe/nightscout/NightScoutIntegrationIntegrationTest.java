@@ -74,6 +74,27 @@ class NightScoutIntegrationIntegrationTest {
         server.verify();
     }
 
+    @Test
+    void getGlucoseEntriesBetweenShouldSendEncodedDateRange() throws Exception {
+        UUID userId = UUID.randomUUID();
+        NightscoutCredentials creds = new NightscoutCredentials(
+                NightscoutUrlValidatorTest.PUBLIC_URL, "my-secret", "my-token");
+        when(userDataSourceConfigService.getNightscoutCredentials(userId))
+                .thenReturn(Optional.of(creds));
+
+        server.expect(once(), requestTo(java.net.URI.create(NightscoutUrlValidatorTest.PUBLIC_URL
+                        + "/api/v2/entries.json?count=500&find%5Bdate%5D%5B%24gt%5D=1000&find%5Bdate%5D%5B%24lt%5D=2000")))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("api-secret", sha1("my-secret")))
+                .andRespond(withSuccess("[{\"_id\":\"1\",\"sgv\":110,\"date\":1500}]", MediaType.APPLICATION_JSON));
+
+        List<NightscoutEntryDto> entries = integration.getGlucoseEntriesBetween(userId, 1000L, 2000L, 500);
+
+        assertEquals(1, entries.size());
+        assertEquals(1500L, entries.get(0).getDate());
+        server.verify();
+    }
+
     private static String sha1(String value) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-1");
         byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));

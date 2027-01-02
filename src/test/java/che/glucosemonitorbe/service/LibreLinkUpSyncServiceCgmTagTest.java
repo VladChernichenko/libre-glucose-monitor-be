@@ -85,8 +85,8 @@ class LibreLinkUpSyncServiceCgmTagTest {
     }
 
     @Test
-    @DisplayName("syncUser stores only readings after the last recorded timestamp")
-    void syncUser_storesOnlyReadingsAfterLastRecorded() throws Exception {
+    @DisplayName("syncUser hands the whole graph window to storage and reports the newest point")
+    void syncUser_storesWholeWindow_reportsNewest() throws Exception {
         long recorded = 1_700_000_000_000L;
         when(syncStateService.getOrCreate(userId)).thenReturn(UserGlucoseSyncState.builder()
                 .lastSeenEntryTimestamp(recorded)
@@ -96,21 +96,28 @@ class LibreLinkUpSyncServiceCgmTagTest {
                 .thenReturn(Optional.of(libreConfig()));
         when(libreLinkUpService.getGlucoseData(any(), anyInt(), eq(userId)))
                 .thenReturn(libreDataAt(recorded - 60_000L, recorded, recorded + 60_000L));
+        when(cgmReadingService.storeChartData(eq(userId), anyList(), eq(CgmReading.DataSource.LIBRE_LINK_UP)))
+                .thenReturn(1);
 
-        SyncOutcome outcome = sut.syncUser(userId, true).outcome();
+        var result = sut.syncUser(userId, true);
 
-        assertThat(outcome).isEqualTo(SyncOutcome.NEW_DATA);
+        assertThat(result.outcome()).isEqualTo(SyncOutcome.NEW_DATA);
+        assertThat(result.newestTimestamp()).isEqualTo(recorded + 60_000L);
         ArgumentCaptor<List<NightscoutEntryDto>> entriesCaptor = ArgumentCaptor.forClass(List.class);
         verify(cgmReadingService).storeChartData(
                 eq(userId), entriesCaptor.capture(), eq(CgmReading.DataSource.LIBRE_LINK_UP));
+        // Storage skips what is already stored; the sync no longer drops older points itself.
         assertThat(entriesCaptor.getValue()).extracting(NightscoutEntryDto::getDate)
-                .containsExactly(recorded + 60_000L);
+                .containsExactly(recorded - 60_000L, recorded, recorded + 60_000L);
     }
 
     @Test
-    @DisplayName("syncUser does not write when every graph point is already recorded")
-    void syncUser_skipsStoreWhenNothingIsNewer() throws Exception {
+    @DisplayName("syncUser refills a point older than the last one seen, without calling it new data")
+    void syncUser_refillsLateOlderPoint_reportsNoChange() throws Exception {
+        // The live reading at `recorded` was stored first; the history point 20 min earlier only
+        // reached LibreLinkUp afterwards (sensor backlog uploaded once the phone was back in range).
         long recorded = 1_700_000_120_000L;
+        long late = recorded - 20 * 60_000L;
         when(syncStateService.getOrCreate(userId)).thenReturn(UserGlucoseSyncState.builder()
                 .lastSeenEntryTimestamp(recorded)
                 .build());
@@ -118,12 +125,17 @@ class LibreLinkUpSyncServiceCgmTagTest {
                 eq(userId), eq(UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP)))
                 .thenReturn(Optional.of(libreConfig()));
         when(libreLinkUpService.getGlucoseData(any(), anyInt(), eq(userId)))
-                .thenReturn(libreDataAt(recorded - 60_000L, recorded));
+                .thenReturn(libreDataAt(late, recorded));
+        when(cgmReadingService.storeChartData(eq(userId), anyList(), eq(CgmReading.DataSource.LIBRE_LINK_UP)))
+                .thenReturn(1);
 
         SyncOutcome outcome = sut.syncUser(userId, true).outcome();
 
         assertThat(outcome).isEqualTo(SyncOutcome.NO_CHANGE);
-        verify(cgmReadingService, never()).storeChartData(any(), any(), any());
+        ArgumentCaptor<List<NightscoutEntryDto>> entriesCaptor = ArgumentCaptor.forClass(List.class);
+        verify(cgmReadingService).storeChartData(
+                eq(userId), entriesCaptor.capture(), eq(CgmReading.DataSource.LIBRE_LINK_UP));
+        assertThat(entriesCaptor.getValue()).extracting(NightscoutEntryDto::getDate).contains(late);
     }
 
     @Test
