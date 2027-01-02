@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.function.BiFunction;
 import java.util.regex.Pattern;
@@ -105,16 +104,6 @@ public class MealPhotoRecognizer {
     private final QwenGatewayService gateway;
     private final ObjectMapper objectMapper;
     private final FoodCatalog catalog;
-
-    public List<FoodPortion> recognize(MultipartFile photo) {
-        if (photo == null || photo.isEmpty()) return List.of();
-        try {
-            return recognize(photo.getBytes(), photo.getContentType());
-        } catch (Exception e) {
-            log.warn("Meal photo could not be read: {}", e.getMessage());
-            return List.of();
-        }
-    }
 
     public List<FoodPortion> recognize(byte[] bytes, String contentType) {
         return recognize(bytes, contentType, null);
