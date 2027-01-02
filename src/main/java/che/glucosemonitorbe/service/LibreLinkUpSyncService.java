@@ -195,8 +195,10 @@ public class LibreLinkUpSyncService {
                 return SyncResult.of(SyncOutcome.NO_CHANGE);
             }
 
-            // /graph always returns the ~12 h window. Keep only points after the last one
-            // already recorded; the rest are already in cgm_readings.
+            // /graph always returns the ~12 h window. Every point in it goes to storeChartData,
+            // which skips the ones already stored, so a point that reaches LibreLinkUp after a
+            // newer one (a sensor backlog uploaded once the phone is back in range) still fills
+            // its hole. Only points newer than the last one seen count as new data.
             long prevSeen = state.getLastSeenEntryTimestamp() == null ? Long.MIN_VALUE
                     : state.getLastSeenEntryTimestamp();
             int graphCount = glucoseData.getData().size();
@@ -205,7 +207,6 @@ public class LibreLinkUpSyncService {
             for (var reading : glucoseData.getData()) {
                 if (reading.getTimestamp() == null) continue;
                 long epochMs = reading.getTimestamp().getTime();
-                if (epochMs <= prevSeen) continue;
                 // Convert mmol/L back to mg/dL for storage (NightscoutEntryDto uses mg/dL).
                 int sgv = (int) Math.round(reading.getValue() * 18.0);
                 String direction = LibreLinkUpTrend.toNightscoutDirection(
@@ -221,18 +222,22 @@ public class LibreLinkUpSyncService {
                 entries.add(entry);
             }
 
-            log.info("LibreLinkUp sync user={} graph={}, after last recorded={} (lastSeen={})",
-                    userId, graphCount, entries.size(),
-                    state.getLastSeenEntryTimestamp());
             if (entries.isEmpty()) {
                 return SyncResult.of(SyncOutcome.NO_CHANGE);
             }
 
-            cgmReadingService.storeChartData(userId, entries, CgmReading.DataSource.LIBRE_LINK_UP);
+            int inserted = cgmReadingService.storeChartData(userId, entries, CgmReading.DataSource.LIBRE_LINK_UP);
 
             long newestTs = entries.stream().mapToLong(NightscoutEntryDto::getDate).max().orElseThrow();
+            long newer = entries.stream().filter(e -> e.getDate() > prevSeen).count();
+            log.info("LibreLinkUp sync user={} graph={}, inserted={}, after last recorded={}, refilled={} (lastSeen={})",
+                    userId, graphCount, inserted, newer, Math.max(0, inserted - newer),
+                    state.getLastSeenEntryTimestamp());
+            if (newestTs <= prevSeen) {
+                return SyncResult.of(SyncOutcome.NO_CHANGE);
+            }
             log.info("LibreLinkUp sync user={} new data (readings={}, newestTs={}, force={})",
-                    userId, entries.size(), newestTs, force);
+                    userId, newer, newestTs, force);
             return SyncResult.newData(newestTs);
 
         } catch (Exception e) {

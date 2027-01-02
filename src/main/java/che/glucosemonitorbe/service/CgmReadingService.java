@@ -37,20 +37,22 @@ public class CgmReadingService {
      * Inserts new chart points only. Skips entries already present (same upstream id
      * for that source, or same reading timestamp when no id is supplied) and dedupes
      * within the incoming batch.
+     *
+     * @return how many readings were inserted
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void storeChartData(UUID userId,
-                               List<NightscoutEntryDto> entries,
-                               CgmReading.DataSource dataSource) {
+    public int storeChartData(UUID userId,
+                              List<NightscoutEntryDto> entries,
+                              CgmReading.DataSource dataSource) {
         if (entries == null || entries.isEmpty()) {
-            return;
+            return 0;
         }
 
         IncomingBatch batch = dedupe(userId, dataSource, entries);
         if (batch.candidates.isEmpty()) {
             log.info("CGM readings for user {} ({}): inserted 0, skipped {} (all duplicates in batch)",
                     userId, dataSource, batch.skipped);
-            return;
+            return 0;
         }
 
         StoredKeys stored = findAlreadyStored(userId, dataSource, batch);
@@ -65,6 +67,7 @@ public class CgmReadingService {
         log.info("CGM readings for user {} ({}): inserted {}, skipped {} (batch dupes: {}, already stored: {})",
                 userId, dataSource, toInsert.size(), batch.skipped + skippedAlreadyStored,
                 batch.skipped, skippedAlreadyStored);
+        return toInsert.size();
     }
 
     /**

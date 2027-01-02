@@ -46,6 +46,17 @@ public interface UserDataSourceConfigRepository extends JpaRepository<UserDataSo
     List<UUID> findActiveLibreUserIdsWithCredentials();
 
     /**
+     * The same credentialed LibreLinkUp configurations whose user is inactive ({@code users.is_active}
+     * false): the users the Libre lane does not poll, which the idle keep-alive syncs a few times a day
+     * so their readings do not fall out of LibreLinkUp's 12 h graph before they come back.
+     */
+    @Query("SELECT DISTINCT c.user.id FROM UserDataSourceConfig c WHERE c.dataSource = che.glucosemonitorbe.domain.UserDataSourceConfig.DataSourceType.LIBRE_LINK_UP"
+            + " AND c.isActive = true AND c.user.active = false AND c.libreCredentialsRejectedAt IS NULL"
+            + " AND c.libreEmail IS NOT NULL AND c.librePassword IS NOT NULL"
+            + " AND c.librePatientId IS NOT NULL AND TRIM(c.librePatientId) <> ''")
+    List<UUID> findInactiveLibreUserIdsWithCredentials();
+
+    /**
      * Deactivate all configurations of a specific type for a user
      */
     @Modifying

@@ -241,6 +241,15 @@ app:
     entry-count: 100
     pump-interval-ms: 1000
     reconcile-interval-ms: 60000
+    # Nightscout: when the newest entry-count entries do not reach back to the last entry seen,
+    # the hole is read by date range, backfill-page-size entries a page, at most backfill-max-age back.
+    backfill-page-size: 1000
+    backfill-max-pages: 30
+    backfill-max-age: P14D
+    # LibreLinkUp's graph holds only ~12 h, so inactive Libre users (left out of the lane) are still
+    # synced once per idle-keepalive-interval; PT0S switches this off.
+    idle-keepalive-interval: PT6H
+    idle-keepalive-check-ms: 900000
 
   # A user idle for inactive-after of daytime (local night-start..night-end excluded) gets
   # users.is_active=false and is left out of the sync lanes; any request reactivates them.
