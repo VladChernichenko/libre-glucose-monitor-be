@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 
 import java.util.List;
 
@@ -38,12 +40,21 @@ class QwenGatewayLoggingTest {
 
     @Test
     void prodProfileKeepsTheAiLoggerAtInfo() throws Exception {
-        List<PropertySource<?>> prod = new YamlPropertySourceLoader()
-                .load("prod", new ClassPathResource("application-prod.yml"));
-        Object level = prod.stream()
+        assertThat(aiLevel(new ClassPathResource("application-prod.yml"))).hasToString("INFO");
+    }
+
+    @Test
+    void baseConfigKeepsTheAiLoggerAtInfoSoARunWithoutProdLogsNoPrompts() throws Exception {
+        // The test classpath has its own application.yml, so read the main one from the source tree.
+        assertThat(aiLevel(new FileSystemResource("src/main/resources/application.yml"))).hasToString("INFO");
+    }
+
+    private static Object aiLevel(Resource yaml) throws Exception {
+        assertThat(yaml.exists()).as(yaml.getDescription()).isTrue();
+        List<PropertySource<?>> sources = new YamlPropertySourceLoader().load(yaml.getFilename(), yaml);
+        return sources.stream()
                 .map(ps -> ps.getProperty("logging.level.che.glucosemonitorbe.ai"))
                 .filter(v -> v != null)
                 .findFirst().orElse(null);
-        assertThat(level).hasToString("INFO");
     }
 }
