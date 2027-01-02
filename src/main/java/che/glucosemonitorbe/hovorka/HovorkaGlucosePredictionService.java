@@ -616,9 +616,7 @@ public class HovorkaGlucosePredictionService {
             if (hasActivity) {
                 double aInst = activityProvider.intensityAt(currentTime.plusMinutes(min));
                 double aSens = activity.stepSensitivity(aInst);
-                // The delayed second phase, 7-11 h after a session ended; 0 outside it.
-                double aLate = activityProvider.lateIntensityAt(currentTime.plusMinutes(min));
-                double sensFactor = activity.insulinSensitivityFactor(aSens, aLate);
+                double sensFactor = activity.insulinSensitivityFactor(aSens);
                 double insulinEffectMod = insulinEffect * sensFactor;
                 state = odeSolver.stepWithAppearance(state, pAdj, raNow,
                         insulinEffectMod, activity.uptakeRate(aInst));
