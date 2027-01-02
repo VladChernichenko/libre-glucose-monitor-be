@@ -94,11 +94,10 @@ public class GlucoseCalculationsService {
     private static final String EMPIRICAL_ABSORPTION_MODE = "EMPIRICAL_TWIN";
 
     /**
-     * How far back activity notes are read for the forecast [h]: the late post-exercise window ends
-     * 11 h after a session, plus room for a long session, so a 4 h ride that ended 11 h ago is
-     * still complete. Model inputs only; the headline COB and IOB keep the 8 h window.
+     * How far back notes are read for the model's long-tailed terms [h]: alcohol's morning window
+     * runs 11-15 h after the drink. Model inputs only; the headline COB and IOB keep the 8 h window.
      */
-    private static final int ACTIVITY_LOOKBACK_HOURS = 16;
+    private static final int MODEL_NOTES_LOOKBACK_HOURS = 16;
 
     /**
      * How long after a past forecast's moment a note's {@code created_at} may lie and the note still
@@ -675,10 +674,8 @@ public class GlucoseCalculationsService {
      * given (prospective overlays included), plus logged activity. Emits the same grid as the
      * 4 h Hovorka path: one point every 5 min from +5 to +240.
      *
-     * <p>The twin also carries the part of the measured CGM trend its logged events do not explain,
-     * measured from the same observed trend the Hovorka path uses, so a fall with nothing logged no
-     * longer reads flat. Switched off by {@code app.features.empirical-trend-carry-enabled=false},
-     * which leaves the v2.4 behaviour: a forecast from the single CGM value at the anchor.</p>
+     * <p>The path starts from the single CGM value at the anchor (the v2.4 behaviour): the engine's
+     * trend-carry term is off ({@code trendDecayMin} 0), so the observed trend passed in is inert.</p>
      */
     private List<PredictionPointDTO> buildEmpiricalPath(
             double currentGlucose,
@@ -697,18 +694,6 @@ public class GlucoseCalculationsService {
                 userSettings.getEffectiveIsf(currentTime), userSettings.getEffectiveGramsPerUnit(currentTime),
                 userSettings.getEffectiveGramsPerUnitByWindow(currentTime),
                 rapidIob.diaHours(), rapidIob.peakMinutes());
-        if (featureToggleConfig.isEmpiricalTrendCarryEnabled()) {
-            params = params.withTrendDecayMin(EmpiricalTwinParams.LIVE_TREND_DECAY_MIN);
-        }
-        boolean latePhase = featureToggleConfig.isActivityLoggingEnabled()
-                && featureToggleConfig.isExerciseLatePhaseEnabled();
-        if (latePhase) {
-            params = params.withWalkLateDrop(EmpiricalTwinParams.LIVE_WALK_LATE_DROP);
-        }
-        if (featureToggleConfig.isActivityLoggingEnabled()
-                && featureToggleConfig.isWalkInsulinBoostEnabled()) {
-            params = params.withWalkBoost(EmpiricalTwinParams.LIVE_WALK_BOOST);
-        }
         if (featureToggleConfig.isFatMagnitudeEnabled()) {
             params = params.withFatCarbEquiv(EmpiricalTwinParams.LIVE_FAT_CARB_EQUIV);
         }
@@ -723,10 +708,7 @@ public class GlucoseCalculationsService {
         carbsEntries.forEach(c -> events.add(EmpiricalEventMapper.carbs(c)));
         insulinEntries.forEach(d -> events.add(EmpiricalEventMapper.insulin(d)));
         if (featureToggleConfig.isActivityLoggingEnabled()) {
-            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
-            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
-            List<Note> activityNotes = latePhase ? getActivityNotes(userUUID, currentTime, replayAt) : recentNotes;
-            activityNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
+            recentNotes.forEach(n -> EmpiricalEventMapper.walk(n).ifPresent(events::add));
         }
         if (featureToggleConfig.isAlcoholFromNotesEnabled()) {
             // Alcohol's window opens 11 h after the drink, so these come from the same long lookback.
@@ -856,14 +838,9 @@ public class GlucoseCalculationsService {
             int pathMinutes = resolvePathDurationMinutes(carbsEntries, pathMinutesOverride);
             log.debug("Using Hovorka ODE model for user={} pathMinutes={}", userUUID, pathMinutes);
             // Account for logged activity (inert when the feature is off or no activity is logged).
-            // With the late phase on, activity is read over ACTIVITY_LOOKBACK_HOURS rather than the
-            // 8 h of recentNotes: a session that ended 9 h ago is in its late window right now.
             che.glucosemonitorbe.hovorka.ActivityProvider activity =
                     featureToggleConfig.isActivityLoggingEnabled()
-                            ? (featureToggleConfig.isExerciseLatePhaseEnabled()
-                                    ? che.glucosemonitorbe.hovorka.NotesActivityProvider
-                                            .fromNotesWithLatePhase(getActivityNotes(userUUID, currentTime, replayAt))
-                                    : che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes))
+                            ? che.glucosemonitorbe.hovorka.NotesActivityProvider.fromNotes(recentNotes)
                             : che.glucosemonitorbe.hovorka.ActivityProvider.NONE;
             // Learned per-food factors (switch C): set before the predictor sees the entries.
             List<CarbsEntry> modelEntries = modelMealEntries(carbsEntries, recentNotes);
@@ -1183,24 +1160,12 @@ public class GlucoseCalculationsService {
     }
 
     /**
-     * Activity notes over {@link #ACTIVITY_LOOKBACK_HOURS}, which reaches further back than the 8 h
-     * of {@link #getRecentNotes}: the late post-exercise phase opens 7 h after a session ends and
-     * closes at 11 h, so a session that ended 9 h ago still shapes the next four hours. Model
-     * inputs only - the headline COB and IOB keep reading the 8 h notes.
-     */
-    private List<Note> getActivityNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
-        return getModelNotes(userId, currentTime, replayAt).stream()
-                .filter(Note::isActivity)
-                .toList();
-    }
-
-    /**
-     * Notes over {@link #ACTIVITY_LOOKBACK_HOURS} for the model's long-tailed terms: the late
-     * post-exercise window and alcohol's morning window both open hours after the event that
-     * started them. Model inputs only; the headline COB and IOB keep the 8 h window.
+     * Notes over {@link #MODEL_NOTES_LOOKBACK_HOURS} for the model's long-tailed terms: alcohol's
+     * morning window opens hours after the drink. Model inputs only; the headline COB and IOB keep
+     * the 8 h window.
      */
     private List<Note> getModelNotes(UUID userId, LocalDateTime currentTime, Instant replayAt) {
-        LocalDateTime startTime = currentTime.minusHours(ACTIVITY_LOOKBACK_HOURS);
+        LocalDateTime startTime = currentTime.minusHours(MODEL_NOTES_LOOKBACK_HOURS);
         return notesBetween(userId, startTime, currentTime, replayAt);
     }
     

@@ -95,9 +95,7 @@ class ReplayGlucoseCalculationsServiceTest {
         toggles.setHovorkaModelEnabled(true);
         toggles.setNutritionAwarePredictionEnabled(true);
         toggles.setActivityLoggingEnabled(true);
-        toggles.setExerciseLatePhaseEnabled(true);
         toggles.setEmpiricalTwinEnabled(true);
-        toggles.setEmpiricalTrendCarryEnabled(true);
 
         when(noteRepository.findByUserIdAndTimestampBetween(eq(USER), any(), any())).thenAnswer(i -> {
             LocalDateTime from = i.getArgument(1);
