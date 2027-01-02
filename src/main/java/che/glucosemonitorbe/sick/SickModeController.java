@@ -53,6 +53,14 @@ public class SickModeController {
         return run(authentication, id -> sickModeService.changeSeverity(id, request.severity()));
     }
 
+    @Operation(summary = "Confirm the active episode goes on (morning \"Yes, still sick\")")
+    @ApiResponses({ @ApiResponse(responseCode = "200", description = "Confirmed; last confirmation set to now"),
+                    @ApiResponse(responseCode = "400", description = "Sick mode is not active") })
+    @PostMapping("/confirm")
+    public ResponseEntity<SickModeStatusDTO> confirm(Authentication authentication) {
+        return run(authentication, sickModeService::confirm);
+    }
+
     @Operation(summary = "End sick mode (reason USER or MORNING_NO)")
     @PostMapping("/end")
     public ResponseEntity<SickModeStatusDTO> end(Authentication authentication, @RequestBody EndRequest request) {
